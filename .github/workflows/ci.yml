@@ -10,15 +10,16 @@ jobs:
     name: Format check (clang-format)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-
-      - name: Ensure clang-format is installed
+      - name: Install clang-format
         run: |
-          if ! command -v clang-format >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends clang-format
-          fi
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo "deb http://apt.llvm.org/resolute/ llvm-toolchain-resolute-23 main" | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-format-23
+          sudo ln -sf /usr/bin/clang-format-23 /usr/local/bin/clang-format
           clang-format --version
+
+      - uses: actions/checkout@v7
 
       - name: Check C++ formatting
         run: clang-format --dry-run --Werror src/core/*.cpp src/core/*.h src/app/*.cpp src/app/*.h
