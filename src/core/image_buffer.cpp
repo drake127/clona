@@ -161,6 +161,19 @@ ImageBuffer applyQuarterTurnsAndFlip(const ImageBuffer & src, int cwTurns, bool 
 
 } // namespace
 
+// -----------------------------------------------------------------------------
+// GainMapParams
+// -----------------------------------------------------------------------------
+
+QString GainMapParams::description() const
+{
+	return QStringLiteral("Ultra HDR (+%1 EV Gain Map)").arg(hdrCapacityMax, 0, 'f', 1);
+}
+
+// -----------------------------------------------------------------------------
+// ImageBuffer operations
+// -----------------------------------------------------------------------------
+
 ImageBuffer ImageBuffer::applyExifOrientation(int orientation) const
 {
 	switch (orientation)
