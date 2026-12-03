@@ -1,0 +1,108 @@
+#pragma once
+
+#include "display_color_backend.h"
+#include "types.h"
+
+#include <QByteArray>
+#include <QImage>
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+
+struct wl_display;
+struct wl_surface;
+
+namespace clona
+{
+
+/// Opaque GPU texture handle managed by VulkanRenderer (zero Vulkan/libplacebo headers exposed).
+struct GpuTexture
+{
+	void * tex = nullptr;
+	int width = 0;
+	int height = 0;
+	int srcBits = 8;
+	bool hasAlpha = false;
+	int componentMap[4] = {0, 1, 2, 3};
+
+	[[nodiscard]] explicit operator bool() const noexcept { return tex != nullptr; }
+};
+
+/// Describes one image tile to draw into the physical swapchain framebuffer.
+struct TileDraw
+{
+	const GpuTexture * texture = nullptr;
+	const QByteArray * iccProfile = nullptr;
+	uint64_t iccSignature = 0;
+	bool srcIsLinear = false;
+	bool srcIsDisplayP3 = false;
+	float hdrPeakScale = 1.0f; ///< Peak luminance relative to SDR white (1.0 = SDR, >1.0 = HDR).
+	float srcX0 = 0.0f, srcY0 = 0.0f, srcX1 = 0.0f, srcY1 = 0.0f; ///< Subpixel crop in source image pixels.
+	float dstX0 = 0.0f, dstY0 = 0.0f, dstX1 = 0.0f, dstY1 = 0.0f; ///< Clipped rect in top-left physical pixels.
+	bool nearestUpscale = false;
+	bool isActiveTile = false;
+};
+
+/// Physical highlight rectangle drawn behind the active tile in multi-image layouts.
+struct HighlightRect
+{
+	bool enabled = false;
+	float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+};
+
+/// Result of presenting a frame, used by Canvas to keep UI status metrics in sync.
+struct FrameMetrics
+{
+	int fbWidth = 1;
+	int fbHeight = 1;
+	int outBits = 16;
+	bool isScRgbFloat = false;
+	float displayHeadroom = 1.0f;
+	bool changed = false;
+};
+
+/// Pure Vulkan + libplacebo + Wayland color-management renderer.
+///
+/// Owns all GPU resources (VkInstance, VkSurfaceKHR, pl_vulkan, pl_swapchain, pl_renderer,
+/// disk-backed pl_cache, and WaylandColorManager). Knows nothing about Qt widgets, input, or files.
+class VulkanRenderer
+{
+public:
+	VulkanRenderer();
+	~VulkanRenderer();
+
+	VulkanRenderer(const VulkanRenderer &) = delete;
+	VulkanRenderer & operator=(const VulkanRenderer &) = delete;
+
+	/// Initializes Vulkan, libplacebo, and optional disk shader/LUT cache on @p wlDisplay / @p wlSurface.
+	bool init(wl_display * wlDisplay, wl_surface * wlSurface, const std::string & cacheFilePath);
+	/// Registers a platform-agnostic listener for external display color/HDR change events.
+	void setDisplayColorEventCallback(DisplayColorBackend::EventCallback cb);
+	[[nodiscard]] bool isReady() const noexcept;
+	[[nodiscard]] bool initFailed() const noexcept;
+
+	/// Computes a fast 64-bit signature for an ICC profile (used by libplacebo to cache GPU 3D LUTs).
+	[[nodiscard]] static uint64_t computeIccSignature(const QByteArray & icc) noexcept;
+
+	/// Uploads a GPU-normalized QImage directly into a Vulkan texture (reusing @p inOut if compatible).
+	bool uploadTexture(const QImage & img, GpuTexture & inOut);
+
+	/// Destroys a previously uploaded GPU texture and resets @p tex.
+	void destroyTexture(GpuTexture & tex) noexcept;
+
+	/// Presents one frame at physical pixel dimensions (@p reqW x @p reqH) with @p tiles.
+	bool renderFrame(int reqW, int reqH, Downscaler downscaler, bool gamutOverlay, const HighlightRect & highlight,
+	                 std::span<const TileDraw> tiles, FrameMetrics & outMetrics);
+
+	/// Cleanly flushes GPU work, saves pl_cache to disk, and destroys all Vulkan objects.
+	void shutdown() noexcept;
+
+private:
+	struct Impl;
+	std::unique_ptr<Impl> m_impl;
+};
+
+} // namespace clona

@@ -1,0 +1,131 @@
+name: Build & Package
+
+on:
+  workflow_call:
+    inputs:
+      upload_artifacts:
+        description: Upload built distribution packages as workflow artifacts
+        type: boolean
+        default: false
+      verify_tag:
+        description: Verify that the pushed git tag matches the version in CMakeLists.txt
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    name: Build & Package (${{ matrix.distro }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: archlinux
+            image: archlinux:latest
+            install: |
+              pacman -Syu --noconfirm --needed \
+                base-devel cmake ninja pkgconf git \
+                qt6-base qt6-svg wayland wayland-protocols \
+                vulkan-headers vulkan-icd-loader libplacebo exiv2
+            package: |
+              VERSION="$(sed -n 's/^pkgver=//p' build/packaging/arch/PKGBUILD)"
+              mkdir -p /tmp/archpkg dist
+              tar --transform="s,^\.,clona-${VERSION}," \
+                --exclude='./.git' --exclude='./build' --exclude='./stage' --exclude='./dist' \
+                -czf "/tmp/archpkg/clona-${VERSION}.tar.gz" .
+              cp build/packaging/arch/PKGBUILD /tmp/archpkg/PKGBUILD
+              useradd -m builder
+              chown -R builder:builder /tmp/archpkg
+              su -s /bin/bash builder -c "cd /tmp/archpkg && makepkg --nodeps --noconfirm"
+              ls -la /tmp/archpkg/clona-*.pkg.tar.*
+              bsdtar -tf /tmp/archpkg/clona-[0-9]*.pkg.tar.* | grep -E 'usr/bin/clona|clona\.desktop|clona\.svg|clona\.1'
+              cp /tmp/archpkg/clona-[0-9]*.pkg.tar.* dist/
+          - distro: fedora
+            image: fedora:latest
+            install: |
+              dnf install -y --setopt=install_weak_deps=False \
+                gcc-c++ cmake ninja-build pkgconf-pkg-config git rpm-build \
+                qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtsvg-devel \
+                wayland-devel wayland-protocols-devel \
+                vulkan-headers vulkan-loader-devel libplacebo-devel exiv2-devel
+            package: |
+              VERSION="$(sed -n 's/^Version:[[:space:]]*//p' build/packaging/fedora/clona.spec)"
+              mkdir -p "${HOME}/rpmbuild/SOURCES" "${HOME}/rpmbuild/SPECS" dist
+              tar --transform="s,^\.,clona-${VERSION}," \
+                --exclude='./.git' --exclude='./build' --exclude='./stage' --exclude='./dist' \
+                -czf "${HOME}/rpmbuild/SOURCES/clona-${VERSION}.tar.gz" .
+              cp build/packaging/fedora/clona.spec "${HOME}/rpmbuild/SPECS/clona.spec"
+              rpmbuild -bb "${HOME}/rpmbuild/SPECS/clona.spec"
+              ls -la "${HOME}"/rpmbuild/RPMS/*/clona-*.rpm
+              rpm -qlp "${HOME}"/rpmbuild/RPMS/*/clona-*.rpm
+              cp "${HOME}"/rpmbuild/RPMS/*/clona-*.rpm dist/
+          - distro: ubuntu-26.04
+            image: ubuntu:26.04
+            install: |
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                build-essential cmake ninja-build pkg-config git ca-certificates debhelper \
+                qt6-base-dev qt6-base-private-dev qt6-svg-dev \
+                libwayland-dev libwayland-bin wayland-protocols \
+                libvulkan-dev libplacebo-dev libexiv2-dev
+            package: |
+              mkdir -p /tmp/debbuild/clona dist
+              tar --exclude='./.git' --exclude='./build' --exclude='./stage' --exclude='./dist' -cf - . \
+                | tar -xf - -C /tmp/debbuild/clona
+              cp -a packaging/debian /tmp/debbuild/clona/debian
+              rm -f /tmp/debbuild/clona/debian/changelog.in
+              cp build/packaging/debian/changelog /tmp/debbuild/clona/debian/changelog
+              (cd /tmp/debbuild/clona && dpkg-buildpackage -us -uc -b)
+              ls -la /tmp/debbuild/clona_*.deb
+              dpkg -c /tmp/debbuild/clona_*.deb
+              cp /tmp/debbuild/clona_*.deb dist/
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - name: Install build dependencies
+        run: ${{ matrix.install }}
+
+      - uses: actions/checkout@v7
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DCMAKE_CXX_FLAGS="-Werror"
+
+      - name: Verify tag matches CMake version
+        if: inputs.verify_tag
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          CMAKE_VERSION="$(sed -n 's/^pkgver=//p' build/packaging/arch/PKGBUILD)"
+          if [ "${TAG_VERSION}" != "${CMAKE_VERSION}" ]; then
+            echo "Tag version (${TAG_VERSION}) does not match CMakeLists.txt (${CMAKE_VERSION})" >&2
+            exit 1
+          fi
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Verify install layout and CLI
+        run: |
+          DESTDIR="$PWD/stage" cmake --install build
+          test -x stage/usr/bin/clona
+          test -f stage/usr/share/applications/clona.desktop
+          test -f stage/usr/share/icons/hicolor/scalable/apps/clona.svg
+          test -f stage/usr/share/man/man1/clona.1
+          QT_QPA_PLATFORM=offscreen stage/usr/bin/clona --version
+          QT_QPA_PLATFORM=offscreen stage/usr/bin/clona --help
+
+      - name: Build native package
+        run: ${{ matrix.package }}
+
+      - name: Upload package artifact
+        if: inputs.upload_artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.distro }}
+          path: dist/*

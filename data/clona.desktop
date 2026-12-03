@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Clona
+GenericName=Wide-Gamut Image Viewer
+Comment=Wayland Vulkan/libplacebo FP16 scRGB image viewer
+Exec=clona %F
+Icon=clona
+Terminal=false
+Categories=Graphics;Viewer;Photography;
+MimeType=image/png;image/jpeg;image/jxl;image/webp;image/avif;image/heif;image/tiff;image/bmp;image/x-exr;
+StartupNotify=true

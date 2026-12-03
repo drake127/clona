@@ -1,0 +1,51 @@
+Name:           clona
+Version:        @PROJECT_VERSION@
+Release:        1%{?dist}
+Summary:        Wayland Vulkan/libplacebo FP16 linear scRGB wide-gamut image viewer
+
+License:        Artistic-2.0
+URL:            https://github.com/drake127/clona
+Source0:        %{url}/archive/refs/tags/v%{version}/%{name}-%{version}.tar.gz
+
+BuildRequires:  cmake >= 3.20
+BuildRequires:  gcc-c++
+BuildRequires:  ninja-build
+BuildRequires:  pkgconfig(exiv2)
+BuildRequires:  pkgconfig(libplacebo)
+BuildRequires:  pkgconfig(wayland-client)
+BuildRequires:  pkgconfig(wayland-protocols) >= 1.41
+BuildRequires:  qt6-qtbase-devel
+BuildRequires:  qt6-qtbase-private-devel
+BuildRequires:  qt6-qtsvg-devel
+BuildRequires:  vulkan-headers
+BuildRequires:  vulkan-loader-devel
+
+Recommends:     kf6-kimageformats
+Recommends:     qt6-qtimageformats
+
+%description
+Lightweight C++23 wide-gamut image browser and viewer for Wayland built on
+Vulkan, libplacebo, Qt 6, and Exiv2. Presents an unbounded FP16 linear scRGB
+Vulkan swapchain tagged via wp_color_management_v1.
+
+%prep
+%autosetup -n %{name}-%{version}
+
+%build
+%cmake -G Ninja
+%cmake_build
+
+%install
+%cmake_install
+
+%files
+%license LICENSE
+%doc README.md
+%{_bindir}/clona
+%{_datadir}/applications/clona.desktop
+%{_datadir}/icons/hicolor/scalable/apps/clona.svg
+%{_mandir}/man1/clona.1*
+
+%changelog
+* Thu Dec 03 2026 Clona Maintainers <clona@localhost> - @PROJECT_VERSION@-1
+- Release @PROJECT_VERSION@

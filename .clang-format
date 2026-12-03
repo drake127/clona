@@ -1,0 +1,26 @@
+BasedOnStyle: LLVM
+Language: Cpp
+Standard: c++23
+
+# Indentation: tabs (width 4)
+UseTab: ForIndentation
+TabWidth: 4
+IndentWidth: 4
+ContinuationIndentWidth: 4
+ColumnLimit: 120
+
+# Braces on new line (Allman)
+BreakBeforeBraces: Allman
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortEnumsOnASingleLine: true
+AllowShortBlocksOnASingleLine: Empty
+
+# Match existing project conventions
+PointerAlignment: Middle
+QualifierAlignment: Left
+NamespaceIndentation: None
+AccessModifierOffset: -4
+IndentCaseLabels: false
+IncludeBlocks: Preserve
+SortIncludes: CaseInsensitive

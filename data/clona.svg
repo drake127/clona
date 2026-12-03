@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff1a3c"/>
+      <stop offset="33%" stop-color="#ffc400"/>
+      <stop offset="66%" stop-color="#00f068"/>
+      <stop offset="100%" stop-color="#1e78ff"/>
+    </linearGradient>
+    <radialGradient id="bg" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#252936"/>
+      <stop offset="100%" stop-color="#101218"/>
+    </radialGradient>
+    <linearGradient id="b0" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff1738"/>
+      <stop offset="100%" stop-color="#ff5e2b"/>
+    </linearGradient>
+    <linearGradient id="b1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff9900"/>
+      <stop offset="100%" stop-color="#ffe100"/>
+    </linearGradient>
+    <linearGradient id="b2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#00f260"/>
+      <stop offset="100%" stop-color="#00c853"/>
+    </linearGradient>
+    <linearGradient id="b3" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#00eaff"/>
+      <stop offset="100%" stop-color="#00a6ff"/>
+    </linearGradient>
+    <linearGradient id="b4" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#246bff"/>
+      <stop offset="100%" stop-color="#6b4cff"/>
+    </linearGradient>
+    <linearGradient id="b5" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#d914ff"/>
+      <stop offset="100%" stop-color="#ff1f7a"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Deep slate rounded frame with vibrant spectral rim -->
+  <rect x="7" y="7" width="114" height="114" rx="27" fill="url(#bg)" stroke="url(#rim)" stroke-width="5"/>
+  <!-- Lens housing -->
+  <circle cx="64" cy="64" r="44" fill="#0b0d12" stroke="#2d3342" stroke-width="2"/>
+
+  <!-- 6-blade camera shutter fitted strictly to circle r=42 (no clipPath needed) -->
+  <g stroke="#0e1016" stroke-width="2.6" stroke-linejoin="round">
+    <path d="M60.34,22.16 A42,42 0 0,1 98.40,39.91 L79.44,62.65 L70.55,49.95 Z" fill="url(#b0)" transform="rotate(0 64 64)"/>
+    <path d="M60.34,22.16 A42,42 0 0,1 98.40,39.91 L79.44,62.65 L70.55,49.95 Z" fill="url(#b1)" transform="rotate(60 64 64)"/>
+    <path d="M60.34,22.16 A42,42 0 0,1 98.40,39.91 L79.44,62.65 L70.55,49.95 Z" fill="url(#b2)" transform="rotate(120 64 64)"/>
+    <path d="M60.34,22.16 A42,42 0 0,1 98.40,39.91 L79.44,62.65 L70.55,49.95 Z" fill="url(#b3)" transform="rotate(180 64 64)"/>
+    <path d="M60.34,22.16 A42,42 0 0,1 98.40,39.91 L79.44,62.65 L70.55,49.95 Z" fill="url(#b4)" transform="rotate(240 64 64)"/>
+    <path d="M60.34,22.16 A42,42 0 0,1 98.40,39.91 L79.44,62.65 L70.55,49.95 Z" fill="url(#b5)" transform="rotate(300 64 64)"/>
+  </g>
+
+  <!-- Inner dark pupil + luminous spectral ring -->
+  <circle cx="64" cy="64" r="15" fill="#0d0f15" stroke="url(#rim)" stroke-width="2.2"/>
+</svg>

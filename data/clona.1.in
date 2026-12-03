@@ -1,0 +1,107 @@
+.TH CLONA 1 "2026-12-03" "Clona @PROJECT_VERSION@" "User Commands"
+.SH NAME
+clona \- Wayland wide-gamut FP16 linear scRGB image browser and viewer
+.SH SYNOPSIS
+.B clona
+[\fIOPTIONS\fR] [\fIPATHS\fR...]
+.SH DESCRIPTION
+.B Clona
+is a lightweight C++23 wide-gamut image browser and viewer for Wayland
+(KDE Plasma / KWin) built on Vulkan, libplacebo, Qt 6, and Exiv2.
+.PP
+It presents an unbounded FP16 linear scRGB Vulkan swapchain tagged via
+\fBwp_color_management_v1\fR (\fIext_linear\fR, with automatic fallback to
+10-bit Display P3 Gamma 2.2), keeping Qt UI chrome HiDPI-scaled while rendering
+photos 1:1 in physical panel pixels with GPU ICC 3D-LUT conversion,
+EWA LanczosSharp / Nearest upscaling, Hermite / Mitchell downscaling, and
+optional ISO 21496-1 Ultra HDR Gain Map reconstruction.
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Display command-line usage information and exit.
+.TP
+.BR \-v ", " \-\-version
+Display version information and exit.
+.SH KEYBOARD SHORTCUTS
+.SS View Modes
+.TP
+.B Alt+1
+Single Photo view (full physical resolution).
+.TP
+.B Alt+2
+Filmstrip view (3-up centered comparison).
+.TP
+.BR Alt+3 ", " B ", " Tab
+Browse Grid view (dynamic Gwenview-style grid with smooth scrolling).
+.TP
+.BR Enter ", " Double-click
+Open active photo in Single view (or toggle Fit / 1:1 in Single view).
+.TP
+.B Esc
+Return to Browse Grid from Single view, or exit Fullscreen.
+.TP
+.BR F ", " F11
+Toggle Fullscreen.
+.SS Navigation
+.TP
+.BR Left / Right ", " Space / Backspace ", " J / K
+Previous / Next photo.
+.TP
+.B Up / Down
+Previous / Next row in Browse Grid.
+.TP
+.B PageUp / PageDown
+Previous / Next page.
+.TP
+.B Home / End
+First / Last photo in the directory.
+.SS Zoom, Scaling & Color Analysis
+.TP
+.B Mouse Wheel
+Zoom toward cursor (Single / Filmstrip) or smooth scroll (Browse).
+.TP
+.B Ctrl + Mouse Wheel
+Adjust Browse Grid tile size.
+.TP
+.BR 0 ", " 1
+Fit to Window / Actual Size (1:1 physical monitor pixels).
+.TP
+.BR + ", " \-
+Zoom In / Zoom Out.
+.TP
+.B N
+Toggle Pixelized (\fINearest\fR) upscaling for raw pixel inspection.
+.TP
+.B G
+Toggle GPU Gamut Overlay (magenta = out-of-sRGB wide gamut, amber = HDR > 1.0).
+.TP
+.B H
+Toggle Ultra HDR Gain Map (ISO 21496-1 FP16 linear HDR reconstruction).
+.SS Panels & File Actions
+.TP
+.B F9
+Toggle left Folders tree panel.
+.TP
+.B I
+Toggle right EXIF Info panel (including Ultra HDR Gain Map detection).
+.TP
+.B F1
+Open in-app Manual & Keyboard Shortcuts dialog.
+.TP
+.BR Ctrl+O ", " Ctrl+Shift+O
+Open File / Open Directory.
+.TP
+.BR Delete ", " Shift+Delete
+Move active file to Trash / Delete Permanently.
+.TP
+.BR Q ", " Ctrl+Q
+Quit Clona.
+.SH FILES
+.TP
+.I ~/.config/clona/clona.conf
+Stored window geometry, dock state, Browse tile size, and scaler preferences.
+.TP
+.I ~/.cache/clona/placebo.cache
+Persistent libplacebo SPIR-V shader and GPU ICC 3D-LUT disk cache.
+.SH LICENSE
+Artistic License 2.0 (Artistic-2.0).
