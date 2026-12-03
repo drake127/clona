@@ -1,13 +1,49 @@
 #include "image_buffer.h"
 
+#include <QFloat16>
+
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <vector>
 
 namespace clona
 {
 
 namespace
 {
+
+float sampleChannelF32(const uint8_t * px, PixelFormat fmt, int ch) noexcept
+{
+	switch (fmt)
+	{
+	case PixelFormat::Gray8:
+		return (ch == 3) ? 1.0f : (static_cast<float>(px[0]) / 255.0f);
+	case PixelFormat::Rgba8:
+		return static_cast<float>(px[ch]) / 255.0f;
+	case PixelFormat::Rgba16:
+	{
+		uint16_t v = 0;
+		std::memcpy(&v, px + ch * 2, 2);
+		return static_cast<float>(v) / 65535.0f;
+	}
+	case PixelFormat::Rgba16F:
+	{
+		qfloat16 h{};
+		std::memcpy(&h, px + ch * 2, 2);
+		float f = 0.0f;
+		qFloatFromFloat16(&f, &h, 1);
+		return f;
+	}
+	case PixelFormat::Rgba32F:
+	{
+		float f = 0.0f;
+		std::memcpy(&f, px + ch * 4, 4);
+		return f;
+	}
+	}
+	return 0.0f;
+}
 
 ImageBuffer applyQuarterTurnsAndFlip(const ImageBuffer & src, int cwTurns, bool flipH, bool flipV)
 {
@@ -107,6 +143,105 @@ ImageBuffer ImageBuffer::applyExifOrientation(int orientation) const
 	default:
 		return *this;
 	}
+}
+
+ImageBuffer ImageBuffer::convertToRgba8() const
+{
+	if (isEmpty() || format == PixelFormat::Rgba8) return *this;
+	ImageBuffer dst;
+	dst.allocate(width, height, PixelFormat::Rgba8, hasAlpha);
+	const int srcBpp = bpp();
+	for (int y = 0; y < height; ++y)
+	{
+		const uint8_t * srcRow = constScanLine(y);
+		uint8_t * dstRow = dst.scanLine(y);
+		for (int x = 0; x < width; ++x)
+		{
+			const uint8_t * s = srcRow + x * srcBpp;
+			uint8_t * d = dstRow + x * 4;
+			for (int c = 0; c < 4; ++c)
+			{
+				const float v = std::clamp(sampleChannelF32(s, format, c), 0.0f, 1.0f);
+				d[c] = static_cast<uint8_t>(std::lround(v * 255.0f));
+			}
+			if (!hasAlpha) d[3] = 255;
+		}
+	}
+	return dst;
+}
+
+ImageBuffer ImageBuffer::convertToRgba16() const
+{
+	if (isEmpty() || format == PixelFormat::Rgba16) return *this;
+	ImageBuffer dst;
+	dst.allocate(width, height, PixelFormat::Rgba16, hasAlpha);
+	const int srcBpp = bpp();
+	for (int y = 0; y < height; ++y)
+	{
+		const uint8_t * srcRow = constScanLine(y);
+		auto * dstRow = reinterpret_cast<uint16_t *>(dst.scanLine(y));
+		for (int x = 0; x < width; ++x)
+		{
+			const uint8_t * s = srcRow + x * srcBpp;
+			uint16_t * d = dstRow + x * 4;
+			for (int c = 0; c < 4; ++c)
+			{
+				const float v = std::clamp(sampleChannelF32(s, format, c), 0.0f, 1.0f);
+				d[c] = static_cast<uint16_t>(std::lround(v * 65535.0f));
+			}
+			if (!hasAlpha) d[3] = 65535;
+		}
+	}
+	return dst;
+}
+
+ImageBuffer ImageBuffer::convertToRgba16F() const
+{
+	if (isEmpty() || format == PixelFormat::Rgba16F) return *this;
+	ImageBuffer dst;
+	dst.allocate(width, height, PixelFormat::Rgba16F, hasAlpha);
+	const int srcBpp = bpp();
+	std::vector<float> rowFlt(static_cast<size_t>(width) * 4);
+	for (int y = 0; y < height; ++y)
+	{
+		const uint8_t * srcRow = constScanLine(y);
+		for (int x = 0; x < width; ++x)
+		{
+			const uint8_t * s = srcRow + x * srcBpp;
+			float * d = rowFlt.data() + x * 4;
+			for (int c = 0; c < 4; ++c)
+			{
+				d[c] = sampleChannelF32(s, format, c);
+			}
+			if (!hasAlpha) d[3] = 1.0f;
+		}
+		qFloatToFloat16(reinterpret_cast<qfloat16 *>(dst.scanLine(y)), rowFlt.data(),
+		                static_cast<qsizetype>(rowFlt.size()));
+	}
+	return dst;
+}
+
+ImageBuffer ImageBuffer::convertToGray8() const
+{
+	if (isEmpty() || format == PixelFormat::Gray8) return *this;
+	ImageBuffer dst;
+	dst.allocate(width, height, PixelFormat::Gray8, false);
+	const int srcBpp = bpp();
+	for (int y = 0; y < height; ++y)
+	{
+		const uint8_t * srcRow = constScanLine(y);
+		uint8_t * dstRow = dst.scanLine(y);
+		for (int x = 0; x < width; ++x)
+		{
+			const uint8_t * s = srcRow + x * srcBpp;
+			const float r = std::clamp(sampleChannelF32(s, format, 0), 0.0f, 1.0f);
+			const float g = std::clamp(sampleChannelF32(s, format, 1), 0.0f, 1.0f);
+			const float b = std::clamp(sampleChannelF32(s, format, 2), 0.0f, 1.0f);
+			const float luma = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+			dstRow[x] = static_cast<uint8_t>(std::lround(luma * 255.0f));
+		}
+	}
+	return dst;
 }
 
 } // namespace clona
