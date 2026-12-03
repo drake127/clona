@@ -64,6 +64,7 @@ add_custom_command(
 add_library(clona_core STATIC
     src/core/vulkan_renderer.cpp
     src/core/vulkan_renderer.h
+    src/core/image_buffer.h
     src/core/wayland_cm.cpp
     src/core/wayland_cm.h
     src/core/display_color_backend.h
@@ -122,7 +123,8 @@ target_link_libraries(clona PRIVATE
 )
 
 if(BUILD_TESTING)
-    # Unit tests will be registered here (e.g. via add_subdirectory(tests)).
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_subdirectory(tests)
 endif()
 
 configure_file(data/clona.1.in "${CMAKE_CURRENT_BINARY_DIR}/clona.1" @ONLY)
