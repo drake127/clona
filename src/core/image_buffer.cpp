@@ -145,6 +145,60 @@ ImageBuffer ImageBuffer::applyExifOrientation(int orientation) const
 	}
 }
 
+ImageBuffer ImageBuffer::downscaleToMaxDim(int maxDimension) const
+{
+	if (isEmpty() || maxDimension <= 0) return *this;
+	const int longest = std::max(width, height);
+	if (longest <= maxDimension) return *this;
+
+	const double scale = static_cast<double>(maxDimension) / static_cast<double>(longest);
+	const int dstW = std::max(1, static_cast<int>(std::lround(width * scale)));
+	const int dstH = std::max(1, static_cast<int>(std::lround(height * scale)));
+
+	// Always produce a clean Rgba8 preview for Browse thumbnails.
+	const ImageBuffer srcRgba = (format == PixelFormat::Rgba8) ? *this : convertToRgba8();
+	ImageBuffer dst;
+	dst.allocate(dstW, dstH, PixelFormat::Rgba8, srcRgba.hasAlpha);
+
+	const double rx = static_cast<double>(width) / static_cast<double>(dstW);
+	const double ry = static_cast<double>(height) / static_cast<double>(dstH);
+
+	for (int y = 0; y < dstH; ++y)
+	{
+		const int sy0 = std::clamp(static_cast<int>(std::floor(y * ry)), 0, height - 1);
+		const int sy1 = std::clamp(static_cast<int>(std::ceil((y + 1) * ry)), sy0 + 1, height);
+		uint8_t * dstRow = dst.scanLine(y);
+
+		for (int x = 0; x < dstW; ++x)
+		{
+			const int sx0 = std::clamp(static_cast<int>(std::floor(x * rx)), 0, width - 1);
+			const int sx1 = std::clamp(static_cast<int>(std::ceil((x + 1) * rx)), sx0 + 1, width);
+			uint32_t acc[4] = {0, 0, 0, 0};
+			uint32_t cnt = 0;
+			for (int sy = sy0; sy < sy1; ++sy)
+			{
+				const uint8_t * sRow = srcRgba.constScanLine(sy);
+				for (int sx = sx0; sx < sx1; ++sx)
+				{
+					const uint8_t * p = sRow + sx * 4;
+					acc[0] += p[0];
+					acc[1] += p[1];
+					acc[2] += p[2];
+					acc[3] += p[3];
+					++cnt;
+				}
+			}
+			const uint32_t half = cnt / 2;
+			uint8_t * d = dstRow + x * 4;
+			d[0] = static_cast<uint8_t>((acc[0] + half) / cnt);
+			d[1] = static_cast<uint8_t>((acc[1] + half) / cnt);
+			d[2] = static_cast<uint8_t>((acc[2] + half) / cnt);
+			d[3] = srcRgba.hasAlpha ? static_cast<uint8_t>((acc[3] + half) / cnt) : 255;
+		}
+	}
+	return dst;
+}
+
 ImageBuffer ImageBuffer::convertToRgba8() const
 {
 	if (isEmpty() || format == PixelFormat::Rgba8) return *this;
