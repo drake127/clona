@@ -91,6 +91,26 @@ private slots:
 		QVERIFY(!parseIso214961(std::span<const uint8_t>(blob.data(), blob.size() - 3)).has_value());
 	}
 
+	void testJhgmBoxRoundTrip()
+	{
+		GainMapParams gp;
+		gp.gainMapMax = {2.5f, 2.5f, 2.5f};
+		gp.hdrCapacityMax = 2.5f;
+		const std::vector<uint8_t> iso = serializeIso214961(gp);
+		const std::vector<uint8_t> fakeCodestream = {0xFF, 0x0A, 0x11, 0x22, 0x33, 0x44};
+
+		const std::vector<uint8_t> box = serializeJhgmBox(iso, fakeCodestream);
+		const auto parsed = parseJhgmBox(box);
+		QVERIFY(parsed.has_value());
+		QCOMPARE(parsed->isoMetadata.size(), iso.size());
+		QCOMPARE(parsed->gainMapCodestream.size(), fakeCodestream.size());
+
+		const auto parsedParams = parseIso214961(parsed->isoMetadata);
+		QVERIFY(parsedParams.has_value());
+		QVERIFY(std::abs(parsedParams->gainMapMax[0] - 2.5f) < 1e-4f);
+		QVERIFY(!parseJhgmBox({}).has_value());
+	}
+
 	void testJpegApp2AndMpfRoundTrip()
 	{
 		GainMapParams gp;
