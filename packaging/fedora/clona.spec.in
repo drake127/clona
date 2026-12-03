@@ -11,6 +11,7 @@ BuildRequires:  cmake >= 3.20
 BuildRequires:  gcc-c++
 BuildRequires:  ninja-build
 BuildRequires:  pkgconfig(exiv2)
+BuildRequires:  pkgconfig(lcms2)
 BuildRequires:  pkgconfig(libplacebo)
 BuildRequires:  pkgconfig(wayland-client)
 BuildRequires:  pkgconfig(wayland-protocols) >= 1.41

@@ -20,6 +20,7 @@ COMMON_DEPEND="
 	>=dev-qt/qtbase-6.10:6[gui,wayland,widgets]
 	>=dev-qt/qtsvg-6.10:6
 	media-gfx/exiv2:=
+	media-libs/lcms:2
 	media-libs/libplacebo:=[lcms,vulkan]
 	media-libs/vulkan-loader
 "

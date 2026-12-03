@@ -8,6 +8,7 @@ url='https://github.com/drake127/clona'
 license=('Artistic-2.0')
 depends=(
 	'exiv2'
+	'lcms2'
 	'libplacebo'
 	'qt6-base'
 	'qt6-svg'
