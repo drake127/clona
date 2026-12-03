@@ -108,6 +108,9 @@ struct ImageBuffer
 	{
 		return data.get() + static_cast<size_t>(y) * strideBytes;
 	}
+
+	/// Applies EXIF orientation tag (1..8) in-place/returned copy.
+	[[nodiscard]] ImageBuffer applyExifOrientation(int orientation) const;
 };
 
 } // namespace clona
