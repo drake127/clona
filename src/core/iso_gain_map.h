@@ -37,4 +37,18 @@ void injectJpegApp2Segment(std::vector<uint8_t> & jpegBytes, std::span<const uin
 /// pointing to an appended secondary Gain Map JPEG of size @p gainMapSize bytes.
 void injectJpegUltraHdrApp2(std::vector<uint8_t> & primaryJpeg, size_t gainMapSize);
 
+/// Parsed views into a JPEG XL `jhgm` (Gain Map Bundle) box.
+struct ParsedJhgmBox
+{
+	std::span<const uint8_t> isoMetadata;
+	std::span<const uint8_t> gainMapCodestream;
+};
+
+/// Serializes ISO 21496-1 metadata + naked JXL gain map codestream into a standard `jhgm` box payload.
+[[nodiscard]] std::vector<uint8_t> serializeJhgmBox(std::span<const uint8_t> isoMetadata,
+                                                    std::span<const uint8_t> gainMapCodestream);
+
+/// Parses a JPEG XL `jhgm` box payload into its ISO 21496-1 metadata and naked JXL codestream views.
+[[nodiscard]] std::optional<ParsedJhgmBox> parseJhgmBox(std::span<const uint8_t> boxBytes);
+
 } // namespace clona

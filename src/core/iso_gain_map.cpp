@@ -1,6 +1,7 @@
 #include "iso_gain_map.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 
@@ -468,6 +469,59 @@ void injectJpegUltraHdrApp2(std::vector<uint8_t> & primaryJpeg, size_t gainMapSi
 	seg.insert(seg.end(), mpfPayload.begin(), mpfPayload.end());
 
 	primaryJpeg.insert(primaryJpeg.begin() + static_cast<std::ptrdiff_t>(mpfInsertPos), seg.begin(), seg.end());
+}
+
+std::vector<uint8_t> serializeJhgmBox(std::span<const uint8_t> isoMetadata, std::span<const uint8_t> gainMapCodestream)
+{
+	if (isoMetadata.size() > 0xFFFFu) return {};
+	if (gainMapCodestream.size() > std::numeric_limits<size_t>::max() - 8u - isoMetadata.size()) return {};
+
+	const std::array<uint8_t, 3> header{
+	    0, // jhgm_version = 0
+	    static_cast<uint8_t>((isoMetadata.size() >> 8) & 0xFF),
+	    static_cast<uint8_t>(isoMetadata.size() & 0xFF),
+	};
+	constexpr std::array<uint8_t, 5> colorEncoding{}; // has_color_encoding = false, alt_icc_size = 0
+
+	std::vector<uint8_t> out;
+	out.reserve(header.size() + isoMetadata.size() + colorEncoding.size() + gainMapCodestream.size());
+	out.insert(out.end(), header.begin(), header.end());
+	out.insert(out.end(), isoMetadata.begin(), isoMetadata.end());
+	out.insert(out.end(), colorEncoding.begin(), colorEncoding.end());
+	out.insert(out.end(), gainMapCodestream.begin(), gainMapCodestream.end());
+	return out;
+}
+
+std::optional<ParsedJhgmBox> parseJhgmBox(std::span<const uint8_t> boxBytes)
+{
+	if (boxBytes.size() < 8) return std::nullopt;
+	if (boxBytes[0] != 0) return std::nullopt; // jhgm_version must be 0
+
+	const uint16_t metaSize = static_cast<uint16_t>((static_cast<uint16_t>(boxBytes[1]) << 8) | boxBytes[2]);
+	const size_t afterMeta = 3 + static_cast<size_t>(metaSize);
+	if (afterMeta + 5 > boxBytes.size()) return std::nullopt;
+
+	const auto isoMeta = boxBytes.subspan(3, metaSize);
+	const uint8_t hasColorEnc = boxBytes[afterMeta];
+
+	if (hasColorEnc == 0)
+	{
+		const size_t iccLenPos = afterMeta + 1;
+		const uint32_t altIccSize = readU32Endian(boxBytes.data() + iccLenPos, true);
+		const size_t gmPos = iccLenPos + 4 + static_cast<size_t>(altIccSize);
+		if (gmPos + 2 > boxBytes.size()) return std::nullopt;
+		return ParsedJhgmBox{isoMeta, boxBytes.subspan(gmPos)};
+	}
+
+	// Fallback if an external encoder included a bit-packed JxlColorEncoding: scan for naked JXL signature 0xFF 0x0A.
+	for (size_t pos = afterMeta + 1; pos + 2 <= boxBytes.size(); ++pos)
+	{
+		if (boxBytes[pos] == 0xFF && boxBytes[pos + 1] == 0x0A)
+		{
+			return ParsedJhgmBox{isoMeta, boxBytes.subspan(pos)};
+		}
+	}
+	return std::nullopt;
 }
 
 } // namespace clona
