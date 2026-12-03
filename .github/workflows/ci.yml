@@ -21,7 +21,7 @@ jobs:
           clang-format --version
 
       - name: Check C++ formatting
-        run: clang-format --dry-run --Werror src/*.cpp src/*.h
+        run: clang-format --dry-run --Werror src/core/*.cpp src/core/*.h src/app/*.cpp src/app/*.h
 
   build:
     uses: ./.github/workflows/build.yml
