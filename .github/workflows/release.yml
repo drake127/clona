@@ -1,0 +1,39 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    uses: ./.github/workflows/build.yml
+    with:
+      upload_artifacts: true
+      verify_tag: true
+
+  release:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Prepare versioned Gentoo ebuild
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          cp packaging/gentoo/media-gfx/clona/clona.ebuild.in "dist/clona-${VERSION}.ebuild"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*

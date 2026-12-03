@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  format:
+    name: Format check (clang-format)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Ensure clang-format is installed
+        run: |
+          if ! command -v clang-format >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends clang-format
+          fi
+          clang-format --version
+
+      - name: Check C++ formatting
+        run: clang-format --dry-run --Werror src/*.cpp src/*.h
+
+  build:
+    uses: ./.github/workflows/build.yml

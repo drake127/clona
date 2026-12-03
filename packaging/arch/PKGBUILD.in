@@ -1,0 +1,43 @@
+# Maintainer: Clona Maintainers <clona@localhost>
+pkgname=clona
+pkgver=@PROJECT_VERSION@
+pkgrel=1
+pkgdesc='Wayland Vulkan/libplacebo FP16 linear scRGB wide-gamut image viewer'
+arch=('x86_64' 'aarch64')
+url='https://github.com/drake127/clona'
+license=('Artistic-2.0')
+depends=(
+	'exiv2'
+	'libplacebo'
+	'qt6-base'
+	'qt6-svg'
+	'vulkan-icd-loader'
+	'wayland'
+)
+makedepends=(
+	'cmake'
+	'ninja'
+	'pkgconf'
+	'vulkan-headers'
+	'wayland-protocols'
+)
+optdepends=(
+	'kimageformats: JPEG XL, AVIF, HEIF and other image formats'
+	'qt6-imageformats: TIFF, WebP and other image formats'
+)
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+	cmake -B build -S "${pkgname}-${pkgver}" -G Ninja \
+		-DCMAKE_BUILD_TYPE=None \
+		-DCMAKE_INSTALL_PREFIX=/usr \
+		-Wno-dev
+	cmake --build build
+}
+
+package() {
+	DESTDIR="${pkgdir}" cmake --install build
+	install -Dm644 "${pkgname}-${pkgver}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+	install -Dm644 "${pkgname}-${pkgver}/README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+}

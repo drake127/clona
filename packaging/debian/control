@@ -1,0 +1,33 @@
+Source: clona
+Section: graphics
+Priority: optional
+Maintainer: Clona Maintainers <clona@localhost>
+Build-Depends:
+ cmake (>= 3.20),
+ debhelper-compat (= 13),
+ g++,
+ libexiv2-dev,
+ libplacebo-dev,
+ libvulkan-dev,
+ libwayland-bin,
+ libwayland-dev,
+ ninja-build,
+ pkg-config,
+ qt6-base-dev,
+ qt6-base-private-dev,
+ qt6-svg-dev,
+ wayland-protocols (>= 1.41),
+Standards-Version: 4.7.0
+Homepage: https://github.com/drake127/clona
+
+Package: clona
+Architecture: any
+Depends:
+ ${misc:Depends},
+ ${shlibs:Depends},
+Recommends:
+ kimageformat6-plugins | qt6-image-formats-plugins,
+Description: Wayland Vulkan/libplacebo FP16 linear scRGB wide-gamut image viewer
+ Lightweight C++23 wide-gamut image browser and viewer for Wayland built on
+ Vulkan, libplacebo, Qt 6, and Exiv2. Presents an unbounded FP16 linear scRGB
+ Vulkan swapchain tagged via wp_color_management_v1.

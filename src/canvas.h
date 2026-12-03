@@ -1,0 +1,163 @@
+#pragma once
+
+#include "image_loader.h"
+#include "photo_item.h"
+#include "types.h"
+#include "view_layout.h"
+#include "vulkan_renderer.h"
+
+#include <QElapsedTimer>
+#include <QFileSystemWatcher>
+#include <QPointF>
+#include <QString>
+#include <QVector2D>
+#include <QWindow>
+
+#include <unordered_map>
+#include <vector>
+
+namespace clona
+{
+
+/// Qt QWindow uniting ViewLayout (geometry), PhotoItem pool (entities), ImageCache (async I/O),
+/// and VulkanRenderer (GPU presentation) into a Gwenview-style wide-gamut photo browser & viewer.
+class Canvas : public QWindow
+{
+	Q_OBJECT
+
+public:
+	static constexpr int kMinTileSize = 140;
+	static constexpr int kMaxTileSize = 840;
+	static constexpr int kDefaultTileSize = 320;
+
+	explicit Canvas(QWindow * parent = nullptr);
+	~Canvas() override;
+
+	// Navigation & file state
+	void setFiles(std::vector<QString> files, int startIndex);
+	void stepImage(int delta);
+	void stepRow(int rowDelta);
+	void stepPage(int pageDelta);
+	void jumpTo(int idx);
+	void jumpToLast();
+	void deleteActiveFile(bool permanent);
+
+	// View mode, Browse tile-size, and scaling configuration
+	void setViewMode(ViewMode mode);
+	void toggleBrowseMode();
+	[[nodiscard]] ViewMode viewMode() const noexcept { return m_viewMode; }
+	void setBrowseTileSize(int logicalPx);
+	[[nodiscard]] int browseTileSize() const noexcept { return m_browseTileSize; }
+	void setScrollY(int physicalPx);
+	void setUpscaler(Upscaler mode);
+	void togglePixelized();
+	[[nodiscard]] Upscaler upscaler() const noexcept { return m_upscaler; }
+	void setDownscaler(Downscaler filter);
+	[[nodiscard]] Downscaler downscaler() const noexcept { return m_downscaler; }
+	void setGamutOverlay(bool enabled);
+	void toggleGamutOverlay();
+	[[nodiscard]] bool gamutOverlay() const noexcept { return m_gamutOverlay; }
+	void setUltraHdrEnabled(bool enabled);
+	[[nodiscard]] bool ultraHdrEnabled() const noexcept { return m_ultraHdrEnabled; }
+	void resetFit();
+	void setOneToOne();
+	void zoomBy(float factor);
+
+	// UI metadata helpers
+	[[nodiscard]] QString currentStatusText() const;
+	[[nodiscard]] QString currentWindowTitle() const;
+	[[nodiscard]] QString currentDirectory() const;
+	[[nodiscard]] QString activeFilePath() const;
+
+signals:
+	void statusChanged();
+	void activeFileChanged(const QString & path);
+	void viewModeChanged(ViewMode mode);
+	void browseTileSizeChanged(int logicalPx);
+	void scrollStateChanged(int value, int maximum, int pageStep);
+	void upscalerChanged(Upscaler mode);
+	void gamutOverlayChanged(bool enabled);
+	void ultraHdrChanged(bool enabled);
+	void fullscreenToggleRequested();
+	void exitFullscreenRequested();
+	void quitRequested();
+
+protected:
+	void exposeEvent(QExposeEvent * e) override;
+	void resizeEvent(QResizeEvent * e) override;
+	bool event(QEvent * e) override;
+	void wheelEvent(QWheelEvent * e) override;
+	void mouseDoubleClickEvent(QMouseEvent * e) override;
+	void mousePressEvent(QMouseEvent * e) override;
+	void mouseMoveEvent(QMouseEvent * e) override;
+	void mouseReleaseEvent(QMouseEvent * e) override;
+	void keyPressEvent(QKeyEvent * e) override;
+
+private:
+	struct QStringHash
+	{
+		size_t operator()(const QString & s) const noexcept { return qHash(s); }
+	};
+
+	enum class ZoomMode
+	{
+		Fit,
+		OneToOne
+	};
+
+	bool ensureRendererReady();
+	void renderFrame();
+	void scheduleRender();
+	void syncVisibleItems();
+	void onImageDecoded(const QString & path, int maxDim, bool ultraHdr,
+	                    std::expected<DecodedImage, std::string> result);
+	void prefetchNeighbors();
+	void updateDirectoryWatcher();
+	void onDirectoryChanged(const QString & dirPath);
+	void resetView(ZoomMode mode = ZoomMode::Fit);
+	void startScrollAnimation(float targetScrollY);
+	void advanceScrollAnimation();
+	void emitScrollState();
+
+	[[nodiscard]] float effectiveDpr() const noexcept;
+	[[nodiscard]] std::pair<int, int> desiredPhysicalSize() const noexcept;
+	[[nodiscard]] int desiredMaxDimBucket() const noexcept;
+	[[nodiscard]] bool useNearestUpscale(float scale) const noexcept;
+	[[nodiscard]] const LayoutCell * cellAtWidgetPos(QPointF pos) const noexcept;
+	void applyZoom(float factor, QPointF anchorWidgetPos);
+
+	std::vector<QString> m_files;
+	int m_index = 0;
+	ViewMode m_viewMode = ViewMode::Single;
+	int m_browseTileSize = kDefaultTileSize;
+	Upscaler m_upscaler = Upscaler::AutoNearest;
+	Downscaler m_downscaler = Downscaler::Hermite;
+	bool m_gamutOverlay = false;
+	bool m_ultraHdrEnabled = true;
+
+	ImageCache m_cache;
+	VulkanRenderer m_renderer;
+	QFileSystemWatcher m_dirWatcher;
+
+	LayoutResult m_layout;
+	std::unordered_map<QString, PhotoItem, QStringHash> m_items; ///< Dynamic VRAM pool of visible photos.
+	QString m_lastEmittedActivePath;
+
+	bool m_renderScheduled = false;
+	FrameMetrics m_metrics{};
+
+	// Smooth animated vertical scroll for Browse mode (~240 ms cubic ease-out).
+	float m_scrollY = 0.0f;
+	float m_scrollFrom = 0.0f;
+	float m_scrollTarget = 0.0f;
+	bool m_scrollAnimating = false;
+	QElapsedTimer m_scrollAnimTimer;
+
+	ZoomMode m_zoomMode = ZoomMode::Fit;
+	float m_zoom = 1.0f;
+	QVector2D m_pan;
+	QPointF m_pressPos;
+	QPointF m_lastPos;
+};
+
+} // namespace clona

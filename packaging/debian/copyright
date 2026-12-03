@@ -1,0 +1,9 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: clona
+Source: https://github.com/drake127/clona
+
+Files: *
+Copyright: 2026 Clona Contributors
+License: Artistic-2.0
+ This package is licensed under the Artistic License 2.0.
+ See the LICENSE file in the source distribution for the full license text.

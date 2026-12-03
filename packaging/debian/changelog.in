@@ -1,0 +1,5 @@
+clona (@PROJECT_VERSION@-1) unstable; urgency=medium
+
+  * Release @PROJECT_VERSION@.
+
+ -- Clona Maintainers <clona@localhost>  Thu, 03 Dec 2026 12:00:00 +0100
