@@ -61,29 +61,47 @@ add_custom_command(
     DEPENDS "${CM_XML}"
 )
 
-add_executable(clona
-    src/main.cpp
-    src/main_window.cpp
-    src/main_window.h
-    src/canvas.cpp
-    src/canvas.h
-    src/view_layout.cpp
-    src/view_layout.h
-    src/vulkan_renderer.cpp
-    src/vulkan_renderer.h
-    src/image_loader.cpp
-    src/image_loader.h
-    src/ultrahdr_parser.cpp
-    src/ultrahdr_parser.h
-    src/exif_reader.cpp
-    src/exif_reader.h
-    src/wayland_cm.cpp
-    src/wayland_cm.h
-    src/display_color_backend.h
-    src/photo_item.h
-    src/types.h
+add_library(clona_core STATIC
+    src/core/vulkan_renderer.cpp
+    src/core/vulkan_renderer.h
+    src/core/wayland_cm.cpp
+    src/core/wayland_cm.h
+    src/core/display_color_backend.h
+    src/core/view_layout.cpp
+    src/core/view_layout.h
+    src/core/types.h
     "${CM_HDR}"
     "${CM_SRC}"
+)
+
+target_include_directories(clona_core PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core"
+    "${CMAKE_CURRENT_BINARY_DIR}"
+)
+target_compile_options(clona_core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>)
+target_link_libraries(clona_core
+    PUBLIC
+        Qt6::Core
+        Qt6::Gui
+    PRIVATE
+        Vulkan::Vulkan
+        PkgConfig::WAYLAND_CLIENT
+        PkgConfig::PLACEBO
+)
+
+add_executable(clona
+    src/app/main.cpp
+    src/app/main_window.cpp
+    src/app/main_window.h
+    src/app/canvas.cpp
+    src/app/canvas.h
+    src/app/image_loader.cpp
+    src/app/image_loader.h
+    src/app/ultrahdr_parser.cpp
+    src/app/ultrahdr_parser.h
+    src/app/exif_reader.cpp
+    src/app/exif_reader.h
+    src/app/photo_item.h
 )
 
 # Embed data/clona.svg into the binary as :/icons/clona.svg (single source of truth for the app icon).
@@ -93,18 +111,13 @@ qt_add_resources(clona "clona_icons"
     FILES data/clona.svg
 )
 
-target_include_directories(clona PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(clona PRIVATE CLONA_VERSION="${PROJECT_VERSION}")
 target_compile_options(clona PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>)
 target_link_libraries(clona PRIVATE
-    Qt6::Core
-    Qt6::Gui
+    clona_core
     Qt6::GuiPrivate
     Qt6::Svg
     Qt6::Widgets
-    Vulkan::Vulkan
-    PkgConfig::WAYLAND_CLIENT
-    PkgConfig::PLACEBO
     PkgConfig::EXIV2
 )
 
