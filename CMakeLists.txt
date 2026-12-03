@@ -26,6 +26,7 @@ pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols>=1.41)
 pkg_check_modules(PLACEBO REQUIRED IMPORTED_TARGET libplacebo)
 pkg_check_modules(EXIV2 REQUIRED IMPORTED_TARGET exiv2)
+pkg_check_modules(LCMS2 REQUIRED IMPORTED_TARGET lcms2)
 
 # Verify libplacebo was compiled with Vulkan and lcms2 support.
 cmake_push_check_state(RESET)
@@ -89,6 +90,7 @@ target_link_libraries(clona_core
         Vulkan::Vulkan
         PkgConfig::WAYLAND_CLIENT
         PkgConfig::PLACEBO
+        PkgConfig::LCMS2
 )
 
 add_executable(clona

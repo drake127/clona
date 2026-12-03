@@ -4,7 +4,10 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <span>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace clona
 {
@@ -17,6 +20,15 @@ enum class PixelFormat
 	Rgba16,  ///< 4-channel 16-bit unsigned normalized RGBA.
 	Rgba16F, ///< 4-channel IEEE 754 binary16 half-float RGBA (linear HDR / wide gamut).
 	Rgba32F, ///< 4-channel 32-bit float RGBA.
+};
+
+/// Well-known RGB primaries for CICP / linear HDR frames without an embedded ICC profile.
+enum class ColorPrimaries
+{
+	Unknown,
+	Bt709,     ///< sRGB / Rec.709 primaries (D65).
+	DisplayP3, ///< DCI-P3 primaries with D65 white point.
+	Bt2020,    ///< Rec.2020 wide-gamut primaries (D65).
 };
 
 /// Contiguous, reference-counted pixel buffer for images and gain maps (zero-copy across cache & UI,
@@ -121,5 +133,23 @@ struct ImageBuffer
 	[[nodiscard]] ImageBuffer convertToRgba16F() const;
 	[[nodiscard]] ImageBuffer convertToGray8() const;
 };
+
+/// Colorimetric metadata associated with an ImageBuffer.
+struct ColorInfo
+{
+	std::vector<uint8_t> iccProfile;
+	ColorPrimaries primaries = ColorPrimaries::Bt709;
+	bool isLinear = false;
+	std::string description;
+};
+
+/// Returns the human-readable ICC profile description via lcms2 (or empty string if invalid).
+[[nodiscard]] std::string describeIccProfile(std::span<const uint8_t> icc);
+
+/// Inspects an ICC profile via lcms2 to classify its gamut primaries (BT.709, Display P3, or BT.2020).
+[[nodiscard]] ColorPrimaries detectPrimariesFromIcc(std::span<const uint8_t> icc);
+
+/// Converts @p img in-place from its embedded ICC profile into standard sRGB via lcms2.
+bool convertBufferToSrgb(ImageBuffer & img, ColorInfo & color);
 
 } // namespace clona

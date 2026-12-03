@@ -2,9 +2,12 @@
 
 #include <QFloat16>
 
+#include <lcms2.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <vector>
 
 namespace clona
@@ -12,6 +15,43 @@ namespace clona
 
 namespace
 {
+
+struct CmsProfileDeleter
+{
+	void operator()(cmsHPROFILE p) const noexcept
+	{
+		if (p) cmsCloseProfile(p);
+	}
+};
+
+struct CmsTransformDeleter
+{
+	void operator()(cmsHTRANSFORM t) const noexcept
+	{
+		if (t) cmsDeleteTransform(t);
+	}
+};
+
+using UniqueProfile = std::unique_ptr<void, CmsProfileDeleter>;
+using UniqueTransform = std::unique_ptr<void, CmsTransformDeleter>;
+
+cmsUInt32Number lcmsTypeForFormat(PixelFormat fmt) noexcept
+{
+	switch (fmt)
+	{
+	case PixelFormat::Rgba8:
+		return TYPE_RGBA_8;
+	case PixelFormat::Rgba16:
+		return TYPE_RGBA_16;
+	case PixelFormat::Rgba16F:
+		return TYPE_RGBA_HALF_FLT;
+	case PixelFormat::Rgba32F:
+		return TYPE_RGBA_FLT;
+	case PixelFormat::Gray8:
+		return TYPE_GRAY_8;
+	}
+	return TYPE_RGBA_8;
+}
 
 float sampleChannelF32(const uint8_t * px, PixelFormat fmt, int ch) noexcept
 {
@@ -296,6 +336,98 @@ ImageBuffer ImageBuffer::convertToGray8() const
 		}
 	}
 	return dst;
+}
+
+// -----------------------------------------------------------------------------
+// lcms2 Color Management & Exact ICC -> Linear HDR Reconstruction
+// -----------------------------------------------------------------------------
+
+std::string describeIccProfile(std::span<const uint8_t> icc)
+{
+	if (icc.empty()) return {};
+	UniqueProfile prof(cmsOpenProfileFromMem(icc.data(), static_cast<cmsUInt32Number>(icc.size())));
+	if (!prof) return {};
+
+	char buf[256]{};
+	const cmsUInt32Number len = cmsGetProfileInfoASCII(prof.get(), cmsInfoDescription, "en", "US", buf, sizeof(buf));
+	if (len == 0) return {};
+	buf[sizeof(buf) - 1] = '\0';
+	return std::string(buf);
+}
+
+ColorPrimaries detectPrimariesFromIcc(std::span<const uint8_t> icc)
+{
+	if (icc.empty()) return ColorPrimaries::Bt709;
+	const std::string desc = describeIccProfile(icc);
+	if (desc.find("2020") != std::string::npos || desc.find("Rec2020") != std::string::npos ||
+	    desc.find("ProPhoto") != std::string::npos || desc.find("Adobe") != std::string::npos)
+	{
+		return ColorPrimaries::Bt2020;
+	}
+	if (desc.find("P3") != std::string::npos || desc.find("p3") != std::string::npos)
+	{
+		return ColorPrimaries::DisplayP3;
+	}
+	if (desc.find("sRGB") != std::string::npos || desc.find("srgb") != std::string::npos ||
+	    desc.find("709") != std::string::npos)
+	{
+		return ColorPrimaries::Bt709;
+	}
+	// Check chromaticity by transforming pure primaries into linear BT.709 when description is generic:
+	// - BT.709 / sRGB: minVal ≈ 0.0
+	// - Display P3:    minVal ≈ -0.225 (green primary)
+	// - AdobeRGB:      minVal ≈ -0.398 (green primary)
+	// - BT.2020:       minVal ≈ -0.588 (green primary)
+	UniqueProfile src(cmsOpenProfileFromMem(icc.data(), static_cast<cmsUInt32Number>(icc.size())));
+	if (!src) return ColorPrimaries::Bt709;
+	constexpr cmsCIExyY kD65 = {0.3127, 0.3290, 1.0};
+	constexpr cmsCIExyYTRIPLE kBt709 = {{0.640, 0.330, 1.0}, {0.300, 0.600, 1.0}, {0.150, 0.060, 1.0}};
+	cmsToneCurve * linCurve = cmsBuildGamma(nullptr, 1.0);
+	if (!linCurve) return ColorPrimaries::Bt709;
+	cmsToneCurve * curves[3] = {linCurve, linCurve, linCurve};
+	UniqueProfile linBt709(cmsCreateRGBProfile(&kD65, &kBt709, curves));
+	cmsFreeToneCurve(linCurve);
+	if (!linBt709) return ColorPrimaries::Bt709;
+	UniqueTransform xf(cmsCreateTransform(src.get(), TYPE_RGB_FLT, linBt709.get(), TYPE_RGB_FLT,
+	                                      INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_NOOPTIMIZE));
+	if (!xf) return ColorPrimaries::Bt709;
+
+	const float testRgb[9] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+	float outRgb[9]{};
+	cmsDoTransform(xf.get(), testRgb, outRgb, 3);
+	const float minVal = *std::min_element(outRgb, outRgb + 9);
+	if (minVal < -0.30f) return ColorPrimaries::Bt2020;
+	if (minVal < -0.05f) return ColorPrimaries::DisplayP3;
+	return ColorPrimaries::Bt709;
+}
+
+bool convertBufferToSrgb(ImageBuffer & img, ColorInfo & color)
+{
+	if (img.isEmpty() || color.iccProfile.empty() || img.format == PixelFormat::Gray8) return false;
+	UniqueProfile src(
+	    cmsOpenProfileFromMem(color.iccProfile.data(), static_cast<cmsUInt32Number>(color.iccProfile.size())));
+	if (!src) return false;
+	UniqueProfile dst(cmsCreate_sRGBProfile());
+	if (!dst) return false;
+
+	const cmsUInt32Number fmtType = lcmsTypeForFormat(img.format);
+	UniqueTransform xf(
+	    cmsCreateTransform(src.get(), fmtType, dst.get(), fmtType, INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_COPY_ALPHA));
+	if (!xf) return false;
+
+	img.detach();
+	for (int y = 0; y < img.height; ++y)
+	{
+		uint8_t * row = img.scanLine(y);
+		cmsDoTransform(xf.get(), row, row, static_cast<cmsUInt32Number>(img.width));
+	}
+
+	// Replace embedded ICC with clean sRGB metadata.
+	color.iccProfile.clear();
+	color.primaries = ColorPrimaries::Bt709;
+	color.isLinear = false;
+	color.description = "sRGB";
+	return true;
 }
 
 } // namespace clona

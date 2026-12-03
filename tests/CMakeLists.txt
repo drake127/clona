@@ -5,5 +5,6 @@ target_compile_options(test_image_buffer PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall
 target_link_libraries(test_image_buffer PRIVATE
     clona_core
     Qt6::Test
+    PkgConfig::LCMS2
 )
 add_test(NAME image_buffer COMMAND test_image_buffer)
