@@ -20,4 +20,21 @@ namespace clona
 /// Parses an ISO/IEC 21496-1 binary metadata blob into GainMapParams.
 [[nodiscard]] std::optional<GainMapParams> parseIso214961(std::span<const uint8_t> data);
 
+/// Builds a JPEG APP2 payload (including "urn:iso:std:iso:ts:21496:-1\0" prefix) for ISO 21496-1 metadata.
+[[nodiscard]] std::vector<uint8_t> buildJpegIsoApp2Payload(std::span<const uint8_t> isoBlob);
+
+/// Parses ISO/IEC 21496-1 metadata from an APP2 segment inside a JPEG byte stream (if present).
+[[nodiscard]] std::optional<GainMapParams> parseJpegIsoApp2(std::span<const uint8_t> jpegBytes);
+
+/// Parses a Multi-Picture Format (MPF) APP2 segment in a primary JPEG and returns a byte view of the
+/// secondary image (Gain Map JPEG) appended after EOI, if present.
+[[nodiscard]] std::optional<std::span<const uint8_t>> parseJpegMpfSecondary(std::span<const uint8_t> jpegBytes);
+
+/// Inserts a JPEG APP2 segment (0xFF 0xE2 + 2-byte length + payload) right after SOI / APP0 / APP1 markers.
+void injectJpegApp2Segment(std::vector<uint8_t> & jpegBytes, std::span<const uint8_t> payload);
+
+/// Injects both the ISO 21496-1 version APP2 and a valid MPF APP2 directory into @p primaryJpeg
+/// pointing to an appended secondary Gain Map JPEG of size @p gainMapSize bytes.
+void injectJpegUltraHdrApp2(std::vector<uint8_t> & primaryJpeg, size_t gainMapSize);
+
 } // namespace clona

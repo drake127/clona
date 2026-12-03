@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace clona
 {
@@ -9,6 +10,8 @@ namespace clona
 namespace
 {
 
+constexpr char kIsoUrnPrefix[] = "urn:iso:std:iso:ts:21496:-1";
+constexpr size_t kIsoUrnPrefixLen = sizeof(kIsoUrnPrefix); // Includes null terminator (28 bytes).
 constexpr uint32_t kFixedDenom = 1'000'000u;
 
 void pushU16BE(std::vector<uint8_t> & out, uint16_t v)
@@ -104,6 +107,104 @@ struct ByteReader
 	}
 };
 
+uint16_t readU16Endian(const uint8_t * p, bool bigEndian) noexcept
+{
+	return bigEndian ? static_cast<uint16_t>((static_cast<uint16_t>(p[0]) << 8) | p[1])
+	                 : static_cast<uint16_t>((static_cast<uint16_t>(p[1]) << 8) | p[0]);
+}
+
+uint32_t readU32Endian(const uint8_t * p, bool bigEndian) noexcept
+{
+	return bigEndian ? ((static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16) |
+	                    (static_cast<uint32_t>(p[2]) << 8) | p[3])
+	                 : ((static_cast<uint32_t>(p[3]) << 24) | (static_cast<uint32_t>(p[2]) << 16) |
+	                    (static_cast<uint32_t>(p[1]) << 8) | p[0]);
+}
+
+/// Finds the byte offset right after SOI and any leading APP0/APP1 markers where new APP2 segments belong.
+size_t findApp2InsertPos(std::span<const uint8_t> jpeg)
+{
+	if (jpeg.size() < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8) return 0;
+	size_t pos = 2;
+	while (pos + 4 <= jpeg.size() && jpeg[pos] == 0xFF)
+	{
+		const uint8_t marker = jpeg[pos + 1];
+		if (marker == 0xDA || marker == 0xD9) break; // SOS / EOI
+		if (marker == 0xE0 || marker == 0xE1)        // Keep APP0 (JFIF) and APP1 (EXIF/XMP) ahead of APP2.
+		{
+			const uint16_t segLen = static_cast<uint16_t>((static_cast<uint16_t>(jpeg[pos + 2]) << 8) | jpeg[pos + 3]);
+			if (segLen < 2 || pos + 2 + segLen > jpeg.size()) break;
+			pos += 2 + segLen;
+			continue;
+		}
+		break;
+	}
+	return pos;
+}
+
+/// Builds the 86-byte MPF APP2 payload ("MPF\0" + big-endian TIFF IFD with 2 MPEntries).
+std::vector<uint8_t> buildMpfPayload(uint32_t primaryTotalSize, uint32_t gainMapSize, uint32_t gainMapOffsetFromTiff)
+{
+	std::vector<uint8_t> p;
+	p.reserve(86);
+	// Signature "MPF\0"
+	p.push_back('M');
+	p.push_back('P');
+	p.push_back('F');
+	p.push_back(0x00);
+
+	// Big-endian TIFF header ("MM", 0x002A, offset to IFD0 = 8)
+	p.push_back('M');
+	p.push_back('M');
+	pushU16BE(p, 0x002A);
+	pushU32BE(p, 8);
+
+	// IFD0: 3 entries
+	// Size of IFD0: 2 (count) + 3 * 12 (entries) + 4 (next IFD = 0) = 42 bytes
+	// MPEntry value data starts at TIFF offset 8 + 42 = 50
+	pushU16BE(p, 3);
+
+	// Entry 1: MPFVersion (0xB000), UNDEFINED (7), count 4, value "0100"
+	pushU16BE(p, 0xB000);
+	pushU16BE(p, 7);
+	pushU32BE(p, 4);
+	p.push_back('0');
+	p.push_back('1');
+	p.push_back('0');
+	p.push_back('0');
+
+	// Entry 2: NumberOfImages (0xB001), LONG (4), count 1, value 2
+	pushU16BE(p, 0xB001);
+	pushU16BE(p, 4);
+	pushU32BE(p, 1);
+	pushU32BE(p, 2);
+
+	// Entry 3: MPEntry (0xB002), UNDEFINED (7), count 32 (2 * 16), offset 50
+	pushU16BE(p, 0xB002);
+	pushU16BE(p, 7);
+	pushU32BE(p, 32);
+	pushU32BE(p, 50);
+
+	// Next IFD offset = 0
+	pushU32BE(p, 0);
+
+	// MPEntry #0: Primary image (Baseline MP Primary Image: 0x030000), size = primaryTotalSize, offset = 0
+	pushU32BE(p, 0x030000u);
+	pushU32BE(p, primaryTotalSize);
+	pushU32BE(p, 0u);
+	pushU16BE(p, 0);
+	pushU16BE(p, 0);
+
+	// MPEntry #1: Secondary Gain Map image (Undefined type: 0x000000), size = gainMapSize, offset from MPF TIFF start
+	pushU32BE(p, 0x000000u);
+	pushU32BE(p, gainMapSize);
+	pushU32BE(p, gainMapOffsetFromTiff);
+	pushU16BE(p, 0);
+	pushU16BE(p, 0);
+
+	return p;
+}
+
 } // namespace
 
 std::vector<uint8_t> serializeIso214961(const GainMapParams & p)
@@ -192,6 +293,181 @@ std::optional<GainMapParams> parseIso214961(std::span<const uint8_t> data)
 	const float maxGain = std::max({p.gainMapMax[0], p.gainMapMax[1], p.gainMapMax[2]});
 	if (maxGain <= 0.001f && p.hdrCapacityMax <= 0.001f) return std::nullopt;
 	return p;
+}
+
+std::vector<uint8_t> buildJpegIsoApp2Payload(std::span<const uint8_t> isoBlob)
+{
+	std::vector<uint8_t> out;
+	out.reserve(kIsoUrnPrefixLen + isoBlob.size());
+	out.insert(out.end(), reinterpret_cast<const uint8_t *>(kIsoUrnPrefix),
+	           reinterpret_cast<const uint8_t *>(kIsoUrnPrefix) + kIsoUrnPrefixLen);
+	out.insert(out.end(), isoBlob.begin(), isoBlob.end());
+	return out;
+}
+
+std::optional<GainMapParams> parseJpegIsoApp2(std::span<const uint8_t> jpegBytes)
+{
+	if (jpegBytes.size() < 4 || jpegBytes[0] != 0xFF || jpegBytes[1] != 0xD8) return std::nullopt;
+	size_t pos = 2;
+	while (pos + 4 <= jpegBytes.size())
+	{
+		if (jpegBytes[pos] != 0xFF) break;
+		while (pos < jpegBytes.size() && jpegBytes[pos] == 0xFF)
+			++pos;
+		if (pos >= jpegBytes.size()) break;
+		const uint8_t marker = jpegBytes[pos++];
+		if (marker == 0xDA || marker == 0xD9) break; // SOS / EOI
+		if (marker == 0xD8 || (marker >= 0xD0 && marker <= 0xD7) || marker == 0x01) continue;
+		if (pos + 2 > jpegBytes.size()) break;
+
+		const uint16_t segLen =
+		    static_cast<uint16_t>((static_cast<uint16_t>(jpegBytes[pos]) << 8) | jpegBytes[pos + 1]);
+		if (segLen < 2 || pos + segLen > jpegBytes.size()) break;
+
+		if (marker == 0xE2 && static_cast<size_t>(segLen - 2) > kIsoUrnPrefixLen)
+		{
+			const auto payload = jpegBytes.subspan(pos + 2, segLen - 2);
+			if (std::memcmp(payload.data(), kIsoUrnPrefix, kIsoUrnPrefixLen) == 0)
+			{
+				if (auto parsed = parseIso214961(payload.subspan(kIsoUrnPrefixLen)))
+				{
+					return parsed;
+				}
+			}
+		}
+		pos += segLen;
+	}
+	return std::nullopt;
+}
+
+std::optional<std::span<const uint8_t>> parseJpegMpfSecondary(std::span<const uint8_t> jpegBytes)
+{
+	if (jpegBytes.size() < 4 || jpegBytes[0] != 0xFF || jpegBytes[1] != 0xD8) return std::nullopt;
+	size_t pos = 2;
+	while (pos + 4 <= jpegBytes.size())
+	{
+		if (jpegBytes[pos] != 0xFF) break;
+		while (pos < jpegBytes.size() && jpegBytes[pos] == 0xFF)
+			++pos;
+		if (pos >= jpegBytes.size()) break;
+		const uint8_t marker = jpegBytes[pos++];
+		if (marker == 0xDA || marker == 0xD9) break;
+		if (marker == 0xD8 || (marker >= 0xD0 && marker <= 0xD7) || marker == 0x01) continue;
+		if (pos + 2 > jpegBytes.size()) break;
+
+		const uint16_t segLen =
+		    static_cast<uint16_t>((static_cast<uint16_t>(jpegBytes[pos]) << 8) | jpegBytes[pos + 1]);
+		if (segLen < 2 || pos + segLen > jpegBytes.size()) break;
+
+		if (marker == 0xE2 && segLen >= 2 + 12)
+		{
+			const size_t payloadStart = pos + 2;
+			const auto payload = jpegBytes.subspan(payloadStart, segLen - 2);
+			if (payload.size() >= 12 && payload[0] == 'M' && payload[1] == 'P' && payload[2] == 'F' && payload[3] == 0)
+			{
+				const size_t tiffBase = payloadStart + 4;
+				const auto tiff = payload.subspan(4);
+				if (tiff.size() < 8) break;
+				const bool bigEndian = (tiff[0] == 'M' && tiff[1] == 'M');
+				const bool littleEndian = (tiff[0] == 'I' && tiff[1] == 'I');
+				if (!bigEndian && !littleEndian) break;
+				if (readU16Endian(tiff.data() + 2, bigEndian) != 0x002A) break;
+
+				const uint32_t ifdOffset = readU32Endian(tiff.data() + 4, bigEndian);
+				if (ifdOffset + 2 > tiff.size()) break;
+				const uint16_t numEntries = readU16Endian(tiff.data() + ifdOffset, bigEndian);
+
+				uint32_t numImages = 0;
+				uint32_t mpEntryOffset = 0;
+				uint32_t mpEntryCount = 0;
+
+				for (uint16_t i = 0; i < numEntries; ++i)
+				{
+					const size_t ePos = ifdOffset + 2 + static_cast<size_t>(i) * 12;
+					if (ePos + 12 > tiff.size()) break;
+					const uint16_t tag = readU16Endian(tiff.data() + ePos, bigEndian);
+					const uint32_t cnt = readU32Endian(tiff.data() + ePos + 4, bigEndian);
+					const uint32_t val = readU32Endian(tiff.data() + ePos + 8, bigEndian);
+					if (tag == 0xB001) numImages = val;
+					if (tag == 0xB002)
+					{
+						mpEntryCount = cnt;
+						mpEntryOffset = val;
+					}
+				}
+
+				if (numImages >= 2 && mpEntryCount >= 32 && mpEntryOffset + 32 <= tiff.size())
+				{
+					// Scan secondary MP entries (index 1..numImages-1) for a valid JPEG payload.
+					const uint32_t maxEntries = std::min(numImages, mpEntryCount / 16);
+					for (uint32_t idx = 1; idx < maxEntries; ++idx)
+					{
+						const size_t mpPos = mpEntryOffset + static_cast<size_t>(idx) * 16;
+						const uint32_t imgSize = readU32Endian(tiff.data() + mpPos + 4, bigEndian);
+						const uint32_t imgOff = readU32Endian(tiff.data() + mpPos + 8, bigEndian);
+						if (imgSize < 64 || imgOff == 0) continue;
+						const size_t absOff = tiffBase + imgOff;
+						if (absOff + imgSize <= jpegBytes.size() && jpegBytes[absOff] == 0xFF &&
+						    jpegBytes[absOff + 1] == 0xD8)
+						{
+							return jpegBytes.subspan(absOff, imgSize);
+						}
+					}
+				}
+			}
+		}
+		pos += segLen;
+	}
+	return std::nullopt;
+}
+
+void injectJpegApp2Segment(std::vector<uint8_t> & jpegBytes, std::span<const uint8_t> payload)
+{
+	if (payload.size() + 2 > 0xFFFF) return;
+	const size_t insertPos = findApp2InsertPos(jpegBytes);
+	if (insertPos == 0) return;
+
+	std::vector<uint8_t> seg;
+	seg.reserve(4 + payload.size());
+	seg.push_back(0xFF);
+	seg.push_back(0xE2);
+	pushU16BE(seg, static_cast<uint16_t>(payload.size() + 2));
+	seg.insert(seg.end(), payload.begin(), payload.end());
+
+	jpegBytes.insert(jpegBytes.begin() + static_cast<std::ptrdiff_t>(insertPos), seg.begin(), seg.end());
+}
+
+void injectJpegUltraHdrApp2(std::vector<uint8_t> & primaryJpeg, size_t gainMapSize)
+{
+	if (primaryJpeg.size() < 4 || gainMapSize == 0) return;
+
+	// 1. Insert ISO/IEC 21496-1 version-only APP2 segment first.
+	const auto isoVerPayload = buildJpegIsoApp2Payload(serializeIso214961VersionOnly());
+	injectJpegApp2Segment(primaryJpeg, isoVerPayload);
+
+	// 2. Insert MPF APP2 segment pointing to the secondary Gain Map JPEG appended right after primary EOI.
+	const size_t mpfInsertPos = findApp2InsertPos(primaryJpeg);
+	if (mpfInsertPos == 0) return;
+
+	// MPF payload is always 86 bytes -> total APP2 segment size is 4 + 86 = 90 bytes.
+	constexpr size_t kMpfPayloadLen = 86;
+	constexpr size_t kMpfSegmentLen = 4 + kMpfPayloadLen;
+	const uint32_t finalPrimarySize = static_cast<uint32_t>(primaryJpeg.size() + kMpfSegmentLen);
+	// MPF TIFF header starts 8 bytes into the MPF APP2 segment (2 marker + 2 length + 4 "MPF\0").
+	const uint32_t tiffBasePos = static_cast<uint32_t>(mpfInsertPos + 8);
+	const uint32_t gainMapOffsetFromTiff = finalPrimarySize - tiffBasePos;
+
+	const auto mpfPayload =
+	    buildMpfPayload(finalPrimarySize, static_cast<uint32_t>(gainMapSize), gainMapOffsetFromTiff);
+
+	std::vector<uint8_t> seg;
+	seg.reserve(4 + mpfPayload.size());
+	seg.push_back(0xFF);
+	seg.push_back(0xE2);
+	pushU16BE(seg, static_cast<uint16_t>(mpfPayload.size() + 2));
+	seg.insert(seg.end(), mpfPayload.begin(), mpfPayload.end());
+
+	primaryJpeg.insert(primaryJpeg.begin() + static_cast<std::ptrdiff_t>(mpfInsertPos), seg.begin(), seg.end());
 }
 
 } // namespace clona

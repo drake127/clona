@@ -90,6 +90,32 @@ private slots:
 		QVERIFY(!parseIso214961(std::span<const uint8_t>(blob.data(), 4)).has_value());
 		QVERIFY(!parseIso214961(std::span<const uint8_t>(blob.data(), blob.size() - 3)).has_value());
 	}
+
+	void testJpegApp2AndMpfRoundTrip()
+	{
+		GainMapParams gp;
+		gp.gainMapMax = {2.0f, 2.0f, 2.0f};
+		gp.hdrCapacityMax = 2.0f;
+
+		// Minimal primary JPEG: SOI + EOI, plus minimal secondary JPEG containing ISO APP2.
+		std::vector<uint8_t> primary = {0xFF, 0xD8, 0xFF, 0xD9};
+		std::vector<uint8_t> secondary = {0xFF, 0xD8, 0xFF, 0xD9};
+
+		injectJpegApp2Segment(secondary, buildJpegIsoApp2Payload(serializeIso214961(gp)));
+		const auto gmParams = parseJpegIsoApp2(secondary);
+		QVERIFY(gmParams.has_value());
+		QVERIFY(std::abs(gmParams->gainMapMax[0] - 2.0f) < 1e-4f);
+
+		injectJpegUltraHdrApp2(primary, secondary.size());
+		primary.insert(primary.end(), secondary.begin(), secondary.end());
+
+		const auto secView = parseJpegMpfSecondary(primary);
+		QVERIFY(secView.has_value());
+		QCOMPARE(secView->size(), secondary.size());
+		const auto gmFromMpf = parseJpegIsoApp2(*secView);
+		QVERIFY(gmFromMpf.has_value());
+		QVERIFY(std::abs(gmFromMpf->hdrCapacityMax - 2.0f) < 1e-4f);
+	}
 };
 
 QTEST_GUILESS_MAIN(TestIsoGainMap)
