@@ -64,6 +64,7 @@ add_custom_command(
 add_library(clona_core STATIC
     src/core/vulkan_renderer.cpp
     src/core/vulkan_renderer.h
+    src/core/image_buffer.cpp
     src/core/image_buffer.h
     src/core/wayland_cm.cpp
     src/core/wayland_cm.h
