@@ -112,6 +112,9 @@ struct ImageBuffer
 	/// Applies EXIF orientation tag (1..8) in-place/returned copy.
 	[[nodiscard]] ImageBuffer applyExifOrientation(int orientation) const;
 
+	/// High-quality box/bilinear downscale to fit within @p maxDimension (preserving aspect ratio).
+	[[nodiscard]] ImageBuffer downscaleToMaxDim(int maxDimension) const;
+
 	/// Format conversion helpers.
 	[[nodiscard]] ImageBuffer convertToRgba8() const;
 	[[nodiscard]] ImageBuffer convertToRgba16() const;

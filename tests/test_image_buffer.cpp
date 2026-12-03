@@ -137,6 +137,30 @@ private slots:
 		QCOMPARE(gray.format, PixelFormat::Gray8);
 		QCOMPARE(gray.constScanLine(0)[1], uint8_t{100});
 	}
+
+	void testDownscaleToMaxDim()
+	{
+		ImageBuffer big;
+		big.allocate(16, 8, PixelFormat::Rgba8, false);
+		for (int y = 0; y < 8; ++y)
+		{
+			uint8_t * row = big.scanLine(y);
+			for (int x = 0; x < 16; ++x)
+			{
+				row[x * 4 + 0] = 100;
+				row[x * 4 + 1] = 150;
+				row[x * 4 + 2] = 200;
+				row[x * 4 + 3] = 255;
+			}
+		}
+		const ImageBuffer small = big.downscaleToMaxDim(4);
+		QCOMPARE(small.width, 4);
+		QCOMPARE(small.height, 2);
+		QCOMPARE(small.format, PixelFormat::Rgba8);
+		QCOMPARE(small.constScanLine(0)[0], uint8_t{100});
+		QCOMPARE(small.constScanLine(0)[1], uint8_t{150});
+		QCOMPARE(small.constScanLine(0)[2], uint8_t{200});
+	}
 };
 
 QTEST_GUILESS_MAIN(TestImageBuffer)
