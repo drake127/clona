@@ -3,13 +3,51 @@
 #include <QFloat16>
 #include <QtTest/QtTest>
 
+#include <lcms2.h>
+
 #include <cmath>
 #include <cstdint>
+#include <memory>
+#include <vector>
 
 namespace
 {
 
 using namespace clona;
+
+struct CmsProfileDeleter
+{
+	void operator()(cmsHPROFILE p) const noexcept
+	{
+		if (p) cmsCloseProfile(p);
+	}
+};
+
+using UniqueProfile = std::unique_ptr<void, CmsProfileDeleter>;
+
+std::vector<uint8_t> buildRgbIcc(const cmsCIExyYTRIPLE & primaries, const char * description)
+{
+	constexpr cmsCIExyY kD65 = {0.3127, 0.3290, 1.0};
+	const cmsFloat64Number srgbParams[5] = {2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045};
+	cmsToneCurve * trc = cmsBuildParametricToneCurve(nullptr, 4, srgbParams);
+	cmsToneCurve * curves[3] = {trc, trc, trc};
+	UniqueProfile prof(cmsCreateRGBProfile(&kD65, &primaries, curves));
+	cmsFreeToneCurve(trc);
+
+	if (description && *description)
+	{
+		cmsMLU * mlu = cmsMLUalloc(nullptr, 1);
+		cmsMLUsetASCII(mlu, "en", "US", description);
+		cmsWriteTag(prof.get(), cmsSigProfileDescriptionTag, mlu);
+		cmsMLUfree(mlu);
+	}
+
+	cmsUInt32Number bytesNeeded = 0;
+	cmsSaveProfileToMem(prof.get(), nullptr, &bytesNeeded);
+	std::vector<uint8_t> icc(bytesNeeded);
+	cmsSaveProfileToMem(prof.get(), icc.data(), &bytesNeeded);
+	return icc;
+}
 
 ImageBuffer make2x3Rgba8Pattern()
 {
@@ -160,6 +198,39 @@ private slots:
 		QCOMPARE(small.constScanLine(0)[0], uint8_t{100});
 		QCOMPARE(small.constScanLine(0)[1], uint8_t{150});
 		QCOMPARE(small.constScanLine(0)[2], uint8_t{200});
+	}
+
+	void testIccHelpersAndSrgbConversion()
+	{
+		constexpr cmsCIExyYTRIPLE kP3 = {{0.680, 0.320, 1.0}, {0.265, 0.690, 1.0}, {0.150, 0.060, 1.0}};
+		constexpr cmsCIExyYTRIPLE kBt2020 = {{0.708, 0.292, 1.0}, {0.170, 0.797, 1.0}, {0.131, 0.046, 1.0}};
+		constexpr cmsCIExyYTRIPLE kBt709 = {{0.640, 0.330, 1.0}, {0.300, 0.600, 1.0}, {0.150, 0.060, 1.0}};
+
+		const auto p3Desc = buildRgbIcc(kP3, "Display P3");
+		QCOMPARE(QString::fromStdString(describeIccProfile(p3Desc)), QStringLiteral("Display P3"));
+		QCOMPARE(detectPrimariesFromIcc(p3Desc), ColorPrimaries::DisplayP3);
+
+		// Generic description still classifies gamut via chromaticity transform.
+		const auto bt2020Generic = buildRgbIcc(kBt2020, "Generic");
+		QCOMPARE(detectPrimariesFromIcc(bt2020Generic), ColorPrimaries::Bt2020);
+		QCOMPARE(detectPrimariesFromIcc(buildRgbIcc(kBt709, "Generic")), ColorPrimaries::Bt709);
+
+		ImageBuffer img;
+		img.allocate(1, 1, PixelFormat::Rgba8, false);
+		img.scanLine(0)[0] = 0;
+		img.scanLine(0)[1] = 255;
+		img.scanLine(0)[2] = 0;
+		img.scanLine(0)[3] = 255;
+
+		ColorInfo color;
+		color.iccProfile = p3Desc;
+		color.primaries = ColorPrimaries::DisplayP3;
+		QVERIFY(convertBufferToSrgb(img, color));
+		QVERIFY(color.iccProfile.empty());
+		QCOMPARE(color.primaries, ColorPrimaries::Bt709);
+		QCOMPARE(QString::fromStdString(color.description), QStringLiteral("sRGB"));
+		// Display P3 pure green converted to sRGB clips/saturates G=255.
+		QCOMPARE(img.constScanLine(0)[1], uint8_t{255});
 	}
 };
 

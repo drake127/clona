@@ -26,7 +26,7 @@ jobs:
               pacman -Syu --noconfirm --needed \
                 base-devel cmake ninja pkgconf git \
                 qt6-base qt6-svg wayland wayland-protocols \
-                vulkan-headers vulkan-icd-loader libplacebo exiv2
+                vulkan-headers vulkan-icd-loader libplacebo exiv2 lcms2
             package: |
               VERSION="$(sed -n 's/^pkgver=//p' build/packaging/arch/PKGBUILD)"
               mkdir -p /tmp/archpkg dist
@@ -47,7 +47,7 @@ jobs:
                 gcc-c++ cmake ninja-build pkgconf-pkg-config git rpm-build \
                 qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtsvg-devel \
                 wayland-devel wayland-protocols-devel \
-                vulkan-headers vulkan-loader-devel libplacebo-devel exiv2-devel
+                vulkan-headers vulkan-loader-devel libplacebo-devel exiv2-devel lcms2-devel
             package: |
               VERSION="$(sed -n 's/^Version:[[:space:]]*//p' build/packaging/fedora/clona.spec)"
               mkdir -p "${HOME}/rpmbuild/SOURCES" "${HOME}/rpmbuild/SPECS" dist
@@ -67,7 +67,7 @@ jobs:
                 build-essential cmake ninja-build pkg-config git ca-certificates debhelper \
                 qt6-base-dev qt6-base-private-dev qt6-svg-dev \
                 libwayland-dev libwayland-bin wayland-protocols \
-                libvulkan-dev libplacebo-dev libexiv2-dev
+                libvulkan-dev libplacebo-dev libexiv2-dev liblcms2-dev
             package: |
               mkdir -p /tmp/debbuild/clona dist
               tar --exclude='./.git' --exclude='./build' --exclude='./stage' --exclude='./dist' -cf - . \
@@ -108,7 +108,7 @@ jobs:
         run: cmake --build build --parallel
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
 
       - name: Verify install layout and CLI
         run: |
