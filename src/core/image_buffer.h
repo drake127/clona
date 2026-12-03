@@ -111,6 +111,12 @@ struct ImageBuffer
 
 	/// Applies EXIF orientation tag (1..8) in-place/returned copy.
 	[[nodiscard]] ImageBuffer applyExifOrientation(int orientation) const;
+
+	/// Format conversion helpers.
+	[[nodiscard]] ImageBuffer convertToRgba8() const;
+	[[nodiscard]] ImageBuffer convertToRgba16() const;
+	[[nodiscard]] ImageBuffer convertToRgba16F() const;
+	[[nodiscard]] ImageBuffer convertToGray8() const;
 };
 
 } // namespace clona

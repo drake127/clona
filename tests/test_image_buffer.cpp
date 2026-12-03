@@ -1,7 +1,9 @@
 #include "image_buffer.h"
 
+#include <QFloat16>
 #include <QtTest/QtTest>
 
+#include <cmath>
 #include <cstdint>
 
 namespace
@@ -101,6 +103,39 @@ private slots:
 		QCOMPARE(static_cast<int>(pxRed(out, 0, 0)), expTopLeft);
 		QCOMPARE(static_cast<int>(pxRed(out, expW - 1, 0)), expTopRight);
 		QCOMPARE(static_cast<int>(pxRed(out, 0, expH - 1)), expBotLeft);
+	}
+
+	void testFormatConversions()
+	{
+		ImageBuffer src;
+		src.allocate(2, 1, PixelFormat::Rgba8, true);
+		src.scanLine(0)[0] = 255;
+		src.scanLine(0)[1] = 0;
+		src.scanLine(0)[2] = 128;
+		src.scanLine(0)[3] = 200;
+		src.scanLine(0)[4] = 100;
+		src.scanLine(0)[5] = 100;
+		src.scanLine(0)[6] = 100;
+		src.scanLine(0)[7] = 255;
+
+		const ImageBuffer f16 = src.convertToRgba16F();
+		QCOMPARE(f16.format, PixelFormat::Rgba16F);
+		float unpacked[4]{};
+		qFloatFromFloat16(unpacked, reinterpret_cast<const qfloat16 *>(f16.constScanLine(0)), 4);
+		QVERIFY(std::abs(unpacked[0] - 1.0f) < 1e-3f);
+		QVERIFY(std::abs(unpacked[1] - 0.0f) < 1e-3f);
+		QVERIFY(std::abs(unpacked[2] - (128.0f / 255.0f)) < 2e-3f);
+
+		const ImageBuffer u16 = f16.convertToRgba16();
+		QCOMPARE(u16.format, PixelFormat::Rgba16);
+		const ImageBuffer back8 = u16.convertToRgba8();
+		QCOMPARE(back8.format, PixelFormat::Rgba8);
+		QCOMPARE(back8.constScanLine(0)[0], uint8_t{255});
+		QCOMPARE(back8.constScanLine(0)[2], uint8_t{128});
+
+		const ImageBuffer gray = src.convertToGray8();
+		QCOMPARE(gray.format, PixelFormat::Gray8);
+		QCOMPARE(gray.constScanLine(0)[1], uint8_t{100});
 	}
 };
 
