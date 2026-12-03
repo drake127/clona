@@ -232,6 +232,19 @@ private slots:
 		// Display P3 pure green converted to sRGB clips/saturates G=255.
 		QCOMPARE(img.constScanLine(0)[1], uint8_t{255});
 	}
+
+	void testGainMapParamsDescription()
+	{
+		GainMapParams params;
+		params.hdrCapacityMax = 2.34f;
+		QCOMPARE(params.description(), QStringLiteral("Ultra HDR (+2.3 EV Gain Map)"));
+
+		ImageDocument doc;
+		doc.primary.allocate(2, 2, PixelFormat::Rgba8, false);
+		doc.gainMap = GainMapData{params, {}, {}};
+		QVERIFY(doc.gainMap.has_value());
+		QCOMPARE(doc.gainMap->params.hdrCapacityMax, 2.34f);
+	}
 };
 
 QTEST_GUILESS_MAIN(TestImageBuffer)

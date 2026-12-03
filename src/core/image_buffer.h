@@ -1,9 +1,13 @@
 #pragma once
 
+#include <QString>
+
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -141,6 +145,40 @@ struct ColorInfo
 	ColorPrimaries primaries = ColorPrimaries::Bt709;
 	bool isLinear = false;
 	std::string description;
+};
+
+/// ISO/IEC 21496-1 / Ultra HDR Gain Map parameters (log2 domain, supports 1- or 3-channel maps).
+struct GainMapParams
+{
+	std::array<float, 3> gainMapMin = {0.0f, 0.0f, 0.0f};
+	std::array<float, 3> gainMapMax = {0.0f, 0.0f, 0.0f};
+	std::array<float, 3> gamma = {1.0f, 1.0f, 1.0f};
+	std::array<float, 3> offsetSdr = {1.0f / 64.0f, 1.0f / 64.0f, 1.0f / 64.0f};
+	std::array<float, 3> offsetHdr = {1.0f / 64.0f, 1.0f / 64.0f, 1.0f / 64.0f};
+	float hdrCapacityMin = 0.0f; ///< Base HDR headroom (log2).
+	float hdrCapacityMax = 0.0f; ///< Alternate HDR headroom (log2).
+	bool baseIsHdr = false;
+	bool useBaseColorSpace = true;
+	bool isMultichannel = false;
+
+	/// Human-readable summary (e.g. "Ultra HDR (+2.3 EV Gain Map)").
+	[[nodiscard]] QString description() const;
+};
+
+/// Decoded Gain Map image + ISO 21496-1 parameters + optional alternate ICC profile.
+struct GainMapData
+{
+	GainMapParams params;
+	ImageBuffer image;                  ///< Gray8 (1-ch) or Rgba8 (3-ch) gain map aligned to primary image.
+	std::vector<uint8_t> altIccProfile; ///< Optional alternate rendition ICC profile.
+};
+
+/// Complete decoded image document (primary raster, color info, optional gain map).
+struct ImageDocument
+{
+	ImageBuffer primary;
+	ColorInfo color;
+	std::optional<GainMapData> gainMap;
 };
 
 /// Returns the human-readable ICC profile description via lcms2 (or empty string if invalid).
