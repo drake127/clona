@@ -67,6 +67,8 @@ add_library(clona_core STATIC
     src/core/vulkan_renderer.h
     src/core/image_buffer.cpp
     src/core/image_buffer.h
+    src/core/iso_gain_map.cpp
+    src/core/iso_gain_map.h
     src/core/wayland_cm.cpp
     src/core/wayland_cm.h
     src/core/display_color_backend.h
