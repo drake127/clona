@@ -128,8 +128,6 @@ add_executable(clona
     src/app/canvas.h
     src/app/image_loader.cpp
     src/app/image_loader.h
-    src/app/ultrahdr_parser.cpp
-    src/app/ultrahdr_parser.h
     src/app/exif_reader.cpp
     src/app/exif_reader.h
     src/app/photo_item.h

@@ -1,9 +1,7 @@
 #include "exif_reader.h"
-#include "ultrahdr_parser.h"
+#include "image_codec.h"
 
-#include <QColorSpace>
 #include <QFileInfo>
-#include <QImageReader>
 #include <QLocale>
 
 #include <exiv2/exiv2.hpp>
@@ -45,13 +43,16 @@ ExifSummary readExifMetadata(const QString & path)
 	out.fileName = fi.fileName();
 	out.fileSize = QLocale().formattedDataSize(fi.size());
 
-	// Fast header-only size check via QImageReader (does not decode pixel data).
-	QImageReader reader(path);
-	reader.setAutoTransform(true);
-	if (const QSize sz = reader.size(); sz.isValid())
+	// Fast header-only probe via native ImageCodec (no pixel decode).
+	std::optional<GainMapParams> probedGm;
+	if (auto probe = ImageCodec::probe(path))
 	{
-		const double mp = (static_cast<double>(sz.width()) * sz.height()) / 1'000'000.0;
-		out.dimensions = QStringLiteral("%1 × %2 (%3 MP)").arg(sz.width()).arg(sz.height()).arg(mp, 0, 'f', 1);
+		if (probe->width > 0 && probe->height > 0)
+		{
+			const double mp = (static_cast<double>(probe->width) * probe->height) / 1'000'000.0;
+			out.dimensions = QStringLiteral("%1 × %2 (%3 MP)").arg(probe->width).arg(probe->height).arg(mp, 0, 'f', 1);
+		}
+		probedGm = probe->gainMap;
 	}
 
 	try
@@ -70,11 +71,10 @@ ExifSummary readExifMetadata(const QString & path)
 			if (img->iccProfileDefined())
 			{
 				const auto & icc = img->iccProfile();
-				const QColorSpace cs = QColorSpace::fromIccProfile(
-				    QByteArray(reinterpret_cast<const char *>(icc.c_data()), static_cast<qsizetype>(icc.size())));
-				if (cs.isValid() && !cs.description().isEmpty())
+				const std::string desc = describeIccProfile({icc.c_data(), icc.size()});
+				if (!desc.empty())
 				{
-					out.colorSpace = cs.description();
+					out.colorSpace = QString::fromStdString(desc);
 				}
 			}
 
@@ -123,9 +123,9 @@ ExifSummary readExifMetadata(const QString & path)
 	{
 		out.colorSpace = QStringLiteral("sRGB (assumed)");
 	}
-	if (auto gm = UltraHdrParser::probe(path))
+	if (probedGm)
 	{
-		out.hdrGainMap = gm->description();
+		out.hdrGainMap = probedGm->description();
 	}
 	return out;
 }
