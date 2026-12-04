@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <print>
+#include <vector>
 
 namespace clona
 {
@@ -191,6 +192,17 @@ void configureTileSrcColor(pl_frame & srcFrame, const TileDraw & tile) noexcept
 		else if (tile.srcPrimaries == ColorPrimaries::Bt2020)
 			srcFrame.color.primaries = PL_COLOR_PRIM_BT_2020;
 	}
+}
+
+/// Returns true when @p surface offers VK_COLOR_SPACE_PASS_THROUGH_EXT (needs VK_EXT_swapchain_colorspace).
+bool surfaceSupportsPassThrough(VkPhysicalDevice physDevice, VkSurfaceKHR surface)
+{
+	uint32_t count = 0;
+	if (vkGetPhysicalDeviceSurfaceFormatsKHR(physDevice, surface, &count, nullptr) != VK_SUCCESS) return false;
+	std::vector<VkSurfaceFormatKHR> formats(count);
+	if (vkGetPhysicalDeviceSurfaceFormatsKHR(physDevice, surface, &count, formats.data()) != VK_SUCCESS) return false;
+	return std::ranges::any_of(formats, [](const VkSurfaceFormatKHR & f)
+	                           { return f.colorSpace == VK_COLOR_SPACE_PASS_THROUGH_EXT; });
 }
 
 pl_frame makeTileSrcFrame(const TileDraw & tile) noexcept
@@ -497,16 +509,22 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 	m_impl->cachePath = cacheFilePath;
 
 	// Step 1: Create libplacebo logger and Vulkan instance with Wayland WSI extensions.
-	// VK_EXT_swapchain_colorspace is omitted so Mesa WSI does not conflict with WaylandColorManager.
+	// VK_EXT_swapchain_colorspace exposes VK_COLOR_SPACE_PASS_THROUGH_EXT, which keeps the WSI out of
+	// wp_color_management_v1 (see Step 5).
 	m_impl->initLog();
 
 	static constexpr const char * kReqExts[] = {
 	    VK_KHR_SURFACE_EXTENSION_NAME,
 	    VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME,
 	};
+	static constexpr const char * kOptExts[] = {
+	    VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME,
+	};
 	pl_vk_inst_params instParams = pl_vk_inst_default_params;
 	instParams.extensions = kReqExts;
 	instParams.num_extensions = static_cast<int>(std::size(kReqExts));
+	instParams.opt_extensions = kOptExts;
+	instParams.num_opt_extensions = static_cast<int>(std::size(kOptExts));
 	m_impl->inst = pl_vk_inst_create(m_impl->log, &instParams);
 	if (!m_impl->inst)
 	{
@@ -545,7 +563,19 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 	// Step 4: Attach persistent disk cache for compiled SPIR-V shaders and 65^3 GPU ICC 3D LUTs.
 	m_impl->initCache(cacheFilePath, /*createIfEmpty=*/true);
 
-	// Step 5: Create 16-bit floating-point Vulkan swapchain (FP16 scRGB), falling back to 10-bit/8-bit.
+	// Step 5: WaylandColorManager owns the surface's wp_color_management_surface_v1. With any swapchain color space
+	// other than PASS_THROUGH, Mesa's WSI creates its own one for the same wl_surface (e.g. to tag sRGB on compositors
+	// advertising the sRGB transfer function), and a second one is a fatal protocol error (surface_exists).
+	if (!surfaceSupportsPassThrough(m_impl->vk->phys_device, m_impl->surface))
+	{
+		std::println(stderr, "clona: Vulkan surface does not offer VK_COLOR_SPACE_PASS_THROUGH_EXT "
+		                     "(required to manage Wayland color management ourselves)");
+		m_impl->destroy();
+		m_impl->initFailed = true;
+		return false;
+	}
+
+	// Step 6: Create 16-bit floating-point Vulkan swapchain (FP16 scRGB), falling back to 10-bit/8-bit.
 	pl_vulkan_swapchain_params swParams{};
 	swParams.surface = m_impl->surface;
 	swParams.present_mode = VK_PRESENT_MODE_FIFO_KHR;
@@ -560,8 +590,11 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 		m_impl->initFailed = true;
 		return false;
 	}
+	// An empty color space requests VK_COLOR_SPACE_PASS_THROUGH_EXT (applied before the first VkSwapchainKHR).
+	constexpr pl_color_space kPassThrough{};
+	pl_swapchain_colorspace_hint(m_impl->swapchain, &kPassThrough);
 
-	// Step 6: Create libplacebo renderer and 1x1 highlight texture.
+	// Step 7: Create libplacebo renderer and 1x1 highlight texture.
 	m_impl->renderer = pl_renderer_create(m_impl->log, m_impl->vk->gpu);
 	m_impl->dispatch = pl_dispatch_create(m_impl->log, m_impl->vk->gpu);
 	const float px[4] = {kActiveTileGrayLinear, kActiveTileGrayLinear, kActiveTileGrayLinear, 1.0f};

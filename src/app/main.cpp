@@ -5,10 +5,14 @@
 #include <QCommandLineParser>
 #include <QIcon>
 #include <QImage>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPixmap>
 #include <QStandardPaths>
 #include <QSvgRenderer>
+
+#include <cstdlib>
+#include <print>
 
 namespace
 {
@@ -37,10 +41,12 @@ QIcon loadDisplayP3AppIcon()
 
 int main(int argc, char ** argv)
 {
-	// Force native Wayland backend (unless overridden by environment) and fractional HiDPI for Qt UI.
+	// Prefer the native Wayland backend (unless overridden by environment) and fractional HiDPI for Qt UI.
+	// The xcb fallback only exists so that outside a Wayland session we can report the missing requirement
+	// below instead of Qt aborting because no Wayland platform plugin could connect.
 	if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
 	{
-		qputenv("QT_QPA_PLATFORM", "wayland");
+		qputenv("QT_QPA_PLATFORM", "wayland;xcb");
 	}
 	QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
 
@@ -65,6 +71,19 @@ int main(int argc, char ** argv)
 	parser.addPositionalArgument(QStringLiteral("paths"), QStringLiteral("Image file(s) or directory to open."),
 	                             QStringLiteral("[paths...]"));
 	parser.process(app);
+
+	// The canvas renders through Vulkan on a Wayland surface tagged via wp_color_management_v1; there is no
+	// other output path (X11 would leave the canvas permanently black).
+	if (!QGuiApplication::platformName().startsWith(QLatin1StringView("wayland")))
+	{
+		const QString msg = QCoreApplication::translate("main", "Clona requires a Wayland session with color "
+		                                                        "management (wp_color_management_v1).\n"
+		                                                        "The Qt platform \"%1\" is not supported.")
+		                        .arg(QGuiApplication::platformName());
+		std::println(stderr, "clona: {}", msg.toStdString());
+		QMessageBox::critical(nullptr, QStringLiteral("Clona"), msg);
+		return EXIT_FAILURE;
+	}
 
 	clona::MainWindow win(parser.positionalArguments());
 	win.show();
