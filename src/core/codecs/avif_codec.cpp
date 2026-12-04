@@ -5,7 +5,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace clona::codecs
 {
@@ -81,6 +84,84 @@ ImageBuffer avifImageToBuffer(const avifImage * avif, bool preferGray = false)
 	return out;
 }
 
+/// 'irot' turns anti-clockwise in quarter turns; as an orientation that turns clockwise.
+Orientation orientationForIrot(int angle) noexcept
+{
+	switch (angle & 3)
+	{
+	case 1:
+		return Orientation::Rotate270;
+	case 2:
+		return Orientation::Rotate180;
+	case 3:
+		return Orientation::Rotate90;
+	default:
+		return Orientation::Normal;
+	}
+}
+
+/// Composes the AVIF transformative properties into a geometry for the stored pixels. libavif does not
+/// record their order, so the order MIAF requires is assumed: 'clap', then 'irot', then 'imir'.
+ImageGeometry readTransformations(const avifImage & img, std::vector<std::string> & ignored)
+{
+	ImageGeometry geometry;
+	if (img.transformFlags & AVIF_TRANSFORM_CLAP)
+	{
+		avifCropRect rect{};
+		avifDiagnostics diag{};
+		if (!avifCropRectFromCleanApertureBox(&rect, &img.clap, img.width, img.height, &diag))
+		{
+			ignored.push_back("invalid 'clap' crop");
+		}
+		else if (rect.x != 0 || rect.y != 0 || rect.width != img.width || rect.height != img.height)
+		{
+			geometry.crop = PixelRect{static_cast<int>(rect.x), static_cast<int>(rect.y), static_cast<int>(rect.width),
+			                          static_cast<int>(rect.height)};
+		}
+	}
+	if (img.transformFlags & AVIF_TRANSFORM_IROT)
+	{
+		geometry.orientation = composeOrientations(geometry.orientation, orientationForIrot(img.irot.angle));
+	}
+	if (img.transformFlags & AVIF_TRANSFORM_IMIR)
+	{
+		// Axis 0 exchanges the top and bottom, axis 1 the left and right.
+		geometry.orientation = composeOrientations(
+		    geometry.orientation, img.imir.axis == 0 ? Orientation::MirrorVertical : Orientation::MirrorHorizontal);
+	}
+	if ((img.transformFlags & AVIF_TRANSFORM_PASP) && img.pasp.hSpacing != img.pasp.vSpacing)
+	{
+		ignored.push_back(std::format("pixel aspect ratio {}:{}", img.pasp.hSpacing, img.pasp.vSpacing));
+	}
+	return geometry;
+}
+
+/// Writes @p orientation as 'irot' followed by an optional left-right 'imir'.
+void writeOrientation(avifImage & img, Orientation orientation) noexcept
+{
+	img.transformFlags &= ~static_cast<avifTransformFlags>(AVIF_TRANSFORM_IROT | AVIF_TRANSFORM_IMIR);
+	for (int angle = 0; angle < 4; ++angle)
+	{
+		for (const bool mirror : {false, true})
+		{
+			const Orientation candidate = composeOrientations(
+			    orientationForIrot(angle), mirror ? Orientation::MirrorHorizontal : Orientation::Normal);
+			if (candidate != orientation) continue;
+			if (angle != 0)
+			{
+				img.transformFlags |= AVIF_TRANSFORM_IROT;
+				img.irot.angle = static_cast<uint8_t>(angle);
+			}
+			if (mirror)
+			{
+				img.transformFlags |= AVIF_TRANSFORM_IMIR;
+				img.imir.axis = 1;
+			}
+			return;
+		}
+	}
+}
+
 class AvifCodec final : public FormatCodec
 {
 public:
@@ -99,8 +180,11 @@ public:
 			return std::unexpected("Failed to parse AVIF header.");
 		}
 
-		ImageProbeInfo info{static_cast<int>(dec->image->width), static_cast<int>(dec->image->height), std::nullopt,
-		                    "AVIF"};
+		std::vector<std::string> ignored;
+		const ImageGeometry geometry = readTransformations(*dec->image, ignored);
+		const int w = static_cast<int>(dec->image->width);
+		const int h = static_cast<int>(dec->image->height);
+		ImageProbeInfo info{geometry.displayWidth(w, h), geometry.displayHeight(w, h), std::nullopt, "AVIF"};
 		if (dec->image->gainMap) info.gainMap = fromAvifGainMap(*dec->image->gainMap);
 		return info;
 	}
@@ -124,6 +208,8 @@ public:
 		ImageDocument doc;
 		doc.primary = avifImageToBuffer(dec->image, false);
 		if (doc.primary.isEmpty()) return std::unexpected("AVIF YUV->RGB conversion failed.");
+		// libavif leaves the pixels as stored; a gain map must have the same transformations as its image.
+		doc.geometry = readTransformations(*dec->image, doc.ignored);
 
 		if (dec->image->icc.data && dec->image->icc.size > 0)
 		{
@@ -150,7 +236,13 @@ public:
 			if (!gmImg.isEmpty()) doc.gainMap = GainMapData{params, std::move(gmImg), {}};
 		}
 
-		if (maxDimension > 0) doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
+		if (maxDimension > 0)
+		{
+			const int w = doc.primary.width;
+			const int h = doc.primary.height;
+			doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
+			scaleCrop(doc.geometry, w, h, doc.primary.width, doc.primary.height);
+		}
 		return doc;
 	}
 
@@ -183,6 +275,8 @@ public:
 		{
 			(void)avifImageSetMetadataExif(img.get(), exifBlob.data(), exifBlob.size());
 		}
+		// After the Exif, which libavif parses for an orientation of its own: the geometry is authoritative.
+		writeOrientation(*img, doc.geometry.orientation);
 		if (const auto xmpBlob = meta.encodeXmpBlob(); !xmpBlob.empty())
 		{
 			(void)avifImageSetMetadataXMP(img.get(), xmpBlob.data(), xmpBlob.size());

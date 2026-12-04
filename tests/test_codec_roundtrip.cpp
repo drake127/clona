@@ -8,6 +8,7 @@
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
+#include <avif/avif.h>
 #include <libheif/heif.h>
 #include <libheif/heif_properties.h>
 
@@ -187,6 +188,7 @@ private slots:
 		    {"JPEG", ExportFormat::Jpeg},
 		    {"JXL", ExportFormat::Jxl},
 		    {"HEIC", ExportFormat::Heic},
+		    {"AVIF", ExportFormat::Avif},
 		};
 		for (const auto & [name, fmt] : formats)
 		{
@@ -215,6 +217,7 @@ private slots:
 		ExportSettings cfg{};
 		cfg.jpegQuality = 100;
 		cfg.heicLossless = true;
+		cfg.avifLossless = true;
 		const auto enc = ImageCodec::encode(path, src, fmt, cfg);
 		if (!enc.has_value() && enc.error().find("No HEVC encoder") != std::string::npos)
 		{
@@ -315,6 +318,57 @@ private slots:
 		QCOMPARE(jpeg->primary.height, dec->geometry.crop->height);
 		QVERIFY(!jpeg->geometry.crop.has_value());
 		QCOMPARE(static_cast<int>(jpeg->geometry.orientation), orientation);
+	}
+
+	/// AVIF transformations apply in the order MIAF requires: 'clap' on the stored pixels, then 'irot', then
+	/// 'imir'.
+	void testAvifCropAndOrientation()
+	{
+		const ImageBuffer stored = makeQuadrantRgba8(32, 16);
+		std::unique_ptr<avifImage, decltype(&avifImageDestroy)> img(
+		    avifImageCreate(32, 16, 8, AVIF_PIXEL_FORMAT_YUV444), avifImageDestroy);
+		QVERIFY(img);
+		avifRGBImage rgb{};
+		avifRGBImageSetDefaults(&rgb, img.get());
+		rgb.format = AVIF_RGB_FORMAT_RGBA;
+		rgb.pixels = const_cast<uint8_t *>(stored.rawData());
+		rgb.rowBytes = static_cast<uint32_t>(stored.strideBytes);
+		QCOMPARE(avifImageRGBToYUV(img.get(), &rgb), AVIF_RESULT_OK);
+
+		const avifCropRect rect{8, 4, 16, 8};
+		avifDiagnostics diag{};
+		QVERIFY(avifCleanApertureBoxFromCropRect(&img->clap, &rect, 32, 16, &diag));
+		img->irot.angle = 1; // 90° anti-clockwise
+		img->imir.axis = 1;  // then exchange left and right
+		img->transformFlags = AVIF_TRANSFORM_CLAP | AVIF_TRANSFORM_IROT | AVIF_TRANSFORM_IMIR;
+
+		std::unique_ptr<avifEncoder, decltype(&avifEncoderDestroy)> encoder(avifEncoderCreate(), avifEncoderDestroy);
+		QVERIFY(encoder);
+		encoder->quality = AVIF_QUALITY_LOSSLESS;
+		avifRWData out = AVIF_DATA_EMPTY;
+		QCOMPARE(avifEncoderWrite(encoder.get(), img.get(), &out), AVIF_RESULT_OK);
+		const QString path = m_tmpDir.filePath(QStringLiteral("clap_irot_imir.avif"));
+		const bool written = writeBytesFile(path, std::span<const uint8_t>(out.data, out.size));
+		avifRWDataFree(&out);
+		QVERIFY(written);
+
+		const auto dec = ImageCodec::decode(path);
+		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
+		QCOMPARE(dec->primary.width, 32);
+		QCOMPARE(dec->primary.height, 16);
+		QVERIFY(dec->geometry.crop.has_value());
+		QCOMPARE(dec->geometry.crop->x, 8);
+		QCOMPARE(dec->geometry.crop->y, 4);
+		QCOMPARE(dec->geometry.crop->width, 16);
+		QCOMPARE(dec->geometry.crop->height, 8);
+		// Rotating 90° anti-clockwise moves the top-left corner to the bottom left, mirroring left-right then to
+		// the bottom right: the top-left and bottom-right corners swap, a transverse.
+		QCOMPARE(static_cast<int>(dec->geometry.orientation), static_cast<int>(Orientation::Transverse));
+
+		const auto probe = ImageCodec::probe(path);
+		QVERIFY2(probe.has_value(), probe.has_value() ? "" : probe.error().c_str());
+		QCOMPARE(probe->width, 8);
+		QCOMPARE(probe->height, 16);
 	}
 
 	void testJpegColorSpaceRoundTrip_data()
