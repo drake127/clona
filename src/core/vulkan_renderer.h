@@ -87,6 +87,8 @@ public:
 	void setDisplayColorEventCallback(DisplayColorBackend::EventCallback cb);
 	[[nodiscard]] bool isReady() const noexcept;
 	[[nodiscard]] bool initFailed() const noexcept;
+	/// Why init() failed, for the user (empty unless initFailed()).
+	[[nodiscard]] std::string initError() const;
 
 	/// Computes a fast 64-bit signature for an ICC profile (used by libplacebo to cache GPU 3D LUTs).
 	[[nodiscard]] static uint64_t computeIccSignature(const QByteArray & icc) noexcept;

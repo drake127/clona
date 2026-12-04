@@ -70,6 +70,8 @@ public:
 	[[nodiscard]] QString activeFilePath() const;
 
 signals:
+	/// Emitted once when the renderer cannot be initialized; @p reason is meant for the user.
+	void rendererFailed(const QString & reason);
 	void statusChanged();
 	void activeFileChanged(const QString & path);
 	void viewModeChanged(ViewMode mode);
