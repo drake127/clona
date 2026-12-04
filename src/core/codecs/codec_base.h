@@ -90,10 +90,9 @@ public:
 	/// Strips alpha from 16-bit 4-channel (Rgba16 or Rgba16F) -> tight 3-channel buffer (6 bytes/px).
 	[[nodiscard]] static std::vector<uint8_t> stripAlphaToRgb16(const ImageBuffer & rgba16);
 
-	/// Records in @p ignored what Clona does not apply yet of a CICP color description (ITU-T H.273 code points)
-	/// that a file gives instead of an ICC profile. Only sRGB, Display P3 and BT.2020 primaries and the sRGB and
-	/// linear transfer functions are applied; anything else is shown as sRGB.
-	static void reportUnappliedCicp(int primaries, int transfer, std::vector<std::string> & ignored);
+	/// The color a file describes by CICP code points (ITU-T H.273) instead of an ICC profile. Code points Clona
+	/// cannot display are recorded in @p ignored and shown as sRGB, as are unspecified ones (without a record).
+	[[nodiscard]] static ParametricColor colorFromCicp(int primaries, int transfer, std::vector<std::string> & ignored);
 
 	/// Copies the source's metadata (unless stripped) and records @p orientation, which is always written
 	/// when it is not Normal because the pixels are encoded as stored.

@@ -4,6 +4,7 @@
 
 #include <cstring>
 #include <format>
+#include <optional>
 
 namespace clona::codecs
 {
@@ -38,46 +39,46 @@ std::optional<float> readXmpFloat(const Exiv2::XmpData & xmp, const char * key)
 
 // ITU-T H.273 code points (tables 2 and 3) that Clona does not apply, by name; empty for those it applies.
 // Unspecified (2) is taken as sRGB.
-std::string unappliedCicpPrimaries(int code)
+/// The primaries of CICP code point @p code, if Clona can display them (2, unspecified, is not one).
+std::optional<ColorPrimaries> cicpPrimaries(int code)
 {
 	switch (code)
 	{
-	case 1: // BT.709
-	case 2:
-	case 9:  // BT.2020
-	case 12: // Display P3
-		return {};
+	case 1:
+	case 4:
 	case 5:
 	case 6:
-		return "BT.601";
+	case 9:
 	case 11:
-		return "DCI-P3";
+	case 12:
+	case 22:
+		return static_cast<ColorPrimaries>(code);
+	case 7: // SMPTE 240M, the same primaries as SMPTE 170M.
+		return ColorPrimaries::Bt601_525;
 	default:
-		return std::to_string(code);
+		return std::nullopt;
 	}
 }
 
-std::string unappliedCicpTransfer(int code)
+/// The transfer function of CICP code point @p code, if Clona can display it (2, unspecified, is not one).
+std::optional<TransferFunction> cicpTransfer(int code)
 {
 	switch (code)
 	{
-	case 2:
-	case 8:  // linear
-	case 13: // sRGB
-		return {};
 	case 1:
-	case 6:
-	case 14:
-	case 15:
-		return "BT.709";
+	case 6:  // BT.601, the same curve as BT.709.
+	case 14: // BT.2020 10-bit, the same curve as BT.709.
+	case 15: // BT.2020 12-bit, the same curve as BT.709.
+		return TransferFunction::Bt709;
 	case 4:
-		return "gamma 2.2";
+	case 5:
+	case 8:
+	case 13:
 	case 16:
-		return "PQ";
 	case 18:
-		return "HLG";
+		return static_cast<TransferFunction>(code);
 	default:
-		return std::to_string(code);
+		return std::nullopt;
 	}
 }
 
@@ -180,16 +181,19 @@ std::vector<uint8_t> FormatCodec::stripAlphaToRgb16(const ImageBuffer & rgba16)
 	return out;
 }
 
-void FormatCodec::reportUnappliedCicp(int primaries, int transfer, std::vector<std::string> & ignored)
+ParametricColor FormatCodec::colorFromCicp(int primaries, int transfer, std::vector<std::string> & ignored)
 {
-	if (const std::string name = unappliedCicpPrimaries(primaries); !name.empty())
-	{
-		ignored.push_back(std::format("color primaries {} (shown as sRGB)", name));
-	}
-	if (const std::string name = unappliedCicpTransfer(transfer); !name.empty())
-	{
-		ignored.push_back(std::format("transfer function {} (shown as sRGB)", name));
-	}
+	constexpr int kUnspecified = 2;
+	ParametricColor color;
+	if (const std::optional<ColorPrimaries> known = cicpPrimaries(primaries))
+		color.primaries = *known;
+	else if (primaries != kUnspecified)
+		ignored.push_back(std::format("color primaries {} (shown as sRGB)", primaries));
+	if (const std::optional<TransferFunction> known = cicpTransfer(transfer))
+		color.transfer = *known;
+	else if (transfer != kUnspecified)
+		ignored.push_back(std::format("transfer function {} (shown as sRGB)", transfer));
+	return color;
 }
 
 PreparedMetadata FormatCodec::prepareMetadata(const EncodeMetadataOptions & opts, int outW, int outH,

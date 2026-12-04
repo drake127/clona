@@ -218,21 +218,7 @@ public:
 		}
 		else
 		{
-			ParametricColor parametric;
-			if (dec->image->colorPrimaries == AVIF_COLOR_PRIMARIES_SMPTE432)
-			{
-				parametric.primaries = ColorPrimaries::DisplayP3;
-			}
-			else if (dec->image->colorPrimaries == AVIF_COLOR_PRIMARIES_BT2020)
-			{
-				parametric.primaries = ColorPrimaries::Bt2020;
-			}
-			if (dec->image->transferCharacteristics == AVIF_TRANSFER_CHARACTERISTICS_LINEAR)
-			{
-				parametric.transfer = TransferFunction::Linear;
-			}
-			doc.color = parametric;
-			reportUnappliedCicp(dec->image->colorPrimaries, dec->image->transferCharacteristics, doc.ignored);
+			doc.color = colorFromCicp(dec->image->colorPrimaries, dec->image->transferCharacteristics, doc.ignored);
 		}
 
 		if (decodeGainMap && dec->image->gainMap && dec->image->gainMap->image)

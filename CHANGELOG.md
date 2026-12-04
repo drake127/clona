@@ -7,6 +7,12 @@ release date.
 
 ## [0.2.1](https://github.com/drake127/clona/releases/tag/v0.2.1)
 
+### Added
+- AVIF and HEIF images without an ICC profile are shown with all the CICP color descriptions
+  libplacebo supports: the HDR transfer functions PQ and HLG, BT.709, BT.601, gamma 2.2 and 2.8,
+  and the BT.601, BT.470 M, DCI-P3, and EBU 3213 primaries. Other descriptions are still shown as
+  sRGB and reported in the log.
+
 ### Fixed
 - With HDR enabled in the compositor, images were too dark when Clona used the Display P3 output
   (shown in the status bar): their brightness was divided by the display's HDR headroom.

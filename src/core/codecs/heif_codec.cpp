@@ -238,21 +238,7 @@ public:
 			heif_color_profile_nclx * nclx = nullptr;
 			if (heif_image_handle_get_nclx_color_profile(handle, &nclx).code == heif_error_Ok && nclx)
 			{
-				ParametricColor parametric;
-				if (nclx->color_primaries == heif_color_primaries_ITU_R_BT_2020_2_and_2100_0)
-				{
-					parametric.primaries = ColorPrimaries::Bt2020;
-				}
-				else if (nclx->color_primaries == 12)
-				{
-					parametric.primaries = ColorPrimaries::DisplayP3;
-				}
-				if (nclx->transfer_characteristics == heif_transfer_characteristic_linear)
-				{
-					parametric.transfer = TransferFunction::Linear;
-				}
-				doc.color = parametric;
-				reportUnappliedCicp(nclx->color_primaries, nclx->transfer_characteristics, doc.ignored);
+				doc.color = colorFromCicp(nclx->color_primaries, nclx->transfer_characteristics, doc.ignored);
 				heif_nclx_color_profile_free(nclx);
 			}
 		}

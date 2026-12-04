@@ -680,35 +680,44 @@ private slots:
 		renderAndCheckRed(m_renderer, *dec, displayP3);
 	}
 
-	void testUnappliedCicpReported_data()
+	void testCicpColor_data()
 	{
 		QTest::addColumn<bool>("heic");
 		QTest::addColumn<int>("primaries");
 		QTest::addColumn<int>("transfer");
-		QTest::addColumn<QStringList>("expected");
+		QTest::addColumn<int>("expectedPrimaries");
+		QTest::addColumn<int>("expectedTransfer");
+		QTest::addColumn<QStringList>("expectedIgnored");
 		for (const bool heic : {false, true})
 		{
-			const char * fmt = heic ? "HEIC" : "AVIF";
-			QTest::newRow(qPrintable(QStringLiteral("%1_sRGB").arg(QLatin1StringView(fmt))))
-			    << heic << 1 << 13 << QStringList{};
-			QTest::newRow(qPrintable(QStringLiteral("%1_P3_linear").arg(QLatin1StringView(fmt))))
-			    << heic << 12 << 8 << QStringList{};
-			QTest::newRow(qPrintable(QStringLiteral("%1_BT2020_PQ").arg(QLatin1StringView(fmt))))
-			    << heic << 9 << 16 << QStringList{QStringLiteral("transfer function PQ (shown as sRGB)")};
-			QTest::newRow(qPrintable(QStringLiteral("%1_DCI_HLG").arg(QLatin1StringView(fmt))))
-			    << heic << 11 << 18
-			    << QStringList{QStringLiteral("color primaries DCI-P3 (shown as sRGB)"),
-			                   QStringLiteral("transfer function HLG (shown as sRGB)")};
+			const auto row = [heic](const char * name, int prim, int tf, ColorPrimaries expPrim, TransferFunction expTf,
+			                        QStringList expIgnored = {})
+			{
+				QTest::newRow(qPrintable(QStringLiteral("%1_%2").arg(heic ? "HEIC" : "AVIF", name)))
+				    << heic << prim << tf << static_cast<int>(expPrim) << static_cast<int>(expTf) << expIgnored;
+			};
+			row("sRGB", 1, 13, ColorPrimaries::Bt709, TransferFunction::Srgb);
+			row("P3_linear", 12, 8, ColorPrimaries::DisplayP3, TransferFunction::Linear);
+			row("BT2020_PQ", 9, 16, ColorPrimaries::Bt2020, TransferFunction::Pq);
+			row("DCI_HLG", 11, 18, ColorPrimaries::Dci, TransferFunction::Hlg);
+			row("BT601_BT601", 6, 6, ColorPrimaries::Bt601_525, TransferFunction::Bt709);
+			row("unspecified", 2, 2, ColorPrimaries::Bt709, TransferFunction::Srgb);
+			row("XYZ_ST428", 10, 17, ColorPrimaries::Bt709, TransferFunction::Srgb,
+			    {QStringLiteral("color primaries 10 (shown as sRGB)"),
+			     QStringLiteral("transfer function 17 (shown as sRGB)")});
 		}
 	}
 
-	/// A color description by CICP code points that Clona does not apply is reported, not dropped silently.
-	void testUnappliedCicpReported()
+	/// A color description by CICP code points is applied, and what Clona cannot display is reported, not dropped
+	/// silently.
+	void testCicpColor()
 	{
 		QFETCH(bool, heic);
 		QFETCH(int, primaries);
 		QFETCH(int, transfer);
-		QFETCH(QStringList, expected);
+		QFETCH(int, expectedPrimaries);
+		QFETCH(int, expectedTransfer);
+		QFETCH(QStringList, expectedIgnored);
 
 		const QString path = m_tmpDir.filePath(
 		    QStringLiteral("cicp_%1.%2")
@@ -733,8 +742,9 @@ private slots:
 		QStringList ignored;
 		for (const std::string & feature : dec->ignored)
 			ignored << QString::fromStdString(feature);
-		QCOMPARE(ignored, expected);
-		QCOMPARE(parametric->transfer == TransferFunction::Linear, transfer == 8);
+		QCOMPARE(ignored, expectedIgnored);
+		QCOMPARE(static_cast<int>(parametric->primaries), expectedPrimaries);
+		QCOMPARE(static_cast<int>(parametric->transfer), expectedTransfer);
 	}
 };
 
