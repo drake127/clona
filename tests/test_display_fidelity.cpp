@@ -510,6 +510,14 @@ private slots:
 		QVERIFY2(std::abs(grayPx[0] - expGray) < 0.01f && std::abs(grayPx[0] - grayPx[1]) < 0.005f,
 		         "sRGB mid-gray in Display P3 Gamma 2.2 fallback diverged");
 
+		// The headroom of an HDR display must not darken SDR content: the compositor shows 1.0 as reference white.
+		ImageBuffer p3HdrOut;
+		QVERIFY(m_renderer.renderToScRgbFp16(srgbTile, p3HdrOut, 4.0f, false, 0, 0, Downscaler::Hermite,
+		                                     SurfaceColorSpace::DisplayP3Gamma22));
+		const auto hdrGrayPx = readFp16Pixel(p3HdrOut, kPS / 2, kPS / 2);
+		QVERIFY2(std::abs(hdrGrayPx[0] - expGray) < 0.01f,
+		         "Display headroom darkened sRGB mid-gray in Display P3 Gamma 2.2 fallback");
+
 		// sRGB pure red (1, 0, 0) in Display P3 linear is (0.82246, 0.03319, 0.01708) -> Gamma 2.2 ≈ (0.915, 0.213,
 		// 0.157).
 		const auto srgbRedInP3 = readFp16Pixel(p3Out, kPS + kPS / 2, kPS / 2);

@@ -842,7 +842,9 @@ bool VulkanRenderer::renderFrame(int reqW, int reqH, Downscaler downscaler, bool
 		dstFrame.color.hdr.prim = *pl_raw_primaries_get(PL_COLOR_PRIM_BT_2020);
 	}
 	dstFrame.color.hdr.min_luma = dispLum.minNits;
-	dstFrame.color.hdr.max_luma = PL_COLOR_SDR_WHITE * headroom;
+	// Only the linear target can go above SDR white. With Gamma 2.2 libplacebo encodes max_luma as 1.0, while the
+	// compositor shows 1.0 as reference white, so any headroom there would only darken SDR images.
+	dstFrame.color.hdr.max_luma = PL_COLOR_SDR_WHITE * (m_impl->isScRgbFloat ? headroom : 1.0f);
 
 	const float clearGray = m_impl->isScRgbFloat ? kClearGrayLinear : kClearGrayGamma22;
 	const float activeGray = m_impl->isScRgbFloat ? kActiveTileGrayLinear : kActiveTileGrayGamma22;
@@ -971,7 +973,7 @@ bool VulkanRenderer::renderToScRgbFp16(const TileDraw & tile, ImageBuffer & outF
 		dstFrame.color.hdr.prim = *pl_raw_primaries_get(PL_COLOR_PRIM_BT_2020);
 	}
 	dstFrame.color.hdr.min_luma = 0.0f;
-	dstFrame.color.hdr.max_luma = PL_COLOR_SDR_WHITE * std::max(displayHeadroom, 1.0f);
+	dstFrame.color.hdr.max_luma = PL_COLOR_SDR_WHITE * (isScRgb ? std::max(displayHeadroom, 1.0f) : 1.0f);
 	dstFrame.crop = {0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)};
 
 	pl_render_params params = makeStillRenderParams(downscaler, gamutOverlay);

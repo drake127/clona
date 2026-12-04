@@ -7,6 +7,10 @@ release date.
 
 ## [0.2.1](https://github.com/drake127/clona/releases/tag/v0.2.1)
 
+### Fixed
+- With HDR enabled in the compositor, images were too dark when Clona used the Display P3 output
+  (shown in the status bar): their brightness was divided by the display's HDR headroom.
+
 ## [0.2.0](https://github.com/drake127/clona/releases/tag/v0.2.0)
 
 ### Added
