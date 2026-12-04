@@ -430,6 +430,35 @@ private slots:
 		QCOMPARE(dec->color.primaries, ColorPrimaries::DisplayP3);
 		renderAndCheckRed(m_renderer, *dec, /*expectDisplayP3=*/true, /*applyGainMap=*/true);
 	}
+
+	void testHeicColorSpaceRoundTrip_data()
+	{
+		QTest::addColumn<bool>("displayP3");
+		QTest::newRow("HEIC_Lossless_8b_sRGB") << false;
+		QTest::newRow("HEIC_Lossless_8b_DisplayP3") << true;
+	}
+
+	void testHeicColorSpaceRoundTrip()
+	{
+		QFETCH(bool, displayP3);
+		QVERIFY(ImageCodec::isFormatWritable(ExportFormat::Heic));
+
+		const ImageDocument src = makeSolidRedDoc(displayP3);
+		const QString path = m_tmpDir.filePath(QStringLiteral("%1.heic").arg(QTest::currentDataTag()));
+		ExportSettings cfg{};
+		cfg.heicLossless = true;
+		const auto enc = ImageCodec::encode(path, src, ExportFormat::Heic, cfg);
+		if (!enc.has_value() && enc.error().find("No HEVC encoder") != std::string::npos)
+		{
+			QSKIP("libheif has no HEVC encoder plugin (e.g. x265) available.");
+		}
+		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
+
+		const auto dec = ImageCodec::decode(path);
+		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
+		QCOMPARE(dec->color.primaries, displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
+		renderAndCheckRed(m_renderer, *dec, displayP3);
+	}
 };
 
 QTEST_GUILESS_MAIN(TestCodecRoundtrip)

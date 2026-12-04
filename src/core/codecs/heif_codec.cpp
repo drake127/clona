@@ -16,6 +16,7 @@ namespace
 class HeifCodec final : public FormatCodec
 {
 public:
+	bool supportsEncode() const noexcept override { return true; }
 	std::expected<ImageProbeInfo, std::string> probe(std::span<const uint8_t> bytes,
 	                                                 const QString & /*path*/) const override
 	{
@@ -206,6 +207,95 @@ public:
 
 		if (maxDimension > 0) doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
 		return doc;
+	}
+	std::expected<void, std::string> encode(const QString & dstPath, const ImageDocument & doc,
+	                                        const ExportSettings & settings,
+	                                        const PreparedMetadata & meta) const override
+	{
+		std::unique_ptr<heif_context, decltype(&heif_context_free)> ctx(heif_context_alloc(), heif_context_free);
+		if (!ctx) return std::unexpected("Failed to allocate heif_context.");
+
+		heif_encoder * encoder = nullptr;
+		if (heif_context_get_encoder_for_format(ctx.get(), heif_compression_HEVC, &encoder).code != heif_error_Ok ||
+		    !encoder)
+		{
+			return std::unexpected("No HEVC encoder available in libheif.");
+		}
+		std::unique_ptr<heif_encoder, decltype(&heif_encoder_release)> encGuard(encoder, heif_encoder_release);
+
+		if (settings.heicLossless)
+			heif_encoder_set_lossless(encoder, 1);
+		else
+			heif_encoder_set_lossy_quality(encoder, std::clamp(settings.heicQuality, 1, 100));
+
+		const ImageBuffer src = doc.primary.convertToRgba8();
+		heif_image * hImg = nullptr;
+		if (heif_image_create(src.width, src.height, heif_colorspace_RGB,
+		                      src.hasAlpha ? heif_chroma_interleaved_RGBA : heif_chroma_interleaved_RGB, &hImg)
+		            .code != heif_error_Ok ||
+		    !hImg)
+		{
+			return std::unexpected("heif_image_create failed.");
+		}
+		std::unique_ptr<heif_image, decltype(&heif_image_release)> imgGuard(hImg, heif_image_release);
+
+		if (heif_image_add_plane(hImg, heif_channel_interleaved, src.width, src.height, 8).code != heif_error_Ok)
+		{
+			return std::unexpected("heif_image_add_plane failed.");
+		}
+		int stride = 0;
+		uint8_t * dst = heif_image_get_plane(hImg, heif_channel_interleaved, &stride);
+		if (src.hasAlpha)
+		{
+			for (int y = 0; y < src.height; ++y)
+			{
+				std::memcpy(dst + static_cast<size_t>(y) * stride, src.constScanLine(y),
+				            static_cast<size_t>(src.width) * 4);
+			}
+		}
+		else
+		{
+			const std::vector<uint8_t> rgb = stripAlphaToRgb8(src);
+			for (int y = 0; y < src.height; ++y)
+			{
+				std::memcpy(dst + static_cast<size_t>(y) * stride, rgb.data() + static_cast<size_t>(y) * src.width * 3,
+				            static_cast<size_t>(src.width) * 3);
+			}
+		}
+
+		if (!settings.stripIcc && !doc.color.iccProfile.empty())
+		{
+			heif_image_set_raw_color_profile(hImg, "prof", doc.color.iccProfile.data(), doc.color.iccProfile.size());
+		}
+
+		heif_image_handle * outHandle = nullptr;
+		const heif_error encErr = heif_context_encode_image(ctx.get(), hImg, encoder, nullptr, &outHandle);
+		if (encErr.code != heif_error_Ok)
+		{
+			return std::unexpected(std::string("heif_context_encode_image failed: ") +
+			                       (encErr.message ? encErr.message : "unknown"));
+		}
+		if (outHandle)
+		{
+			if (const auto exifBlob = meta.encodeExifBlob(); !exifBlob.empty())
+			{
+				heif_context_add_exif_metadata(ctx.get(), outHandle, exifBlob.data(),
+				                               static_cast<int>(exifBlob.size()));
+			}
+			if (const auto xmpBlob = meta.encodeXmpBlob(); !xmpBlob.empty())
+			{
+				heif_context_add_XMP_metadata(ctx.get(), outHandle, xmpBlob.data(), static_cast<int>(xmpBlob.size()));
+			}
+			heif_image_handle_release(outHandle);
+		}
+
+		const heif_error wrErr = heif_context_write_to_file(ctx.get(), dstPath.toStdString().c_str());
+		if (wrErr.code != heif_error_Ok)
+		{
+			return std::unexpected(std::string("heif_context_write_to_file failed: ") +
+			                       (wrErr.message ? wrErr.message : "unknown"));
+		}
+		return {};
 	}
 };
 
