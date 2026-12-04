@@ -37,8 +37,7 @@ QSet<QString> supportedExtensions()
 // ImageLoader — stateless, thread-safe native decode for GPU color pipeline
 // -----------------------------------------------------------------------------
 
-std::expected<DecodedImage, std::string> ImageLoader::loadForGpu(const QString & path, int maxDimension,
-                                                                 bool /*applyUltraHdr*/)
+std::expected<DecodedImage, std::string> ImageLoader::loadForGpu(const QString & path, int maxDimension)
 {
 	// Always decode embedded Gain Map alongside full-res views so GPU shader can toggle HDR in <1 ms
 	// with zero CPU FP16 reconstruction or re-decoding.
@@ -75,13 +74,12 @@ struct ImageCache::Impl
 	{
 		QString path;
 		int maxDim = 0;
-		bool ultraHdr = false;
 		bool operator==(const CacheKey &) const = default;
 	};
 
 	struct CacheKeyHash
 	{
-		size_t operator()(const CacheKey & k) const noexcept { return qHashMulti(0, k.path, k.maxDim, k.ultraHdr); }
+		size_t operator()(const CacheKey & k) const noexcept { return qHashMulti(0, k.path, k.maxDim); }
 	};
 
 	struct CacheEntry
@@ -138,9 +136,9 @@ ImageCache::~ImageCache()
 	m_impl->pool.waitForDone();
 }
 
-std::optional<DecodedImage> ImageCache::get(const QString & path, int maxDimension, bool applyUltraHdr)
+std::optional<DecodedImage> ImageCache::get(const QString & path, int maxDimension)
 {
-	const Impl::CacheKey key{path, maxDimension, applyUltraHdr};
+	const Impl::CacheKey key{path, maxDimension};
 	std::scoped_lock lock(m_impl->mutex);
 	auto it = m_impl->index.find(key);
 	if (it == m_impl->index.end()) return std::nullopt;
@@ -148,10 +146,9 @@ std::optional<DecodedImage> ImageCache::get(const QString & path, int maxDimensi
 	return it->second->img;
 }
 
-void ImageCache::requestAsync(const QString & path, int maxDimension, bool applyUltraHdr, int priority,
-                              Callback onReady)
+void ImageCache::requestAsync(const QString & path, int maxDimension, int priority, Callback onReady)
 {
-	const Impl::CacheKey key{path, maxDimension, applyUltraHdr};
+	const Impl::CacheKey key{path, maxDimension};
 	std::optional<DecodedImage> immediateHit;
 	{
 		std::scoped_lock lock(m_impl->mutex);
@@ -174,7 +171,7 @@ void ImageCache::requestAsync(const QString & path, int maxDimension, bool apply
 
 	if (immediateHit)
 	{
-		if (onReady) onReady(path, maxDimension, applyUltraHdr, std::move(*immediateHit));
+		if (onReady) onReady(path, maxDimension, std::move(*immediateHit));
 		return;
 	}
 
@@ -182,7 +179,7 @@ void ImageCache::requestAsync(const QString & path, int maxDimension, bool apply
 	auto * task = QRunnable::create(
 	    [impl, key]
 	    {
-		    auto result = ImageLoader::loadForGpu(key.path, key.maxDim, key.ultraHdr);
+		    auto result = ImageLoader::loadForGpu(key.path, key.maxDim);
 		    std::vector<Callback> callbacks;
 		    {
 			    std::scoped_lock lock(impl->mutex);
@@ -198,7 +195,7 @@ void ImageCache::requestAsync(const QString & path, int maxDimension, bool apply
 		    }
 		    for (const Callback & cb : callbacks)
 		    {
-			    cb(key.path, key.maxDim, key.ultraHdr, result);
+			    cb(key.path, key.maxDim, result);
 		    }
 	    });
 	m_impl->pool.start(task, priority);
