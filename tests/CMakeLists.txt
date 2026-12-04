@@ -47,3 +47,14 @@ target_link_libraries(test_display_viewing PRIVATE
     PkgConfig::LIBWEBP
 )
 add_test(NAME display_viewing COMMAND test_display_viewing)
+
+add_executable(test_display_fidelity
+    test_display_fidelity.cpp
+)
+target_compile_options(test_display_fidelity PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>)
+target_link_libraries(test_display_fidelity PRIVATE
+    clona_core
+    Qt6::Test
+    PkgConfig::LCMS2
+)
+add_test(NAME display_fidelity COMMAND test_display_fidelity)
