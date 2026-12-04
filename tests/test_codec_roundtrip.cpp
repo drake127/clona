@@ -101,20 +101,25 @@ void renderAndCheckRed(VulkanRenderer & r, const ImageDocument & doc, bool expec
 
 	const auto px = readFp16Pixel(scRgb, kW / 2, kH / 2);
 	const float gain = applyGainMap ? 4.0f : 1.0f;
+	const float alphaScale = doc.primary.hasAlpha
+	                             ? (static_cast<float>(doc.primary.constScanLine(kH / 2)[(kW / 2) * 4 + 3]) / 255.0f)
+	                             : 1.0f;
+	const float scale = gain * alphaScale;
 	if (expectDisplayP3)
 	{
-		QVERIFY2(std::abs(px[0] - 1.22494f * gain) < 0.06f * gain && px[1] < -0.02f * gain,
+		QVERIFY2(std::abs(px[0] - 1.22494f * scale) < 0.06f * scale && px[1] < -0.02f * scale,
 		         qPrintable(QStringLiteral("Expected Display P3 scRGB red (R~%1, G<0), got (%2, %3, %4)")
-		                        .arg(1.22494f * gain, 0, 'f', 3)
+		                        .arg(1.22494f * scale, 0, 'f', 3)
 		                        .arg(px[0], 0, 'f', 3)
 		                        .arg(px[1], 0, 'f', 3)
 		                        .arg(px[2], 0, 'f', 3)));
 	}
 	else
 	{
-		QVERIFY2(std::abs(px[0] - 1.0f * gain) < 0.03f * gain && std::abs(px[1]) < 0.02f * gain &&
-		             std::abs(px[2]) < 0.02f * gain,
-		         qPrintable(QStringLiteral("Expected sRGB scRGB red (1, 0, 0), got (%1, %2, %3)")
+		QVERIFY2(std::abs(px[0] - 1.0f * scale) < 0.03f * scale && std::abs(px[1]) < 0.02f * scale &&
+		             std::abs(px[2]) < 0.02f * scale,
+		         qPrintable(QStringLiteral("Expected sRGB scRGB red (%1, 0, 0), got (%2, %3, %4)")
+		                        .arg(scale, 0, 'f', 3)
 		                        .arg(px[0], 0, 'f', 3)
 		                        .arg(px[1], 0, 'f', 3)
 		                        .arg(px[2], 0, 'f', 3)));
@@ -215,6 +220,41 @@ private slots:
 		QVERIFY(dec->gainMap.has_value());
 		QCOMPARE(dec->color.primaries, ColorPrimaries::DisplayP3);
 		renderAndCheckRed(m_renderer, *dec, /*expectDisplayP3=*/true, /*applyGainMap=*/true);
+	}
+
+	void testPngColorSpaceRoundTrip_data()
+	{
+		QTest::addColumn<bool>("displayP3");
+		QTest::addColumn<bool>("use16Bit");
+		QTest::addColumn<bool>("withAlpha");
+		QTest::newRow("PNG_8b_sRGB_Alpha") << false << false << true;
+		QTest::newRow("PNG_16b_DisplayP3") << true << true << false;
+	}
+
+	void testPngColorSpaceRoundTrip()
+	{
+		QFETCH(bool, displayP3);
+		QFETCH(bool, use16Bit);
+		QFETCH(bool, withAlpha);
+		QVERIFY(ImageCodec::isFormatWritable(ExportFormat::Png));
+
+		ImageDocument src = makeSolidRedDoc(displayP3, withAlpha, 128);
+		if (use16Bit) src.primary = src.primary.convertToRgba16();
+
+		const QString path = m_tmpDir.filePath(QStringLiteral("%1.png").arg(QTest::currentDataTag()));
+		const auto enc = ImageCodec::encode(path, src, ExportFormat::Png, ExportSettings{});
+		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
+
+		const auto dec = ImageCodec::decode(path);
+		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
+		QCOMPARE(dec->primary.format, use16Bit ? PixelFormat::Rgba16 : PixelFormat::Rgba8);
+		QCOMPARE(dec->primary.hasAlpha, withAlpha);
+		QCOMPARE(dec->color.primaries, displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
+		if (withAlpha)
+		{
+			QCOMPARE(dec->primary.constScanLine(kH / 2)[(kW / 2) * 4 + 3], static_cast<uint8_t>(128));
+		}
+		renderAndCheckRed(m_renderer, *dec, displayP3);
 	}
 };
 
