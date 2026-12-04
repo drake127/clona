@@ -202,7 +202,4 @@ struct ImageDocument
 /// Inspects an ICC profile via lcms2 to classify its gamut primaries (BT.709, Display P3, or BT.2020).
 [[nodiscard]] ColorPrimaries detectPrimariesFromIcc(std::span<const uint8_t> icc);
 
-/// Converts @p img in-place from its embedded ICC profile into standard sRGB via lcms2.
-bool convertBufferToSrgb(ImageBuffer & img, ColorInfo & color);
-
 } // namespace clona

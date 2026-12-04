@@ -35,24 +35,6 @@ struct CmsTransformDeleter
 using UniqueProfile = std::unique_ptr<void, CmsProfileDeleter>;
 using UniqueTransform = std::unique_ptr<void, CmsTransformDeleter>;
 
-cmsUInt32Number lcmsTypeForFormat(PixelFormat fmt) noexcept
-{
-	switch (fmt)
-	{
-	case PixelFormat::Rgba8:
-		return TYPE_RGBA_8;
-	case PixelFormat::Rgba16:
-		return TYPE_RGBA_16;
-	case PixelFormat::Rgba16F:
-		return TYPE_RGBA_HALF_FLT;
-	case PixelFormat::Rgba32F:
-		return TYPE_RGBA_FLT;
-	case PixelFormat::Gray8:
-		return TYPE_GRAY_8;
-	}
-	return TYPE_RGBA_8;
-}
-
 float sampleChannelF32(const uint8_t * px, PixelFormat fmt, int ch) noexcept
 {
 	switch (fmt)
@@ -331,35 +313,6 @@ ColorPrimaries detectPrimariesFromIcc(std::span<const uint8_t> icc)
 	if (minVal < -0.30f) return ColorPrimaries::Bt2020;
 	if (minVal < -0.05f) return ColorPrimaries::DisplayP3;
 	return ColorPrimaries::Bt709;
-}
-
-bool convertBufferToSrgb(ImageBuffer & img, ColorInfo & color)
-{
-	if (img.isEmpty() || color.iccProfile.empty() || img.format == PixelFormat::Gray8) return false;
-	UniqueProfile src(
-	    cmsOpenProfileFromMem(color.iccProfile.data(), static_cast<cmsUInt32Number>(color.iccProfile.size())));
-	if (!src) return false;
-	UniqueProfile dst(cmsCreate_sRGBProfile());
-	if (!dst) return false;
-
-	const cmsUInt32Number fmtType = lcmsTypeForFormat(img.format);
-	UniqueTransform xf(
-	    cmsCreateTransform(src.get(), fmtType, dst.get(), fmtType, INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_COPY_ALPHA));
-	if (!xf) return false;
-
-	img.detach();
-	for (int y = 0; y < img.height; ++y)
-	{
-		uint8_t * row = img.scanLine(y);
-		cmsDoTransform(xf.get(), row, row, static_cast<cmsUInt32Number>(img.width));
-	}
-
-	// Replace embedded ICC with clean sRGB metadata.
-	color.iccProfile.clear();
-	color.primaries = ColorPrimaries::Bt709;
-	color.isLinear = false;
-	color.description = "sRGB";
-	return true;
 }
 
 } // namespace clona

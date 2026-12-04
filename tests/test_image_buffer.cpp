@@ -333,7 +333,7 @@ private slots:
 		QCOMPARE(small.constScanLine(0)[2], uint8_t{200});
 	}
 
-	void testIccHelpersAndSrgbConversion()
+	void testIccHelpers()
 	{
 		constexpr cmsCIExyYTRIPLE kP3 = {{0.680, 0.320, 1.0}, {0.265, 0.690, 1.0}, {0.150, 0.060, 1.0}};
 		constexpr cmsCIExyYTRIPLE kBt2020 = {{0.708, 0.292, 1.0}, {0.170, 0.797, 1.0}, {0.131, 0.046, 1.0}};
@@ -347,23 +347,6 @@ private slots:
 		const auto bt2020Generic = buildRgbIcc(kBt2020, "Generic");
 		QCOMPARE(detectPrimariesFromIcc(bt2020Generic), ColorPrimaries::Bt2020);
 		QCOMPARE(detectPrimariesFromIcc(buildRgbIcc(kBt709, "Generic")), ColorPrimaries::Bt709);
-
-		ImageBuffer img;
-		img.allocate(1, 1, PixelFormat::Rgba8, false);
-		img.scanLine(0)[0] = 0;
-		img.scanLine(0)[1] = 255;
-		img.scanLine(0)[2] = 0;
-		img.scanLine(0)[3] = 255;
-
-		ColorInfo color;
-		color.iccProfile = p3Desc;
-		color.primaries = ColorPrimaries::DisplayP3;
-		QVERIFY(convertBufferToSrgb(img, color));
-		QVERIFY(color.iccProfile.empty());
-		QCOMPARE(color.primaries, ColorPrimaries::Bt709);
-		QCOMPARE(QString::fromStdString(color.description), QStringLiteral("sRGB"));
-		// Display P3 pure green converted to sRGB clips/saturates G=255.
-		QCOMPARE(img.constScanLine(0)[1], uint8_t{255});
 	}
 
 	void testGainMapParamsDescription()
