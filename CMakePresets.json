@@ -18,12 +18,30 @@
         "CMAKE_C_FLAGS_RELWITHDEBINFO": "-O3 -g -DNDEBUG",
         "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O3 -g -DNDEBUG"
       }
+    },
+    {
+      "name": "clang-asan",
+      "displayName": "Clang ASan+UBSan (-O1 -g)",
+      "description": "Clang build with AddressSanitizer, LeakSanitizer, UBSan and libstdc++ assertions",
+      "binaryDir": "${sourceDir}/build-asan",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_C_FLAGS_RELWITHDEBINFO": "-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer",
+        "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -D_GLIBCXX_ASSERTIONS",
+        "CMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO": "-fsanitize=address,undefined"
+      }
     }
   ],
   "buildPresets": [
     {
       "name": "clang",
       "configurePreset": "clang"
+    },
+    {
+      "name": "clang-asan",
+      "configurePreset": "clang-asan"
     }
   ],
   "testPresets": [
@@ -32,6 +50,19 @@
       "configurePreset": "clang",
       "output": {
         "outputOnFailure": true
+      }
+    },
+    {
+      "name": "clang-asan",
+      "configurePreset": "clang-asan",
+      "output": {
+        "outputOnFailure": true
+      },
+      "environment": {
+        "QT_QPA_PLATFORM": "offscreen",
+        "CLONA_TEST_REQUIRE_VULKAN": "1",
+        "VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING": "1",
+        "UBSAN_OPTIONS": "print_stacktrace=1"
       }
     }
   ]

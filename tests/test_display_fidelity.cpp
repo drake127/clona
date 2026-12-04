@@ -204,7 +204,7 @@ private slots:
 		QVERIFY2(m_tmpDir.isValid(), "Failed to create temporary directory");
 		if (!m_renderer.initHeadless())
 		{
-			QSKIP("No Vulkan device available for headless display fidelity tests");
+			CLONA_SKIP_WITHOUT_VULKAN("No Vulkan device available for headless display fidelity tests");
 		}
 	}
 
