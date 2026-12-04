@@ -62,8 +62,7 @@ struct FrameMetrics
 	int fbWidth = 1;
 	int fbHeight = 1;
 	int outBits = 16;
-	OutputSignal output = OutputSignal::Sdr;
-	float displayHeadroom = 1.0f;
+	OutputDescription output{};
 	bool changed = false;
 };
 

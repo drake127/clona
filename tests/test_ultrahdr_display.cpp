@@ -707,7 +707,7 @@ private slots:
 		// a 203-nit reference white has 2.30 stops of headroom: too little for the whole gain map.
 		constexpr float kCapacity = 2.67f;
 		QTest::newRow("sdr") << 1.0f << 0.0f;
-		QTest::newRow("hdr_capped") << 1000.0f / 203.0f << std::log2(1000.0f / 203.0f) / kCapacity;
+		QTest::newRow("hdr_capped") << 1000.0f / kSdrWhiteNits << std::log2(1000.0f / kSdrWhiteNits) / kCapacity;
 		QTest::newRow("hdr_uncapped") << 10.0f << 1.0f;
 	}
 

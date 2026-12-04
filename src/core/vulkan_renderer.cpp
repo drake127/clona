@@ -35,6 +35,7 @@ namespace
 constexpr float kClearGrayLinear = 0.0063f;      // ~0.10 in Gamma 2.2 (linear light)
 constexpr float kActiveTileGrayLinear = 0.0177f; // ~0.16 in Gamma 2.2 (linear light)
 constexpr float kPqPeakNits = 10000.0f;
+static_assert(kSdrWhiteNits == PL_COLOR_SDR_WHITE, "Clona and libplacebo must agree on the luminance of SDR white");
 
 /// Unbounded linear scRGB (BT.709/sRGB primaries + linear transfer): covers P3, AdobeRGB, ProPhoto, HDR > 1.0.
 constexpr pl_color_space kScRgbLinear{
@@ -377,6 +378,7 @@ struct VulkanRenderer::Impl
 	pl_swapchain swapchain = nullptr;
 	pl_renderer renderer = nullptr;
 	pl_dispatch dispatch = nullptr;
+	pl_fmt frameFmt = nullptr; ///< Of sceneTex and adaptedTex.
 	pl_tex activeBgTex = nullptr;
 	pl_plane activeBgPlane{};
 	// Frame-sized FP16 textures: the scene (see sceneColor) and the scene adapted to the display.
@@ -392,7 +394,6 @@ struct VulkanRenderer::Impl
 	int fbWidth = 1;
 	int fbHeight = 1;
 	int outBits = 16;
-	float displayHeadroom = 1.0f;
 
 	void initLog() noexcept
 	{
@@ -431,6 +432,10 @@ struct VulkanRenderer::Impl
 		renderer = pl_renderer_create(log, vk->gpu);
 		dispatch = pl_dispatch_create(log, vk->gpu);
 		if (!renderer || !dispatch) return fail("Failed to create the libplacebo renderer.");
+		frameFmt = pl_find_fmt(vk->gpu, PL_FMT_FLOAT, 4, 16, 16,
+		                       static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_SAMPLEABLE |
+		                                                PL_FMT_CAP_BLENDABLE | PL_FMT_CAP_BLITTABLE));
+		if (!frameFmt) return fail("The Vulkan device cannot compose frames in a half-float texture.");
 		return true;
 	}
 
@@ -492,14 +497,10 @@ struct VulkanRenderer::Impl
 	/// Makes @p tex a @p w x @p h FP16 texture that frames can be composed into, blended onto and copied from.
 	bool ensureFrameTex(pl_tex & tex, int w, int h) noexcept
 	{
-		pl_fmt fmt = pl_find_fmt(vk->gpu, PL_FMT_FLOAT, 4, 16, 16,
-		                         static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_SAMPLEABLE |
-		                                                  PL_FMT_CAP_BLENDABLE | PL_FMT_CAP_BLITTABLE));
-		if (!fmt) return false;
 		pl_tex_params tp{};
 		tp.w = w;
 		tp.h = h;
-		tp.format = fmt;
+		tp.format = frameFmt;
 		tp.sampleable = true;
 		tp.renderable = true;
 		tp.blit_src = true;
@@ -1010,14 +1011,12 @@ bool VulkanRenderer::renderFrame(int reqW, int reqH, Downscaler downscaler, bool
 		m_impl->output = output;
 	}
 
-	const float headroom = dispLum.headroomRatio();
-	const bool changed = (totalW != m_impl->fbWidth || totalH != m_impl->fbHeight || outBits != m_impl->outBits ||
-	                      outputChanged || std::abs(headroom - m_impl->displayHeadroom) > 0.01f);
+	const bool changed =
+	    (totalW != m_impl->fbWidth || totalH != m_impl->fbHeight || outBits != m_impl->outBits || outputChanged);
 	m_impl->fbWidth = totalW;
 	m_impl->fbHeight = totalH;
 	m_impl->outBits = outBits;
-	m_impl->displayHeadroom = headroom;
-	outMetrics = {totalW, totalH, outBits, output.signal, headroom, changed};
+	outMetrics = {totalW, totalH, outBits, output, changed};
 
 	pl_frame dstFrame{};
 	pl_frame_from_swapchain(&dstFrame, &swFrame);

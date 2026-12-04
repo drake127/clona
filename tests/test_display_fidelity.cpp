@@ -307,8 +307,8 @@ private slots:
 		TexGuard hdrTex{m_renderer, {}};
 		QVERIFY(m_renderer.uploadTexture(sdrImg, sdrTex.tex));
 		QVERIFY(m_renderer.uploadTexture(hdrImg, hdrTex.tex));
-		const ColorInfo linearHdr =
-		    ParametricColor{ColorPrimaries::Bt709, TransferFunction::Linear, {.masteringMaxNits = 4.0f * 203.0f}};
+		const ColorInfo linearHdr = ParametricColor{
+		    ColorPrimaries::Bt709, TransferFunction::Linear, {.masteringMaxNits = 4.0f * kSdrWhiteNits}};
 		std::array<TileDraw, 2> tiles{};
 		tiles[0].texture = &sdrTex.tex;
 		tiles[1] = tileWithColor(hdrTex.tex, linearHdr);
@@ -572,8 +572,8 @@ private slots:
 		TexGuard tex{m_renderer, {}};
 		QVERIFY(m_renderer.uploadTexture(docRes->primary, tex.tex));
 		// The file has no peak luminance; describe it as mastered at 4.0x SDR white.
-		const ColorInfo linearP3Hdr =
-		    ParametricColor{ColorPrimaries::DisplayP3, TransferFunction::Linear, {.masteringMaxNits = 4.0f * 203.0f}};
+		const ColorInfo linearP3Hdr = ParametricColor{
+		    ColorPrimaries::DisplayP3, TransferFunction::Linear, {.masteringMaxNits = 4.0f * kSdrWhiteNits}};
 		const TileDraw tile = tileWithColor(tex.tex, linearP3Hdr);
 
 		// HDR display (4.0x headroom): exact passthrough of >1.0 peaks and unbounded P3 red.
@@ -677,7 +677,7 @@ private slots:
 		QVERIFY(m_renderer.uploadTexture(docRes->primary, tex.tex));
 		const TileDraw tile = tileWithColor(tex.tex, docRes->color);
 		ImageBuffer out;
-		QVERIFY(renderTile(m_renderer, tile, out, displayWithHeadroom(static_cast<float>(maxCll) / 203.0f)));
+		QVERIFY(renderTile(m_renderer, tile, out, displayWithHeadroom(static_cast<float>(maxCll) / kSdrWhiteNits)));
 		const auto px = readFp16Pixel(out, kPS / 2, kPS / 2);
 #if PL_API_VER < 364
 		QEXPECT_FAIL("clli_1000", "libplacebo before 7.387 takes the peak only from the mastering display", Abort);
@@ -702,7 +702,7 @@ private slots:
 
 		// SDR white (203 nits) and the mastering peak (1000 nits) in BT.2100 PQ.
 		constexpr int kPS = 8;
-		const std::array<float, 2> kNits = {203.0f, 1000.0f};
+		const std::array<float, 2> kNits = {kSdrWhiteNits, 1000.0f};
 		ImageBuffer img;
 		img.allocate(kPS * 2, kPS, PixelFormat::Rgba16, false);
 		for (int y = 0; y < kPS; ++y)
@@ -725,7 +725,7 @@ private slots:
 		QVERIFY(renderTile(m_renderer, tile, scene));
 		const float sceneWhite = readFp16Pixel(scene, kPS / 2, kPS / 2)[1];
 		const float scenePeak = readFp16Pixel(scene, kPS + kPS / 2, kPS / 2)[1];
-		QVERIFY2(std::abs(sceneWhite - 1.0f) < 0.01f && std::abs(scenePeak - 1000.0f / 203.0f) < 0.03f,
+		QVERIFY2(std::abs(sceneWhite - 1.0f) < 0.01f && std::abs(scenePeak - 1000.0f / kSdrWhiteNits) < 0.03f,
 		         qPrintable(QStringLiteral("Scene: white %1, peak %2").arg(sceneWhite).arg(scenePeak)));
 
 		ImageBuffer shown;
@@ -733,7 +733,7 @@ private slots:
 		const float white = readFp16Pixel(shown, kPS / 2, kPS / 2)[1];
 		const float peak = readFp16Pixel(shown, kPS + kPS / 2, kPS / 2)[1];
 		const QString values = QStringLiteral("white %1, peak %2").arg(white).arg(peak);
-		if (headroom >= 1000.0f / 203.0f)
+		if (headroom >= 1000.0f / kSdrWhiteNits)
 		{
 			// The display shows the whole image: nothing is tone-mapped.
 			QVERIFY2(std::abs(white - sceneWhite) < 0.005f && std::abs(peak - scenePeak) < 0.02f, qPrintable(values));
@@ -751,10 +751,11 @@ private slots:
 		QTest::addColumn<float>("referenceNits");
 		QTest::addColumn<int>("expectedSignal");
 		QTest::addColumn<float>("expectedPeakNits");
-		QTest::newRow("sdr") << 203.0f << 203.0f << static_cast<int>(OutputSignal::Sdr) << 203.0f;
-		QTest::newRow("sdr_rounding") << 204.0f << 203.0f << static_cast<int>(OutputSignal::Sdr) << 203.0f;
+		QTest::newRow("sdr") << kSdrWhiteNits << kSdrWhiteNits << static_cast<int>(OutputSignal::Sdr) << kSdrWhiteNits;
+		QTest::newRow("sdr_rounding") << 204.0f << kSdrWhiteNits << static_cast<int>(OutputSignal::Sdr)
+		                              << kSdrWhiteNits;
 		QTest::newRow("hdr_kwin") << 1200.0f << 400.0f << static_cast<int>(OutputSignal::Pq) << 609.0f;
-		QTest::newRow("hdr_1000") << 1000.0f << 203.0f << static_cast<int>(OutputSignal::Pq) << 1000.0f;
+		QTest::newRow("hdr_1000") << 1000.0f << kSdrWhiteNits << static_cast<int>(OutputSignal::Pq) << 1000.0f;
 	}
 
 	/// Verifies the output is SDR for an SDR display and PQ peaking at the display's headroom for an HDR one.
@@ -814,7 +815,8 @@ private slots:
 			for (int c = 0; c < 3; ++c)
 			{
 				const float linear = kBt2020[p][c];
-				const float expected = (headroom > 1.0f) ? pqCode(203.0f * linear) : std::pow(linear, 1.0f / 2.2f);
+				const float expected =
+				    (headroom > 1.0f) ? pqCode(kSdrWhiteNits * linear) : std::pow(linear, 1.0f / 2.2f);
 				const float actual = static_cast<float>(px[c]) / 65535.0f;
 				QVERIFY2(std::abs(actual - expected) < 0.003f,
 				         qPrintable(QStringLiteral("Patch %1 ch=%2 encoded as %3 instead of %4")
@@ -877,11 +879,11 @@ private slots:
 	void testDisplayLuminanceAndViewLayout()
 	{
 		// 1. DisplayLuminance headroom calculations
-		const DisplayLuminance sdr{0.0f, 203.0f, 203.0f};
+		const DisplayLuminance sdr{0.0f, kSdrWhiteNits, kSdrWhiteNits};
 		QCOMPARE(sdr.headroomRatio(), 1.0f);
 
-		const DisplayLuminance hdr1000{0.0005f, 1000.0f, 203.0f};
-		QVERIFY(std::abs(hdr1000.headroomRatio() - (1000.0f / 203.0f)) < 1e-4f);
+		const DisplayLuminance hdr1000{0.0005f, 1000.0f, kSdrWhiteNits};
+		QVERIFY(std::abs(hdr1000.headroomRatio() - (1000.0f / kSdrWhiteNits)) < 1e-4f);
 
 		const DisplayLuminance invalidZero{0.0f, 0.0f, 0.0f};
 		QCOMPARE(invalidZero.headroomRatio(), 1.0f);

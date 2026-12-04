@@ -89,7 +89,7 @@ inline TileDraw tileWithColor(const GpuTexture & texture, const ColorInfo & colo
 /// A display whose peak is @p headroom times its reference white of 203 nits.
 inline DisplayLuminance displayWithHeadroom(float headroom)
 {
-	return {.minNits = 0.0f, .maxNits = 203.0f * headroom, .referenceNits = 203.0f};
+	return {.minNits = 0.0f, .maxNits = kSdrWhiteNits * headroom, .referenceNits = kSdrWhiteNits};
 }
 
 /// Renders @p tile over the whole offscreen frame as Canvas places it, see VulkanRenderer::renderOffscreen(). The

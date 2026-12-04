@@ -6,12 +6,16 @@
 namespace clona
 {
 
+/// Luminance of SDR white in an HDR signal: the reference white of ITU-R BT.2408, which BT.2100 PQ and the
+/// wp_color_management_v1 PQ defaults use. libplacebo's PL_COLOR_SDR_WHITE; the renderer asserts they match.
+inline constexpr float kSdrWhiteNits = 203.0f;
+
 /// Display luminance reported by the platform compositor / windowing system.
 struct DisplayLuminance
 {
 	float minNits = 0.0f;
-	float maxNits = 203.0f;
-	float referenceNits = 203.0f;
+	float maxNits = kSdrWhiteNits;
+	float referenceNits = kSdrWhiteNits;
 
 	[[nodiscard]] float headroomRatio() const noexcept
 	{
@@ -31,7 +35,7 @@ enum class OutputSignal
 struct OutputDescription
 {
 	OutputSignal signal = OutputSignal::Sdr;
-	float peakNits = 203.0f; ///< Brightest output, with SDR white at 203 nits (the PQ reference white of BT.2408).
+	float peakNits = kSdrWhiteNits; ///< Brightest output, with SDR white at kSdrWhiteNits.
 
 	bool operator==(const OutputDescription &) const = default;
 };
@@ -40,7 +44,7 @@ struct OutputDescription
 {
 	const float headroom = display.headroomRatio();
 	if (headroom <= 1.01f) return {};
-	return {OutputSignal::Pq, std::round(203.0f * headroom)};
+	return {OutputSignal::Pq, std::round(kSdrWhiteNits * headroom)};
 }
 
 /// Platform-agnostic external event emitted when the display's HDR/color state changes
