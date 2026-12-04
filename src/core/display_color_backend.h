@@ -1,7 +1,6 @@
 #pragma once
 
-#include "types.h"
-
+#include <cmath>
 #include <functional>
 
 namespace clona
@@ -20,12 +19,35 @@ struct DisplayLuminance
 	}
 };
 
+/// How Clona's output is encoded and described to the compositor.
+enum class OutputSignal
+{
+	Sdr, ///< BT.2020 primaries, Gamma 2.2, SDR white at the code value 1.0.
+	Pq,  ///< BT.2100 PQ: BT.2020 primaries, absolute luminance with SDR white at 203 nits.
+};
+
+/// The output for a display: Clona adapts the image to the display itself, so the compositor has nothing to clip
+/// or tone-map, and describes an SDR display's output as SDR.
+struct OutputDescription
+{
+	OutputSignal signal = OutputSignal::Sdr;
+	float peakNits = 203.0f; ///< Brightest output, with SDR white at 203 nits (the PQ reference white of BT.2408).
+
+	bool operator==(const OutputDescription &) const = default;
+};
+
+[[nodiscard]] inline OutputDescription outputDescriptionFor(const DisplayLuminance & display) noexcept
+{
+	const float headroom = display.headroomRatio();
+	if (headroom <= 1.01f) return {};
+	return {OutputSignal::Pq, std::round(203.0f * headroom)};
+}
+
 /// Platform-agnostic external event emitted when the display's HDR/color state changes
 /// (e.g. toggling HDR in KDE/GNOME, adjusting SDR brightness, or moving the window across monitors).
 struct DisplayColorEvent
 {
 	DisplayLuminance luminance{};
-	SurfaceColorSpace activeSpace = SurfaceColorSpace::ScRgbLinear;
 };
 
 /// Abstract display color-management backend (Wayland wp_color_management_v1, future X11/DXGI/Cocoa/etc.).

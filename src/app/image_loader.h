@@ -19,7 +19,7 @@ namespace clona
 {
 
 /// Decoded image kept in a native GPU-uploadable ImageBuffer alongside its raw source ICC profile.
-/// Color conversion into the FP16 linear scRGB swapchain is performed on the GPU by libplacebo.
+/// Color conversion into the output for the display is performed on the GPU by libplacebo.
 struct DecodedImage
 {
 	ImageBuffer image;                  ///< Native GPU-uploadable primary SDR/HDR buffer.

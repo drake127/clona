@@ -43,15 +43,8 @@ constexpr pl_color_space kScRgbLinear{
     .hdr = {},
 };
 
-/// Fallback color space for integer 10-bit/8-bit swapchains (Display P3 + pure Gamma 2.2).
-constexpr pl_color_space kDisplayP3Gamma22{
-    .primaries = PL_COLOR_PRIM_DISPLAY_P3,
-    .transfer = PL_COLOR_TRC_GAMMA22,
-    .hdr = {},
-};
-
 /// Universal libplacebo PRE_OUTPUT hook for Gamut / HDR Overlay.
-/// Works for ANY output color space (FP16 linear scRGB, Display P3 Gamma 2.2, BT.2020 PQ, etc.)
+/// Works for ANY output color space (linear scRGB, BT.2020 Gamma 2.2, BT.2100 PQ, etc.)
 /// by using libplacebo's own linearize -> exact primaries-to-sRGB matrix -> delinearize pipeline.
 pl_hook_res universalGamutOverlayHook(void * /*priv*/, const pl_hook_params * p)
 {
@@ -124,7 +117,7 @@ constexpr pl_hook kUniversalGamutHook{
 /// wide-gamut negative scRGB coordinates, HDR peaks > 1.0, or exact linear pixel values.
 /// Uses colorimetric gamut mapping (pl_gamut_map_clip) so libplacebo's perceptual 3D-LUT gamut
 /// mapper does not desaturate ICC-profiled sRGB / P3 / AdobeRGB / BT.2020 primaries on either
-/// unbounded FP16 linear scRGB or fallback Display P3 Gamma 2.2 targets.
+/// the linear scRGB scene or the BT.2020 outputs.
 pl_render_params makeStillRenderParams(Downscaler downscaler, bool gamutOverlay) noexcept
 {
 	static const pl_color_map_params kStillColorMapParams = []()
@@ -219,24 +212,16 @@ void configureTileSrcColor(pl_frame & srcFrame, const TileDraw & tile) noexcept
 	srcFrame.color.hdr.max_fall = parametric.hdr.maxFallNits;
 }
 
-/// The target color space of the output Clona describes to the compositor as @p space, on a display with @p lum.
-pl_color_space outputColorSpace(SurfaceColorSpace space, const DisplayLuminance & lum) noexcept
+/// The color of the output Clona describes to the compositor as @p output.
+pl_color_space outputColor(const OutputDescription & output) noexcept
 {
-	const bool isScRgb = (space == SurfaceColorSpace::ScRgbLinear);
-	pl_color_space color = isScRgb ? kScRgbLinear : kDisplayP3Gamma22;
-	if (isScRgb)
-	{
-		// TRAP: scRGB uses BT.709 as its *encoding* primaries, but carries an unbounded wide-gamut
-		// signal via negative RGB values (Display P3 / AdobeRGB / BT.2020). Leaving hdr.prim
-		// unset causes libplacebo to default the target gamut to BT.709 and perceptually compress
-		// Display P3 / wide-gamut sources (e.g. linear Ultra HDR) down into sRGB!
-		color.hdr.prim = *pl_raw_primaries_get(PL_COLOR_PRIM_BT_2020);
-	}
+	pl_color_space color{};
+	color.primaries = PL_COLOR_PRIM_BT_2020;
+	color.transfer = (output.signal == OutputSignal::Pq) ? PL_COLOR_TRC_PQ : PL_COLOR_TRC_GAMMA22;
 	// Clona shows black as the darkest code value and leaves the display's black level to the compositor.
 	color.hdr.min_luma = PL_COLOR_HDR_BLACK;
-	// Only the linear target can go above SDR white. With Gamma 2.2 libplacebo encodes max_luma as 1.0, while the
-	// compositor shows 1.0 as reference white, so any headroom there would only darken SDR images.
-	color.hdr.max_luma = PL_COLOR_SDR_WHITE * (isScRgb ? lum.headroomRatio() : 1.0f);
+	// With Gamma 2.2 libplacebo encodes max_luma as 1.0, which the compositor shows as SDR white.
+	color.hdr.max_luma = output.peakNits;
 	return color;
 }
 
@@ -401,8 +386,7 @@ struct VulkanRenderer::Impl
 
 	bool initFailed = false;
 	std::string initError;
-	bool cmAttempted = false;
-	bool isScRgbFloat = false;
+	std::optional<OutputDescription> output; ///< Attached to the surface.
 	int lastReqW = 0;
 	int lastReqH = 0;
 	int fbWidth = 1;
@@ -471,8 +455,7 @@ struct VulkanRenderer::Impl
 	{
 		// The color management objects tag the wl_surface, which may be destroyed right after this.
 		wlcm.reset();
-		cmAttempted = false;
-		isScRgbFloat = false;
+		output.reset();
 		lastReqW = 0;
 		lastReqH = 0;
 		if (vk)
@@ -689,15 +672,15 @@ struct VulkanRenderer::Impl
 		return pl_render_image(renderer, &src, &dst, &params);
 	}
 
-	/// Adapts the scene to @p display: gain maps are applied with the weight of its headroom, and other tiles brighter
-	/// than its peak are tone-mapped to it, each tile on its own. Returns the texture to show, the scene itself when
-	/// no tile needs adapting (SDR images, gain maps at weight 0), or null on failure.
-	pl_tex adaptToDisplay(const DisplayLuminance & display, std::span<const TileDraw> tiles, bool & allDrawn)
+	/// Adapts the scene to a display peaking at @p displayPeakNits: gain maps are applied with the weight of its
+	/// headroom, and other tiles brighter than its peak are tone-mapped to it, each tile on its own. Returns the
+	/// texture to show, the scene itself when no tile needs adapting (SDR images, gain maps at weight 0), or null on
+	/// failure.
+	pl_tex adaptToDisplay(float displayPeakNits, std::span<const TileDraw> tiles, bool & allDrawn)
 	{
 		const int w = sceneTex->params.w;
 		const int h = sceneTex->params.h;
-		const float headroom = display.headroomRatio();
-		const float displayPeakNits = PL_COLOR_SDR_WHITE * headroom;
+		const float headroom = displayPeakNits / PL_COLOR_SDR_WHITE;
 		bool adapting = false;
 		const auto startAdapting = [&]
 		{
@@ -733,12 +716,11 @@ struct VulkanRenderer::Impl
 		return adapting ? adaptedTex : sceneTex;
 	}
 
-	/// Composes @p tiles into the scene, adapts it to @p display (if any) and draws the result into the whole
-	/// @p target, which has the color it is described with and is stored bottom-up when @p flipped. Without a
-	/// display, @p target gets the scene itself. Returns whether every tile was drawn.
-	bool composeFrame(pl_frame & target, bool flipped, const std::optional<DisplayLuminance> & display,
-	                  Downscaler downscaler, bool gamutOverlay, const HighlightRect & highlight,
-	                  std::span<const TileDraw> tiles)
+	/// Composes @p tiles into the scene, adapts it to a display peaking at @p displayPeakNits (if any) and draws the
+	/// result into the whole @p target, which has the color it is described with and is stored bottom-up when
+	/// @p flipped. Without a display, @p target gets the scene itself. Returns whether every tile was drawn.
+	bool composeFrame(pl_frame & target, bool flipped, std::optional<float> displayPeakNits, Downscaler downscaler,
+	                  bool gamutOverlay, const HighlightRect & highlight, std::span<const TileDraw> tiles)
 	{
 		const int w = target.planes[0].texture->params.w;
 		const int h = target.planes[0].texture->params.h;
@@ -747,11 +729,11 @@ struct VulkanRenderer::Impl
 		bool allDrawn = composeScene(downscaler, highlight, tiles);
 		pl_tex shown = sceneTex;
 		float shownPeakNits = kPqPeakNits;
-		if (display)
+		if (displayPeakNits)
 		{
-			shown = adaptToDisplay(*display, tiles, allDrawn);
+			shown = adaptToDisplay(*displayPeakNits, tiles, allDrawn);
 			if (!shown) return false;
-			shownPeakNits = PL_COLOR_SDR_WHITE * display->headroomRatio();
+			shownPeakNits = *displayPeakNits;
 		}
 
 		const pl_frame src = textureFrame(shown, sceneColor(shownPeakNits));
@@ -818,10 +800,9 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 
 	const auto fail = [this](std::string reason) { return m_impl->fail(std::move(reason)); };
 
-	// Step 0: The Display P3 output path must be expressible in the compositor's wp_color_management_v1.
+	// Step 0: The outputs must be expressible in the compositor's wp_color_management_v1.
 	// Checking up front keeps unsupported requests (fatal protocol errors) from ever being sent.
-	if (const std::string missing = m_impl->wlcm.missingSupport(wlDisplay, SurfaceColorSpace::DisplayP3Gamma22);
-	    !missing.empty())
+	if (const std::string missing = m_impl->wlcm.missingSupport(wlDisplay); !missing.empty())
 	{
 		return fail("The compositor's color management (wp_color_management_v1) does not support: " + missing);
 	}
@@ -868,7 +849,8 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 		            "(required to manage Wayland color management ourselves).");
 	}
 
-	// Step 5: Create 16-bit floating-point Vulkan swapchain (FP16 scRGB), falling back to 10-bit/8-bit.
+	// Step 5: Create a 16-bit Vulkan swapchain, falling back to 10-bit/8-bit. libplacebo prefers integer formats,
+	// which suit the Gamma 2.2 and PQ outputs.
 	pl_vulkan_swapchain_params swParams{};
 	swParams.surface = m_impl->surface;
 	swParams.present_mode = VK_PRESENT_MODE_FIFO_KHR;
@@ -1013,47 +995,34 @@ bool VulkanRenderer::renderFrame(int reqW, int reqH, Downscaler downscaler, bool
 
 	const int totalW = swFrame.fbo->params.w;
 	const int totalH = swFrame.fbo->params.h;
-	const bool isFloat = swFrame.fbo->params.format && (swFrame.fbo->params.format->type == PL_FMT_FLOAT);
-	const int outBits =
-	    swFrame.color_repr.bits.color_depth > 0 ? swFrame.color_repr.bits.color_depth : (isFloat ? 16 : 10);
+	const pl_fmt fmt = swFrame.fbo->params.format;
+	const int outBits = fmt ? fmt->component_depth[0] : 8;
 
-	// Attach Wayland wp_color_management_v1 once on first frame matching actual swapchain format.
-	bool modeChanged = false;
-	if (!m_impl->cmAttempted)
+	// Describe the output for the display the compositor prefers for the surface, from the next commit on, which
+	// presents the frame encoded for it.
+	m_impl->wlcm.trackSurface(m_impl->wlDisplay, m_impl->wlSurface);
+	const DisplayLuminance dispLum = m_impl->wlcm.displayLuminance();
+	const OutputDescription output = outputDescriptionFor(dispLum);
+	const bool outputChanged = (m_impl->output != output);
+	if (outputChanged)
 	{
-		m_impl->cmAttempted = true;
-		const bool attachedScRgb =
-		    isFloat && m_impl->wlcm.attach(m_impl->wlDisplay, m_impl->wlSurface, SurfaceColorSpace::ScRgbLinear);
-		if (attachedScRgb)
-		{
-			m_impl->isScRgbFloat = true;
-		}
-		else
-		{
-			m_impl->wlcm.attach(m_impl->wlDisplay, m_impl->wlSurface, SurfaceColorSpace::DisplayP3Gamma22);
-			m_impl->isScRgbFloat = false;
-		}
-		modeChanged = true;
+		m_impl->wlcm.attach(m_impl->wlDisplay, m_impl->wlSurface, output);
+		m_impl->output = output;
 	}
 
-	const DisplayLuminance dispLum = m_impl->wlcm.displayLuminance();
 	const float headroom = dispLum.headroomRatio();
 	const bool changed = (totalW != m_impl->fbWidth || totalH != m_impl->fbHeight || outBits != m_impl->outBits ||
-	                      modeChanged || std::abs(headroom - m_impl->displayHeadroom) > 0.01f);
+	                      outputChanged || std::abs(headroom - m_impl->displayHeadroom) > 0.01f);
 	m_impl->fbWidth = totalW;
 	m_impl->fbHeight = totalH;
 	m_impl->outBits = outBits;
 	m_impl->displayHeadroom = headroom;
-	outMetrics = {totalW, totalH, outBits, m_impl->isScRgbFloat, headroom, changed};
+	outMetrics = {totalW, totalH, outBits, output.signal, headroom, changed};
 
-	const SurfaceColorSpace space =
-	    m_impl->isScRgbFloat ? SurfaceColorSpace::ScRgbLinear : SurfaceColorSpace::DisplayP3Gamma22;
 	pl_frame dstFrame{};
 	pl_frame_from_swapchain(&dstFrame, &swFrame);
-	dstFrame.color = outputColorSpace(space, dispLum);
-	// The Display P3 output is SDR, so it shows the image adapted to an SDR display.
-	const DisplayLuminance shownOn = m_impl->isScRgbFloat ? dispLum : DisplayLuminance{};
-	m_impl->composeFrame(dstFrame, swFrame.flipped, shownOn, downscaler, gamutOverlay, highlight, tiles);
+	dstFrame.color = outputColor(output);
+	m_impl->composeFrame(dstFrame, swFrame.flipped, output.peakNits, downscaler, gamutOverlay, highlight, tiles);
 
 	if (pl_swapchain_submit_frame(m_impl->swapchain))
 	{
@@ -1069,35 +1038,35 @@ bool VulkanRenderer::renderOffscreen(std::span<const TileDraw> tiles, int width,
 {
 	if (!m_impl->renderer || !m_impl->vk || width <= 0 || height <= 0 || (encodeOutput && !display)) return false;
 
+	// The encoded output is what a 16-bit swapchain gets; the scene and the adapted image are 16-bit float.
 	pl_gpu gpu = m_impl->vk->gpu;
-	pl_fmt fp16Fmt = pl_find_fmt(gpu, PL_FMT_FLOAT, 4, 16, 16,
-	                             static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_HOST_READABLE));
-	if (!fp16Fmt) return false;
+	pl_fmt fmt = pl_find_fmt(gpu, encodeOutput ? PL_FMT_UNORM : PL_FMT_FLOAT, 4, 16, 16,
+	                         static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_HOST_READABLE));
+	if (!fmt) return false;
 
 	pl_tex_params tp{};
 	tp.w = width;
 	tp.h = height;
-	tp.format = fp16Fmt;
+	tp.format = fmt;
 	tp.renderable = true;
 	tp.host_readable = true;
 	pl_tex dstTex = pl_tex_create(gpu, &tp);
 	if (!dstTex) return false;
 
-	std::optional<DisplayLuminance> shownOn = display;
-	pl_frame dstFrame =
-	    textureFrame(dstTex, sceneColor(display ? PL_COLOR_SDR_WHITE * display->headroomRatio() : kPqPeakNits));
-	if (encodeOutput)
+	std::optional<float> displayPeakNits;
+	pl_frame dstFrame = textureFrame(dstTex, sceneColor(kPqPeakNits));
+	if (display)
 	{
-		// What the compositor receives: the Display P3 output, which is SDR (see renderFrame).
-		shownOn = DisplayLuminance{};
-		dstFrame.color = outputColorSpace(SurfaceColorSpace::DisplayP3Gamma22, *shownOn);
+		const OutputDescription output = outputDescriptionFor(*display);
+		displayPeakNits = output.peakNits;
+		dstFrame.color = encodeOutput ? outputColor(output) : sceneColor(output.peakNits);
 	}
-	const bool rendered = m_impl->composeFrame(dstFrame, false, shownOn, downscaler, gamutOverlay, {}, tiles);
+	const bool rendered = m_impl->composeFrame(dstFrame, false, displayPeakNits, downscaler, gamutOverlay, {}, tiles);
 
 	bool downloaded = false;
 	if (rendered)
 	{
-		out.allocate(width, height, PixelFormat::Rgba16F, false);
+		out.allocate(width, height, encodeOutput ? PixelFormat::Rgba16 : PixelFormat::Rgba16F, false);
 		pl_tex_transfer_params xfer{};
 		xfer.tex = dstTex;
 		xfer.row_pitch = out.strideBytes;

@@ -18,14 +18,20 @@ release date.
   of Apple HDR gain maps, it logs an error. libplacebo older than 7.387 ignores the content light
   level, so with it an image that has no mastering display is tone-mapped as 10000 nits.
 
+### Changed
+- Clona describes its output for the display the compositor prefers for its window: BT.2020 with
+  Gamma 2.2 on SDR displays, BT.2100 PQ on HDR displays. It replaces the Display P3 output, which
+  current Mesa drivers selected and which showed HDR images as SDR (and too dark with HDR enabled
+  in the compositor), and the scRGB output they never selected. The compositor now needs the
+  `bt2020` primaries and the `st2084_pq` transfer function instead of `display_p3`.
+- HDR images are tone-mapped only when they are brighter than the display, each on its own.
+- Images with transparency blend with the background in linear light instead of in Gamma 2.2.
+
 ### Fixed
 - Gain map HDR images (Ultra HDR, JPEG XL, AVIF, HEIF) are shown with the gain map weighted by the
   display's headroom, as ISO 21496-1 specifies: an SDR display shows the SDR image, and a display
   with less headroom than the image shows the rendition for its headroom. Before, the full HDR
-  rendition was tone-mapped down to the display. The Display P3 output, which current Mesa drivers
-  select, is SDR, so it shows the SDR image.
-- With HDR enabled in the compositor, images were too dark when Clona used the Display P3 output
-  (shown in the status bar): their brightness was divided by the display's HDR headroom.
+  rendition was tone-mapped down to the display.
 - JPEG XL images are shown by their encoded color description instead of the ICC profile libjxl
   derives from it, which tone-mapped PQ and HLG images to SDR and clipped linear HDR images. A
   description that only an ICC profile can express is still shown as SDR, and Clona reports it in

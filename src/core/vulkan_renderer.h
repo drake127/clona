@@ -62,7 +62,7 @@ struct FrameMetrics
 	int fbWidth = 1;
 	int fbHeight = 1;
 	int outBits = 16;
-	bool isScRgbFloat = false;
+	OutputSignal output = OutputSignal::Sdr;
 	float displayHeadroom = 1.0f;
 	bool changed = false;
 };
@@ -111,7 +111,8 @@ public:
 	/// renderFrame() into @p out, as linear scRGB (1.0 = SDR white of 203 nits, negative outside sRGB) in 16-bit
 	/// float. Without @p display, @p out is the scene, which does not depend on any display. With @p display, it is
 	/// the scene adapted to it: gain maps weighted by its headroom and HDR images tone-mapped to its peak. With
-	/// @p encodeOutput (which needs @p display), @p out is what the compositor receives for that display.
+	/// @p encodeOutput (which needs @p display), @p out is what the compositor receives for that display: 16-bit
+	/// BT.2020 Gamma 2.2 for an SDR display, BT.2100 PQ for an HDR one (see outputDescriptionFor()).
 	bool renderOffscreen(std::span<const TileDraw> tiles, int width, int height, ImageBuffer & out,
 	                     const std::optional<DisplayLuminance> & display = std::nullopt, bool encodeOutput = false,
 	                     Downscaler downscaler = Downscaler::Hermite, bool gamutOverlay = false);

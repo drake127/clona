@@ -156,6 +156,15 @@ bool writeJpegSolid(const QString & path, int w, int h, uint8_t r, uint8_t g, ui
 	return true;
 }
 
+/// The BT.2100 PQ code value (0..1) of @p nits.
+float pqCode(float nits)
+{
+	constexpr float m1 = 2610.0f / 16384.0f, m2 = 2523.0f / 4096.0f * 128.0f;
+	constexpr float c1 = 3424.0f / 4096.0f, c2 = 2413.0f / 4096.0f * 32.0f, c3 = 2392.0f / 4096.0f * 32.0f;
+	const float y = std::pow(nits / 10000.0f, m1);
+	return std::pow((c1 + c2 * y) / (1.0f + c3 * y), m2);
+}
+
 } // namespace
 
 Q_DECLARE_METATYPE(clona::Downscaler)
@@ -692,13 +701,6 @@ private slots:
 		QFETCH(float, headroom);
 
 		// SDR white (203 nits) and the mastering peak (1000 nits) in BT.2100 PQ.
-		const auto pqCode = [](float nits)
-		{
-			constexpr float m1 = 2610.0f / 16384.0f, m2 = 2523.0f / 4096.0f * 128.0f;
-			constexpr float c1 = 3424.0f / 4096.0f, c2 = 2413.0f / 4096.0f * 32.0f, c3 = 2392.0f / 4096.0f * 32.0f;
-			const float y = std::pow(nits / 10000.0f, m1);
-			return std::pow((c1 + c2 * y) / (1.0f + c3 * y), m2);
-		};
 		constexpr int kPS = 8;
 		const std::array<float, 2> kNits = {203.0f, 1000.0f};
 		ImageBuffer img;
@@ -743,63 +745,85 @@ private slots:
 		QVERIFY2(white <= 1.0f + 0.005f && white > 0.25f && peak > white, qPrintable(values));
 	}
 
-	/// Verifies the fallback Display P3 (Gamma 2.2) swapchain target path in VulkanRenderer.
-	void testDisplayP3Gamma22Fallback()
+	void testOutputDescription_data()
 	{
-		// 1. sRGB input (MidGray 0.5, Pure Red 1.0) -> Display P3 Gamma 2.2.
+		QTest::addColumn<float>("maxNits");
+		QTest::addColumn<float>("referenceNits");
+		QTest::addColumn<int>("expectedSignal");
+		QTest::addColumn<float>("expectedPeakNits");
+		QTest::newRow("sdr") << 203.0f << 203.0f << static_cast<int>(OutputSignal::Sdr) << 203.0f;
+		QTest::newRow("sdr_rounding") << 204.0f << 203.0f << static_cast<int>(OutputSignal::Sdr) << 203.0f;
+		QTest::newRow("hdr_kwin") << 1200.0f << 400.0f << static_cast<int>(OutputSignal::Pq) << 609.0f;
+		QTest::newRow("hdr_1000") << 1000.0f << 203.0f << static_cast<int>(OutputSignal::Pq) << 1000.0f;
+	}
+
+	/// Verifies the output is SDR for an SDR display and PQ peaking at the display's headroom for an HDR one.
+	void testOutputDescription()
+	{
+		QFETCH(float, maxNits);
+		QFETCH(float, referenceNits);
+		QFETCH(int, expectedSignal);
+		QFETCH(float, expectedPeakNits);
+		const OutputDescription output = outputDescriptionFor({0.0f, maxNits, referenceNits});
+		QCOMPARE(static_cast<int>(output.signal), expectedSignal);
+		QCOMPARE(output.peakNits, expectedPeakNits);
+	}
+
+	void testOutputEncoding_data()
+	{
+		QTest::addColumn<float>("headroom");
+		QTest::newRow("sdr") << 1.0f;
+		QTest::newRow("hdr") << 4.0f;
+	}
+
+	/// Verifies what the compositor receives: BT.2020 in Gamma 2.2 for an SDR display, and BT.2100 PQ with SDR
+	/// white at 203 nits for an HDR one, so the display's headroom never darkens SDR images.
+	void testOutputEncoding()
+	{
+		QFETCH(float, headroom);
+
+		// sRGB mid-gray, red and white, and the same in linear BT.2020.
 		constexpr int kPS = 8;
-		ImageBuffer srgbImg;
-		srgbImg.allocate(kPS * 2, kPS, PixelFormat::Rgba8, false);
+		constexpr std::array<std::array<uint8_t, 3>, 3> kSrgb = {{{128, 128, 128}, {255, 0, 0}, {255, 255, 255}}};
+		constexpr float kGray = 0.21586f;
+		const std::array<std::array<float, 3>, 3> kBt2020 = {
+		    {{kGray, kGray, kGray}, {0.62740f, 0.06910f, 0.01639f}, {1.0f, 1.0f, 1.0f}}};
+		ImageBuffer img;
+		img.allocate(kPS * 3, kPS, PixelFormat::Rgba8, false);
 		for (int y = 0; y < kPS; ++y)
 		{
-			uint8_t * row = srgbImg.scanLine(y);
-			for (int x = 0; x < kPS * 2; ++x)
+			uint8_t * row = img.scanLine(y);
+			for (int x = 0; x < kPS * 3; ++x)
 			{
-				const bool right = (x >= kPS);
-				row[x * 4 + 0] = right ? 255 : 128;
-				row[x * 4 + 1] = right ? 0 : 128;
-				row[x * 4 + 2] = right ? 0 : 128;
+				for (int c = 0; c < 3; ++c)
+					row[x * 4 + c] = kSrgb[x / kPS][c];
 				row[x * 4 + 3] = 255;
 			}
 		}
+		TexGuard tex{m_renderer, {}};
+		QVERIFY(m_renderer.uploadTexture(img, tex.tex));
+		TileDraw tile{};
+		tile.texture = &tex.tex;
 
-		TexGuard srgbTex{m_renderer, {}};
-		QVERIFY(m_renderer.uploadTexture(srgbImg, srgbTex.tex));
-		TileDraw srgbTile{};
-		srgbTile.texture = &srgbTex.tex;
-
-		ImageBuffer p3Out;
-		QVERIFY(renderTile(m_renderer, srgbTile, p3Out, displayWithHeadroom(1.0f), true));
-
-		// sRGB 128/255 -> linear 0.21586 -> Gamma 2.2 = 0.21586^(1/2.2) ≈ 0.4981.
-		const auto grayPx = readFp16Pixel(p3Out, kPS / 2, kPS / 2);
-		const float expGray = std::pow(0.21586f, 1.0f / 2.2f);
-		QVERIFY2(std::abs(grayPx[0] - expGray) < 0.01f && std::abs(grayPx[0] - grayPx[1]) < 0.005f,
-		         "sRGB mid-gray in Display P3 Gamma 2.2 fallback diverged");
-
-		// The headroom of an HDR display must not darken SDR content: the compositor shows 1.0 as reference white.
-		ImageBuffer p3HdrOut;
-		QVERIFY(renderTile(m_renderer, srgbTile, p3HdrOut, displayWithHeadroom(4.0f), true));
-		const auto hdrGrayPx = readFp16Pixel(p3HdrOut, kPS / 2, kPS / 2);
-		QVERIFY2(std::abs(hdrGrayPx[0] - expGray) < 0.01f,
-		         "Display headroom darkened sRGB mid-gray in Display P3 Gamma 2.2 fallback");
-
-		// sRGB pure red (1, 0, 0) in Display P3 linear is (0.82246, 0.03319, 0.01708) -> Gamma 2.2 ≈ (0.915, 0.213,
-		// 0.157).
-		const auto srgbRedInP3 = readFp16Pixel(p3Out, kPS + kPS / 2, kPS / 2);
-		QVERIFY2(std::abs(srgbRedInP3[0] - std::pow(0.82246f, 1.0f / 2.2f)) < 0.015f && srgbRedInP3[1] > 0.18f &&
-		             srgbRedInP3[1] < 0.25f,
-		         "sRGB pure red was not gamut-mapped cleanly into Display P3 Gamma 2.2");
-
-		// 2. Display P3 ICC pure red (1, 0, 0) -> Display P3 Gamma 2.2 must stay (1.0, 0.0, 0.0).
-		const ColorInfo p3Icc = IccProfile{createDisplayP3Icc()};
-		const TileDraw p3Tile = tileWithColor(srgbTex.tex, p3Icc);
-
-		ImageBuffer p3Direct;
-		QVERIFY(renderTile(m_renderer, p3Tile, p3Direct, displayWithHeadroom(1.0f), true));
-		const auto p3Red = readFp16Pixel(p3Direct, kPS + kPS / 2, kPS / 2);
-		QVERIFY2(p3Red[0] > 0.97f && p3Red[1] < 0.03f && p3Red[2] < 0.03f,
-		         "Display P3 pure red diverged in Display P3 Gamma 2.2 fallback");
+		ImageBuffer out;
+		QVERIFY(renderTile(m_renderer, tile, out, displayWithHeadroom(headroom), true));
+		QCOMPARE(out.format, PixelFormat::Rgba16);
+		for (int p = 0; p < 3; ++p)
+		{
+			const auto * px = reinterpret_cast<const uint16_t *>(out.constScanLine(kPS / 2)) + (p * kPS + kPS / 2) * 4;
+			for (int c = 0; c < 3; ++c)
+			{
+				const float linear = kBt2020[p][c];
+				const float expected = (headroom > 1.0f) ? pqCode(203.0f * linear) : std::pow(linear, 1.0f / 2.2f);
+				const float actual = static_cast<float>(px[c]) / 65535.0f;
+				QVERIFY2(std::abs(actual - expected) < 0.003f,
+				         qPrintable(QStringLiteral("Patch %1 ch=%2 encoded as %3 instead of %4")
+				                        .arg(p)
+				                        .arg(c)
+				                        .arg(actual, 0, 'f', 4)
+				                        .arg(expected, 0, 'f', 4)));
+			}
+		}
 	}
 
 	/// Verifies Browse-mode maxDimension thumbnail downscaling preserves aspect ratio and color.

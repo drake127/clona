@@ -26,11 +26,4 @@ enum class Downscaler
 	Mitchell,
 };
 
-/// Color space description attached to the Wayland wl_surface via wp_color_management_v1.
-enum class SurfaceColorSpace
-{
-	ScRgbLinear,      ///< Unbounded linear scRGB (sRGB primaries + ext_linear) for FP16 wide-gamut & HDR.
-	DisplayP3Gamma22, ///< Fallback for 10-bit/8-bit integer surfaces (Display P3 + Gamma 2.2).
-};
-
 } // namespace clona

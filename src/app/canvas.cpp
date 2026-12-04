@@ -921,12 +921,11 @@ QString Canvas::currentStatusText() const
 
 	const QString & path = m_files[m_index];
 	const QString fname = QFileInfo(path).fileName();
-	const QString outMode =
-	    m_metrics.isScRgbFloat
-	        ? (m_metrics.displayHeadroom > 1.05f
-	               ? QStringLiteral("16-bit FP Vulkan scRGB (HDR %1×)").arg(m_metrics.displayHeadroom, 0, 'f', 1)
-	               : QStringLiteral("16-bit FP Vulkan scRGB (SDR)"))
-	        : QStringLiteral("%1-bit Vulkan Display P3").arg(m_metrics.outBits);
+	const QString outMode = (m_metrics.output == OutputSignal::Pq)
+	                            ? QStringLiteral("%1-bit Vulkan BT.2100 PQ (HDR %2×)")
+	                                  .arg(m_metrics.outBits)
+	                                  .arg(m_metrics.displayHeadroom, 0, 'f', 1)
+	                            : QStringLiteral("%1-bit Vulkan BT.2020 Gamma 2.2 (SDR)").arg(m_metrics.outBits);
 	const QString gamutTag = m_gamutOverlay ? QStringLiteral("  |  GAMUT OVERLAY") : QString();
 
 	auto it = m_items.find(path);

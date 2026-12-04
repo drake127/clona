@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <print>
 #include <string>
 #include <unistd.h>
@@ -68,7 +69,6 @@ struct WaylandColorManager::Impl
 	uint32_t supportedPrimaries = 0;
 
 	DisplayLuminance displayLum{};
-	SurfaceColorSpace activeSpace = SurfaceColorSpace::ScRgbLinear;
 	DisplayColorBackend::EventCallback onEvent;
 	bool attached = false;
 
@@ -116,7 +116,7 @@ struct WaylandColorManager::Impl
 
 			    if (shouldNotify && self->onEvent)
 			    {
-				    self->onEvent(DisplayColorEvent{self->displayLum, self->activeSpace});
+				    self->onEvent(DisplayColorEvent{self->displayLum});
 			    }
 		    },
 		    .icc_file =
@@ -265,12 +265,11 @@ void WaylandColorManager::setEventCallback(EventCallback cb)
 	m_impl->onEvent = std::move(cb);
 }
 
-std::string WaylandColorManager::missingSupport(wl_display * display, SurfaceColorSpace cs)
+std::string WaylandColorManager::missingSupport(wl_display * display)
 {
 	m_impl->bind(display);
 	if (!m_impl->manager) return "wp_color_manager_v1";
 
-	const bool isScRgb = (cs == SurfaceColorSpace::ScRgbLinear);
 	std::string missing;
 	const auto require = [&missing](bool supported, const char * name)
 	{
@@ -278,46 +277,48 @@ std::string WaylandColorManager::missingSupport(wl_display * display, SurfaceCol
 		if (!missing.empty()) missing += ", ";
 		missing += name;
 	};
-	// Everything attach() and the surface feedback request for this color space.
+	// Everything attach() and the surface feedback request for the SDR and the PQ output.
 	require(isSupported(m_impl->supportedFeatures, WP_COLOR_MANAGER_V1_FEATURE_PARAMETRIC), "parametric");
-	require(isSupported(m_impl->supportedPrimaries,
-	                    isScRgb ? WP_COLOR_MANAGER_V1_PRIMARIES_SRGB : WP_COLOR_MANAGER_V1_PRIMARIES_DISPLAY_P3),
-	        isScRgb ? "primaries srgb" : "primaries display_p3");
-	require(isSupported(m_impl->supportedTfs, isScRgb ? WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_LINEAR
-	                                                  : WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22),
-	        isScRgb ? "transfer function ext_linear" : "transfer function gamma22");
+	require(isSupported(m_impl->supportedPrimaries, WP_COLOR_MANAGER_V1_PRIMARIES_BT2020), "primaries bt2020");
+	require(isSupported(m_impl->supportedTfs, WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22),
+	        "transfer function gamma22");
+	require(isSupported(m_impl->supportedTfs, WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ),
+	        "transfer function st2084_pq");
 	require(isSupported(m_impl->supportedIntents, WP_COLOR_MANAGER_V1_RENDER_INTENT_RELATIVE),
 	        "render intent relative");
 	return missing;
 }
 
-bool WaylandColorManager::attach(wl_display * display, wl_surface * surface, SurfaceColorSpace cs)
+void WaylandColorManager::trackSurface(wl_display * display, wl_surface * surface)
+{
+	if (!display || !surface || m_impl->cmSurface || !missingSupport(display).empty()) return;
+
+	// Step 2: Wrap the Qt-owned wl_surface once and subscribe to live compositor luminance feedback.
+	m_impl->cmSurface.reset(wp_color_manager_v1_get_surface(m_impl->manager.get(), surface));
+	m_impl->attachSurfaceFeedback(display, surface);
+}
+
+bool WaylandColorManager::attach(wl_display * display, wl_surface * surface, const OutputDescription & output)
 {
 	if (!display || !surface) return false;
 
-	if (const std::string missing = missingSupport(display, cs); !missing.empty())
+	if (const std::string missing = missingSupport(display); !missing.empty())
 	{
 		std::println(stderr, "clona: compositor color management lacks {}", missing);
 		return false;
 	}
+	trackSurface(display, surface);
 
-	// Step 2: Wrap the Qt-owned wl_surface once and subscribe to live compositor luminance feedback.
-	if (!m_impl->cmSurface)
-	{
-		m_impl->cmSurface.reset(wp_color_manager_v1_get_surface(m_impl->manager.get(), surface));
-		m_impl->attachSurfaceFeedback(display, surface);
-	}
-
-	// Step 3: Build a parametric image description matching the requested surface space.
-	const bool isScRgb = (cs == SurfaceColorSpace::ScRgbLinear);
-	const uint32_t primaries = isScRgb ? WP_COLOR_MANAGER_V1_PRIMARIES_SRGB : WP_COLOR_MANAGER_V1_PRIMARIES_DISPLAY_P3;
-	const uint32_t tf =
-	    isScRgb ? WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_LINEAR : WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22;
-	const char * label = isScRgb ? "scRGB (sRGB, ext_linear)" : "Display P3 (Gamma 2.2)";
-
+	// Step 3: Build a parametric image description of the output. PQ keeps its default luminances (SDR white at
+	// 203 nits); its MaxCLL tells the compositor that the output stays within the display.
+	const bool isPq = (output.signal == OutputSignal::Pq);
+	const std::string label =
+	    isPq ? std::format("BT.2100 PQ, MaxCLL {:.0f} nits", output.peakNits) : std::string("BT.2020 Gamma 2.2");
 	auto * creator = wp_color_manager_v1_create_parametric_creator(m_impl->manager.get());
-	wp_image_description_creator_params_v1_set_primaries_named(creator, primaries);
-	wp_image_description_creator_params_v1_set_tf_named(creator, tf);
+	wp_image_description_creator_params_v1_set_primaries_named(creator, WP_COLOR_MANAGER_V1_PRIMARIES_BT2020);
+	wp_image_description_creator_params_v1_set_tf_named(creator, isPq ? WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ
+	                                                                  : WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22);
+	if (isPq) wp_image_description_creator_params_v1_set_max_cll(creator, static_cast<uint32_t>(output.peakNits));
 	UniqueWaylandPtr<wp_image_description_v1, wp_image_description_v1_destroy> desc{
 	    wp_image_description_creator_params_v1_create(creator)};
 
@@ -341,14 +342,13 @@ bool WaylandColorManager::attach(wl_display * display, wl_surface * surface, Sur
 	wp_image_description_v1_add_listener(desc.get(), &kDescListener, &state);
 	wl_display_roundtrip_queue(display, m_impl->queue.get());
 
-	// Step 5: Attach the validated image description with Relative Colorimetric intent and commit.
+	// Step 5: Attach the validated image description with Relative Colorimetric intent. It applies from the next
+	// commit, which presents the first frame encoded for it.
 	if (state.ready && !state.failed)
 	{
 		m_impl->imgDesc = std::move(desc);
-		m_impl->activeSpace = cs;
 		wp_color_management_surface_v1_set_image_description(m_impl->cmSurface.get(), m_impl->imgDesc.get(),
 		                                                     WP_COLOR_MANAGER_V1_RENDER_INTENT_RELATIVE);
-		wl_surface_commit(surface);
 		m_impl->attached = true;
 		std::println(stderr, "clona: attached wp_color_management_v1 ({}, Relative)", label);
 		return true;
