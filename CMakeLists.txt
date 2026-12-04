@@ -86,6 +86,7 @@ add_library(clona_core STATIC
     src/core/codecs/png_codec.cpp
     src/core/codecs/webp_codec.cpp
     src/core/codecs/svg_codec.cpp
+    src/core/export_settings.h
     src/core/wayland_cm.cpp
     src/core/wayland_cm.h
     src/core/display_color_backend.h

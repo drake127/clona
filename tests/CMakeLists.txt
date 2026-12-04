@@ -76,3 +76,14 @@ target_link_libraries(test_ultrahdr_display PRIVATE
     PkgConfig::LIBAVIF
 )
 add_test(NAME ultrahdr_display COMMAND test_ultrahdr_display)
+
+add_executable(test_codec_roundtrip
+    test_codec_roundtrip.cpp
+)
+target_compile_options(test_codec_roundtrip PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>)
+target_link_libraries(test_codec_roundtrip PRIVATE
+    clona_core
+    Qt6::Test
+    PkgConfig::LCMS2
+)
+add_test(NAME codec_roundtrip COMMAND test_codec_roundtrip)
