@@ -44,5 +44,6 @@ public:
 // Concrete codec singletons
 [[nodiscard]] const FormatCodec & jpegCodec();
 [[nodiscard]] const FormatCodec & pngCodec();
+[[nodiscard]] const FormatCodec & webpCodec();
 
 } // namespace clona::codecs

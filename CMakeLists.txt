@@ -29,6 +29,7 @@ pkg_check_modules(EXIV2 REQUIRED IMPORTED_TARGET exiv2)
 pkg_check_modules(LCMS2 REQUIRED IMPORTED_TARGET lcms2)
 pkg_check_modules(LIBJPEG REQUIRED IMPORTED_TARGET libjpeg)
 pkg_check_modules(LIBPNG REQUIRED IMPORTED_TARGET libpng)
+pkg_check_modules(LIBWEBP REQUIRED IMPORTED_TARGET libwebp libwebpdemux libwebpmux)
 
 # Verify libplacebo was compiled with Vulkan and lcms2 support.
 cmake_push_check_state(RESET)
@@ -76,6 +77,7 @@ add_library(clona_core STATIC
     src/core/codecs/codec_base.h
     src/core/codecs/jpeg_codec.cpp
     src/core/codecs/png_codec.cpp
+    src/core/codecs/webp_codec.cpp
     src/core/wayland_cm.cpp
     src/core/wayland_cm.h
     src/core/display_color_backend.h
@@ -103,6 +105,7 @@ target_link_libraries(clona_core
         PkgConfig::LCMS2
         PkgConfig::LIBJPEG
         PkgConfig::LIBPNG
+        PkgConfig::LIBWEBP
 )
 
 add_executable(clona
