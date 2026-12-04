@@ -1,20 +1,26 @@
-.TH CLONA 1 "2026-12-03" "Clona @PROJECT_VERSION@" "User Commands"
+.TH CLONA 1 "2026-12-04" "Clona @PROJECT_VERSION@" "User Commands"
 .SH NAME
-clona \- Wayland wide-gamut FP16 linear scRGB image browser and viewer
+clona \- color-managed wide-gamut photo browser and viewer for Wayland
 .SH SYNOPSIS
 .B clona
 [\fIOPTIONS\fR] [\fIPATHS\fR...]
 .SH DESCRIPTION
 .B Clona
-is a lightweight C++23 wide-gamut image browser and viewer for Wayland
-(KDE Plasma / KWin) built on Vulkan, libplacebo, Qt 6, and Exiv2.
+is a C++23 wide-gamut photo browser and viewer for Wayland built on Vulkan,
+libplacebo, Qt 6, and Exiv2. It reads JPEG, JPEG XL, AVIF, HEIC/HEIF, PNG, WebP,
+and SVG.
 .PP
-It presents an unbounded FP16 linear scRGB Vulkan swapchain tagged via
-\fBwp_color_management_v1\fR (\fIext_linear\fR, with automatic fallback to
-10-bit Display P3 Gamma 2.2), keeping Qt UI chrome HiDPI-scaled while rendering
-photos 1:1 in physical panel pixels with GPU ICC 3D-LUT conversion,
-EWA LanczosSharp / Nearest upscaling, Hermite / Mitchell downscaling, and
-optional ISO 21496-1 Ultra HDR Gain Map reconstruction.
+It renders on the GPU and tags its surface via \fBwp_color_management_v1\fR:
+Display P3 (Gamma 2.2) on integer swapchains, as selected by current Mesa
+drivers, or linear scRGB (\fIext_linear\fR) on half-float swapchains. The Qt UI
+follows HiDPI scaling while photos are rendered 1:1 in physical panel pixels,
+with GPU ICC 3D-LUT conversion, EWA LanczosSharp / Nearest upscaling,
+Hermite / Mitchell downscaling, and ISO 21496-1 gain map HDR reconstruction.
+.PP
+Clona requires a Wayland compositor whose \fBwp_color_management_v1\fR offers
+the parametric feature, Display P3 primaries, the Gamma 2.2 transfer function,
+and the relative colorimetric intent (e.g. KDE Plasma / KWin). Otherwise it
+reports what is missing and exits.
 .SH OPTIONS
 .TP
 .BR \-h ", " \-\-help
@@ -34,8 +40,11 @@ Filmstrip view (3-up centered comparison).
 .BR Alt+3 ", " B ", " Tab
 Browse Grid view (dynamic Gwenview-style grid with smooth scrolling).
 .TP
-.BR Enter ", " Double-click
-Open active photo in Single view (or toggle Fit / 1:1 in Single view).
+.B Enter
+Open active photo in Single view.
+.TP
+.B Double-click
+Open photo in Single view (or toggle Fit / 1:1 in Single and Filmstrip view).
 .TP
 .B Esc
 Return to Browse Grid from Single view, or exit Fullscreen.
@@ -44,8 +53,11 @@ Return to Browse Grid from Single view, or exit Fullscreen.
 Toggle Fullscreen.
 .SS Navigation
 .TP
-.BR Left / Right ", " Space / Backspace ", " J / K
-Previous / Next photo.
+.BR Right ", " Space ", " J
+Next photo.
+.TP
+.BR Left ", " Backspace ", " K
+Previous photo.
 .TP
 .B Up / Down
 Previous / Next row in Browse Grid.
@@ -66,7 +78,7 @@ Adjust Browse Grid tile size.
 .BR 0 ", " 1
 Fit to Window / Actual Size (1:1 physical monitor pixels).
 .TP
-.BR + ", " \-
+.BR Ctrl++ ", " = ", " Ctrl+\-
 Zoom In / Zoom Out.
 .TP
 .B N
@@ -76,14 +88,14 @@ Toggle Pixelized (\fINearest\fR) upscaling for raw pixel inspection.
 Toggle GPU Gamut Overlay (magenta = out-of-sRGB wide gamut, amber = HDR > 1.0).
 .TP
 .B H
-Toggle Ultra HDR Gain Map (ISO 21496-1 FP16 linear HDR reconstruction).
+Toggle gain map HDR (ISO 21496-1 reconstruction on the GPU).
 .SS Panels & File Actions
 .TP
 .B F9
 Toggle left Folders tree panel.
 .TP
 .B I
-Toggle right EXIF Info panel (including Ultra HDR Gain Map detection).
+Toggle right EXIF Info panel (including gain map detection).
 .TP
 .B F1
 Open in-app Manual & Keyboard Shortcuts dialog.

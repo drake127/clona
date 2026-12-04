@@ -523,7 +523,7 @@ void MainWindow::showHelpDialog()
 	browser->setOpenExternalLinks(true);
 	browser->setHtml(tr(R"(
         <h2>Clona %1</h2>
-        <p>Wide-gamut <b>FP16 linear scRGB</b> image browser &amp; viewer for Wayland
+        <p>Color-managed wide-gamut photo browser &amp; viewer for Wayland
         (Vulkan + libplacebo + <code>wp_color_management_v1</code>).</p>
 
         <h3>View Modes</h3>
@@ -531,14 +531,16 @@ void MainWindow::showHelpDialog()
           <tr><td><b>Alt+1</b></td><td>Single Photo (full physical resolution)</td></tr>
           <tr><td><b>Alt+2</b></td><td>Filmstrip (3-up centered comparison)</td></tr>
           <tr><td><b>Alt+3</b> / <b>B</b> / <b>Tab</b></td><td>Browse Grid (dynamic Gwenview-style grid)</td></tr>
-          <tr><td><b>Enter</b> / <b>Double-click</b></td><td>Open selected photo in Single mode (or toggle Fit / 1:1)</td></tr>
+          <tr><td><b>Enter</b></td><td>Open selected photo in Single mode</td></tr>
+          <tr><td><b>Double-click</b></td><td>Open photo in Single mode (or toggle Fit / 1:1)</td></tr>
           <tr><td><b>Esc</b></td><td>Return to Browse Grid (or exit Fullscreen)</td></tr>
           <tr><td><b>F</b> / <b>F11</b></td><td>Toggle Fullscreen</td></tr>
         </table>
 
         <h3>Navigation</h3>
         <table cellspacing="4">
-          <tr><td><b>Left / Right</b>, <b>Space / Backspace</b>, <b>J / K</b></td><td>Previous / Next photo</td></tr>
+          <tr><td><b>Right</b> / <b>Space</b> / <b>J</b></td><td>Next photo</td></tr>
+          <tr><td><b>Left</b> / <b>Backspace</b> / <b>K</b></td><td>Previous photo</td></tr>
           <tr><td><b>Up / Down</b></td><td>Previous / Next row in Browse Grid</td></tr>
           <tr><td><b>PageUp / PageDown</b></td><td>Previous / Next page</td></tr>
           <tr><td><b>Home / End</b></td><td>First / Last photo</td></tr>
@@ -550,16 +552,16 @@ void MainWindow::showHelpDialog()
           <tr><td><b>Ctrl + Wheel</b> / <b>Tile slider</b></td><td>Adjust Browse Grid tile size</td></tr>
           <tr><td><b>Left-drag</b></td><td>Pan zoomed photo</td></tr>
           <tr><td><b>0</b> / <b>1</b></td><td>Fit to Window / Actual Size (1:1 physical panel pixels)</td></tr>
-          <tr><td><b>+</b> / <b>-</b></td><td>Zoom In / Zoom Out</td></tr>
+          <tr><td><b>Ctrl++</b> / <b>=</b>, <b>Ctrl+-</b></td><td>Zoom In / Zoom Out</td></tr>
           <tr><td><b>N</b></td><td>Toggle Pixelized (<code>Nearest</code>) upscaler for raw pixel inspection</td></tr>
           <tr><td><b>G</b></td><td>Toggle GPU Gamut Overlay (magenta = out-of-sRGB, amber = HDR &gt; 1.0)</td></tr>
-          <tr><td><b>H</b></td><td>Toggle Ultra HDR Gain Map (ISO 21496-1 FP16 linear reconstruction)</td></tr>
+          <tr><td><b>H</b></td><td>Toggle gain map HDR (ISO 21496-1 reconstruction on the GPU)</td></tr>
         </table>
 
         <h3>Panels &amp; File Actions</h3>
         <table cellspacing="4">
           <tr><td><b>F9</b></td><td>Toggle Folders tree panel</td></tr>
-          <tr><td><b>I</b></td><td>Toggle EXIF Info panel (with Ultra HDR Gain Map detection)</td></tr>
+          <tr><td><b>I</b></td><td>Toggle EXIF Info panel (with gain map detection)</td></tr>
           <tr><td><b>Ctrl+O</b> / <b>Ctrl+Shift+O</b></td><td>Open File / Open Directory</td></tr>
           <tr><td><b>Delete</b> / <b>Shift+Delete</b></td><td>Move to Trash / Delete Permanently</td></tr>
           <tr><td><b>Q</b> / <b>Ctrl+Q</b></td><td>Quit</td></tr>
@@ -580,9 +582,9 @@ void MainWindow::showAboutDialog()
 {
 	QMessageBox::about(this, tr("About Clona"),
 	                   tr("<h3>Clona %1</h3>"
-	                      "<p>Wayland wide-gamut image browser &amp; viewer.</p>"
-	                      "<p><b>Pipeline:</b> Vulkan + libplacebo FP16 linear scRGB + "
-	                      "<code>wp_color_management_v1</code> + GPU ICC 3D LUT + Ultra HDR Gain Map + Exiv2.</p>"
+	                      "<p>Color-managed wide-gamut photo browser &amp; viewer for Wayland.</p>"
+	                      "<p><b>Pipeline:</b> Vulkan + libplacebo + <code>wp_color_management_v1</code> + "
+	                      "GPU ICC 3D LUT + ISO 21496-1 gain maps + Exiv2.</p>"
 	                      "<p>Licensed under the Artistic License 2.0 (Artistic-2.0).</p>")
 	                       .arg(QApplication::applicationVersion()));
 }

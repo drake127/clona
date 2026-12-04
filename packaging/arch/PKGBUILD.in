@@ -2,7 +2,7 @@
 pkgname=clona
 pkgver=@PROJECT_VERSION@
 pkgrel=1
-pkgdesc='Wayland Vulkan/libplacebo FP16 linear scRGB wide-gamut image viewer'
+pkgdesc='Color-managed wide-gamut photo viewer for Wayland'
 arch=('x86_64' 'aarch64')
 url='https://github.com/drake127/clona'
 license=('Artistic-2.0')
@@ -43,4 +43,5 @@ package() {
 	DESTDIR="${pkgdir}" cmake --install build
 	install -Dm644 "${pkgname}-${pkgver}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
 	install -Dm644 "${pkgname}-${pkgver}/README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+	install -Dm644 "${pkgname}-${pkgver}/CHANGELOG.md" "${pkgdir}/usr/share/doc/${pkgname}/CHANGELOG.md"
 }

@@ -64,8 +64,7 @@ int main(int argc, char ** argv)
 	}
 
 	QCommandLineParser parser;
-	parser.setApplicationDescription(
-	    QStringLiteral("Wayland Vulkan/libplacebo FP16 linear scRGB wide-gamut image browser & viewer."));
+	parser.setApplicationDescription(QStringLiteral("Color-managed wide-gamut photo browser & viewer for Wayland."));
 	parser.addHelpOption();
 	parser.addVersionOption();
 	parser.addPositionalArgument(QStringLiteral("paths"), QStringLiteral("Image file(s) or directory to open."),

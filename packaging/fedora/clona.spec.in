@@ -1,7 +1,7 @@
 Name:           clona
 Version:        @PROJECT_VERSION@
 Release:        1%{?dist}
-Summary:        Wayland Vulkan/libplacebo FP16 linear scRGB wide-gamut image viewer
+Summary:        Color-managed wide-gamut photo viewer for Wayland
 
 License:        Artistic-2.0
 URL:            https://github.com/drake127/clona
@@ -31,9 +31,10 @@ BuildRequires:  vulkan-headers
 BuildRequires:  vulkan-loader-devel
 
 %description
-Lightweight C++23 wide-gamut image browser and viewer for Wayland built on
-Vulkan, libplacebo, Qt 6, and Exiv2. Presents an unbounded FP16 linear scRGB
-Vulkan swapchain tagged via wp_color_management_v1.
+C++23 wide-gamut photo browser and viewer for Wayland built on Vulkan,
+libplacebo, Qt 6, and Exiv2. Renders JPEG, JPEG XL, AVIF, HEIC/HEIF, PNG, WebP,
+and SVG on the GPU, including ISO 21496-1 gain map HDR, and describes its output
+to the compositor via wp_color_management_v1.
 
 %prep
 %autosetup -n %{name}-%{version}
@@ -47,7 +48,7 @@ Vulkan swapchain tagged via wp_color_management_v1.
 
 %files
 %license LICENSE
-%doc README.md
+%doc README.md CHANGELOG.md
 %{_bindir}/clona
 %{_datadir}/applications/clona.desktop
 %{_datadir}/icons/hicolor/scalable/apps/clona.svg

@@ -2,10 +2,10 @@
 Type=Application
 Name=Clona
 GenericName=Wide-Gamut Image Viewer
-Comment=Wayland Vulkan/libplacebo FP16 scRGB image viewer
+Comment=Color-managed wide-gamut photo viewer for Wayland
 Exec=clona %F
 Icon=clona
 Terminal=false
 Categories=Graphics;Viewer;Photography;
-MimeType=image/png;image/jpeg;image/jxl;image/webp;image/avif;image/heif;image/tiff;image/bmp;image/x-exr;
+MimeType=image/jpeg;image/jxl;image/avif;image/heif;image/heic;image/png;image/webp;image/svg+xml;image/svg+xml-compressed;
 StartupNotify=true
