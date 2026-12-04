@@ -4,15 +4,43 @@
 
 #include <exiv2/exiv2.hpp>
 
+#include <array>
+#include <charconv>
+#include <concepts>
 #include <cstdint>
 #include <expected>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace clona::codecs
 {
+
+/// Formats a number for machine-readable metadata (e.g. XMP) independently of the C locale. Floats use the
+/// shortest representation that round-trips, in fixed notation.
+template <typename T>
+    requires std::integral<T> || std::same_as<T, float>
+[[nodiscard]] std::string formatNumber(T value)
+{
+	std::array<char, 64> buf{};
+	std::to_chars_result r;
+	if constexpr (std::same_as<T, float>)
+		r = std::to_chars(buf.data(), buf.data() + buf.size(), value, std::chars_format::fixed);
+	else
+		r = std::to_chars(buf.data(), buf.data() + buf.size(), value);
+	return {buf.data(), r.ptr};
+}
+
+/// Parses a whole string as a number independently of the C locale; trailing characters are an error.
+template <typename T> [[nodiscard]] std::optional<T> parseNumber(std::string_view s)
+{
+	T value{};
+	const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), value);
+	if (ec != std::errc{} || ptr != s.data() + s.size()) return std::nullopt;
+	return value;
+}
 
 /// Prepared EXIF/IPTC/XMP metadata ready for embedding into any output format.
 struct PreparedMetadata

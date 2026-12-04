@@ -1,3 +1,4 @@
+#include "codecs/codec_base.h"
 #include "image_buffer.h"
 #include "image_codec.h"
 #include "iso_gain_map.h"
@@ -251,13 +252,13 @@ std::string buildGoogleGContainerXmp(size_t gmByteSize, const GainMapParams * em
 	if (embedHdrgm)
 	{
 		xmp += " hdrgm:Version=\"1.0\"";
-		xmp += " hdrgm:GainMapMin=\"" + std::to_string(embedHdrgm->gainMapMin[0]) + "\"";
-		xmp += " hdrgm:GainMapMax=\"" + std::to_string(embedHdrgm->gainMapMax[0]) + "\"";
-		xmp += " hdrgm:Gamma=\"" + std::to_string(embedHdrgm->gamma[0]) + "\"";
-		xmp += " hdrgm:OffsetSDR=\"" + std::to_string(embedHdrgm->offsetSdr[0]) + "\"";
-		xmp += " hdrgm:OffsetHDR=\"" + std::to_string(embedHdrgm->offsetHdr[0]) + "\"";
-		xmp += " hdrgm:HDRCapacityMin=\"" + std::to_string(embedHdrgm->hdrCapacityMin) + "\"";
-		xmp += " hdrgm:HDRCapacityMax=\"" + std::to_string(embedHdrgm->hdrCapacityMax) + "\"";
+		xmp += " hdrgm:GainMapMin=\"" + codecs::formatNumber(embedHdrgm->gainMapMin[0]) + "\"";
+		xmp += " hdrgm:GainMapMax=\"" + codecs::formatNumber(embedHdrgm->gainMapMax[0]) + "\"";
+		xmp += " hdrgm:Gamma=\"" + codecs::formatNumber(embedHdrgm->gamma[0]) + "\"";
+		xmp += " hdrgm:OffsetSDR=\"" + codecs::formatNumber(embedHdrgm->offsetSdr[0]) + "\"";
+		xmp += " hdrgm:OffsetHDR=\"" + codecs::formatNumber(embedHdrgm->offsetHdr[0]) + "\"";
+		xmp += " hdrgm:HDRCapacityMin=\"" + codecs::formatNumber(embedHdrgm->hdrCapacityMin) + "\"";
+		xmp += " hdrgm:HDRCapacityMax=\"" + codecs::formatNumber(embedHdrgm->hdrCapacityMax) + "\"";
 		xmp += " hdrgm:BaseRenditionIsHDR=\"False\"";
 	}
 	else
@@ -270,7 +271,7 @@ std::string buildGoogleGContainerXmp(size_t gmByteSize, const GainMapParams * em
 	       "Item:Mime=\"image/jpeg\"/></rdf:li>"
 	       "<rdf:li rdf:parseType=\"Resource\"><Container:Item Item:Semantic=\"GainMap\" Item:Mime=\"image/jpeg\" "
 	       "Item:Length=\"" +
-	       std::to_string(gmByteSize) +
+	       codecs::formatNumber(gmByteSize) +
 	       "\"/></rdf:li>"
 	       "</rdf:Seq></Container:Directory>"
 	       "</rdf:Description></rdf:RDF></x:xmpmeta>";
@@ -285,25 +286,25 @@ std::string buildGoogleHdrgmSecondaryXmp(const GainMapParams & gp)
 	       " xmlns:hdrgm=\"http://ns.adobe.com/hdr-gain-map/1.0/\""
 	       " hdrgm:Version=\"1.0\""
 	       " hdrgm:GainMapMin=\"" +
-	       std::to_string(gp.gainMapMin[0]) +
+	       codecs::formatNumber(gp.gainMapMin[0]) +
 	       "\""
 	       " hdrgm:GainMapMax=\"" +
-	       std::to_string(gp.gainMapMax[0]) +
+	       codecs::formatNumber(gp.gainMapMax[0]) +
 	       "\""
 	       " hdrgm:Gamma=\"" +
-	       std::to_string(gp.gamma[0]) +
+	       codecs::formatNumber(gp.gamma[0]) +
 	       "\""
 	       " hdrgm:OffsetSDR=\"" +
-	       std::to_string(gp.offsetSdr[0]) +
+	       codecs::formatNumber(gp.offsetSdr[0]) +
 	       "\""
 	       " hdrgm:OffsetHDR=\"" +
-	       std::to_string(gp.offsetHdr[0]) +
+	       codecs::formatNumber(gp.offsetHdr[0]) +
 	       "\""
 	       " hdrgm:HDRCapacityMin=\"" +
-	       std::to_string(gp.hdrCapacityMin) +
+	       codecs::formatNumber(gp.hdrCapacityMin) +
 	       "\""
 	       " hdrgm:HDRCapacityMax=\"" +
-	       std::to_string(gp.hdrCapacityMax) +
+	       codecs::formatNumber(gp.hdrCapacityMax) +
 	       "\""
 	       " hdrgm:BaseRenditionIsHDR=\"False\"/>"
 	       "</rdf:RDF></x:xmpmeta>";

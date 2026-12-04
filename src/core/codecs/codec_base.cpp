@@ -2,7 +2,6 @@
 
 #include <QFile>
 
-#include <charconv>
 #include <cstring>
 
 namespace clona::codecs
@@ -28,13 +27,7 @@ std::optional<float> readXmpFloat(const Exiv2::XmpData & xmp, const char * key)
 {
 	try
 	{
-		if (auto it = xmp.findKey(Exiv2::XmpKey(key)); it != xmp.end())
-		{
-			const std::string s = it->toString();
-			float val = 0.0f;
-			auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), val);
-			if (ec == std::errc{}) return val;
-		}
+		if (auto it = xmp.findKey(Exiv2::XmpKey(key)); it != xmp.end()) return parseNumber<float>(it->toString());
 	}
 	catch (...)
 	{
@@ -335,13 +328,14 @@ int64_t FormatCodec::findGainMapLengthFromXmp(const Exiv2::XmpData & xmp)
 {
 	for (int i = 1; i <= 8; ++i)
 	{
-		const std::string base = "Xmp.Container.Directory[" + std::to_string(i) + "]/Container:Item/";
+		const std::string base = "Xmp.Container.Directory[" + formatNumber(i) + "]/Container:Item/";
 		try
 		{
 			auto semIt = xmp.findKey(Exiv2::XmpKey(base + "Item:Semantic"));
 			if (semIt == xmp.end() || semIt->toString() != "GainMap") continue;
 			auto lenIt = xmp.findKey(Exiv2::XmpKey(base + "Item:Length"));
-			if (lenIt != xmp.end()) return std::stoll(lenIt->toString());
+			if (lenIt == xmp.end()) continue;
+			if (auto len = parseNumber<int64_t>(lenIt->toString())) return *len;
 		}
 		catch (...)
 		{

@@ -420,13 +420,13 @@ public:
 					const GainMapParams & p = doc.gainMap->params;
 					Exiv2::XmpData xmp;
 					xmp["Xmp.hdrgm.Version"] = "1.0";
-					xmp["Xmp.hdrgm.GainMapMin"] = std::to_string(p.gainMapMin[0]);
-					xmp["Xmp.hdrgm.GainMapMax"] = std::to_string(p.gainMapMax[0]);
-					xmp["Xmp.hdrgm.Gamma"] = std::to_string(p.gamma[0]);
-					xmp["Xmp.hdrgm.OffsetSDR"] = std::to_string(p.offsetSdr[0]);
-					xmp["Xmp.hdrgm.OffsetHDR"] = std::to_string(p.offsetHdr[0]);
-					xmp["Xmp.hdrgm.HDRCapacityMin"] = std::to_string(p.hdrCapacityMin);
-					xmp["Xmp.hdrgm.HDRCapacityMax"] = std::to_string(p.hdrCapacityMax);
+					xmp["Xmp.hdrgm.GainMapMin"] = formatNumber(p.gainMapMin[0]);
+					xmp["Xmp.hdrgm.GainMapMax"] = formatNumber(p.gainMapMax[0]);
+					xmp["Xmp.hdrgm.Gamma"] = formatNumber(p.gamma[0]);
+					xmp["Xmp.hdrgm.OffsetSDR"] = formatNumber(p.offsetSdr[0]);
+					xmp["Xmp.hdrgm.OffsetHDR"] = formatNumber(p.offsetHdr[0]);
+					xmp["Xmp.hdrgm.HDRCapacityMin"] = formatNumber(p.hdrCapacityMin);
+					xmp["Xmp.hdrgm.HDRCapacityMax"] = formatNumber(p.hdrCapacityMax);
 					xmp["Xmp.hdrgm.BaseRenditionIsHDR"] = p.baseIsHdr ? "True" : "False";
 					gmImg->setXmpData(xmp);
 					gmImg->writeMetadata();
@@ -461,7 +461,7 @@ public:
 						xmp["Xmp.Container.Directory[1]/Container:Item/Item:Semantic"] = "Primary";
 						xmp["Xmp.Container.Directory[2]/Container:Item/Item:Mime"] = "image/jpeg";
 						xmp["Xmp.Container.Directory[2]/Container:Item/Item:Semantic"] = "GainMap";
-						xmp["Xmp.Container.Directory[2]/Container:Item/Item:Length"] = std::to_string(gmBytes.size());
+						xmp["Xmp.Container.Directory[2]/Container:Item/Item:Length"] = formatNumber(gmBytes.size());
 					}
 					if (!xmp.empty()) primImg->setXmpData(xmp);
 					primImg->writeMetadata();
