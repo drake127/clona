@@ -192,9 +192,81 @@ std::optional<ExtractedJpegGainMap> extractJpegGainMapInfo(std::span<const uint8
 	return std::nullopt;
 }
 
+std::expected<std::vector<uint8_t>, std::string>
+encodeJpegToMemory(const ImageBuffer & img, std::span<const uint8_t> iccProfile, int quality, bool progressive)
+{
+	const bool isGray = (img.format == PixelFormat::Gray8);
+	const ImageBuffer src = isGray ? img : img.convertToRgba8();
+
+	jpeg_compress_struct cinfo{};
+	JpegErrorMgr jerr{};
+	cinfo.err = jpeg_std_error(&jerr.pub);
+	jerr.pub.error_exit = jpegErrorExit;
+
+	unsigned char * memBuf = nullptr;
+	unsigned long memSize = 0;
+
+	if (setjmp(jerr.env))
+	{
+		jpeg_destroy_compress(&cinfo);
+		if (memBuf) std::free(memBuf);
+		return std::unexpected(std::string("libjpeg encode error: ") + jerr.msg);
+	}
+
+	jpeg_create_compress(&cinfo);
+	jpeg_mem_dest(&cinfo, &memBuf, &memSize);
+
+	cinfo.image_width = static_cast<JDIMENSION>(src.width);
+	cinfo.image_height = static_cast<JDIMENSION>(src.height);
+	cinfo.input_components = isGray ? 1 : 4;
+	cinfo.in_color_space = isGray ? JCS_GRAYSCALE : JCS_EXT_RGBX;
+
+	jpeg_set_defaults(&cinfo);
+	jpeg_set_quality(&cinfo, std::clamp(quality, 1, 100), TRUE);
+	if (progressive) jpeg_simple_progression(&cinfo);
+
+	jpeg_start_compress(&cinfo, TRUE);
+
+	if (!iccProfile.empty())
+	{
+		constexpr char kIccSig[] = "ICC_PROFILE";
+		constexpr size_t kChunkMax = 65519;
+		const size_t numChunks = (iccProfile.size() + kChunkMax - 1) / kChunkMax;
+		if (numChunks <= 255)
+		{
+			for (size_t i = 0; i < numChunks; ++i)
+			{
+				const size_t off = i * kChunkMax;
+				const size_t len = std::min(kChunkMax, iccProfile.size() - off);
+				std::vector<uint8_t> marker(14 + len);
+				std::memcpy(marker.data(), kIccSig, 12);
+				marker[12] = static_cast<uint8_t>(i + 1);
+				marker[13] = static_cast<uint8_t>(numChunks);
+				std::memcpy(marker.data() + 14, iccProfile.data() + off, len);
+				jpeg_write_marker(&cinfo, JPEG_APP0 + 2, marker.data(), static_cast<unsigned int>(marker.size()));
+			}
+		}
+	}
+
+	while (cinfo.next_scanline < cinfo.image_height)
+	{
+		JSAMPROW row = const_cast<JSAMPROW>(src.constScanLine(static_cast<int>(cinfo.next_scanline)));
+		jpeg_write_scanlines(&cinfo, &row, 1);
+	}
+
+	jpeg_finish_compress(&cinfo);
+	jpeg_destroy_compress(&cinfo);
+
+	std::vector<uint8_t> out(memBuf, memBuf + memSize);
+	std::free(memBuf);
+	return out;
+}
+
 class JpegCodec final : public FormatCodec
 {
 public:
+	bool supportsEncode() const noexcept override { return true; }
+	bool preservesGainMap() const noexcept override { return true; }
 	std::expected<ImageProbeInfo, std::string> probe(std::span<const uint8_t> bytes,
 	                                                 const QString & /*path*/) const override
 	{
@@ -248,6 +320,96 @@ public:
 			}
 		}
 		return docRes;
+	}
+
+	std::expected<void, std::string> encode(const QString & dstPath, const ImageDocument & doc,
+	                                        const ExportSettings & settings,
+	                                        const PreparedMetadata & meta) const override
+	{
+		const std::span<const uint8_t> icc = settings.stripIcc ? std::span<const uint8_t>{} : doc.color.iccProfile;
+		auto primRes = encodeJpegToMemory(doc.primary, icc, settings.jpegQuality, settings.jpegProgressive);
+		if (!primRes) return std::unexpected(primRes.error());
+
+		std::vector<uint8_t> primaryBytes = std::move(*primRes);
+		std::vector<uint8_t> gmBytes;
+
+		if (doc.gainMap)
+		{
+			auto gmEnc = encodeJpegToMemory(doc.gainMap->image, {}, 95, false);
+			if (!gmEnc) return std::unexpected(gmEnc.error());
+			gmBytes = std::move(*gmEnc);
+
+			try
+			{
+				if (auto gmImg = Exiv2::ImageFactory::open(gmBytes.data(), gmBytes.size()))
+				{
+					gmImg->readMetadata();
+					const GainMapParams & p = doc.gainMap->params;
+					Exiv2::XmpData xmp;
+					xmp["Xmp.hdrgm.Version"] = "1.0";
+					xmp["Xmp.hdrgm.GainMapMin"] = std::to_string(p.gainMapMin[0]);
+					xmp["Xmp.hdrgm.GainMapMax"] = std::to_string(p.gainMapMax[0]);
+					xmp["Xmp.hdrgm.Gamma"] = std::to_string(p.gamma[0]);
+					xmp["Xmp.hdrgm.OffsetSDR"] = std::to_string(p.offsetSdr[0]);
+					xmp["Xmp.hdrgm.OffsetHDR"] = std::to_string(p.offsetHdr[0]);
+					xmp["Xmp.hdrgm.HDRCapacityMin"] = std::to_string(p.hdrCapacityMin);
+					xmp["Xmp.hdrgm.HDRCapacityMax"] = std::to_string(p.hdrCapacityMax);
+					xmp["Xmp.hdrgm.BaseRenditionIsHDR"] = p.baseIsHdr ? "True" : "False";
+					gmImg->setXmpData(xmp);
+					gmImg->writeMetadata();
+					auto & io = gmImg->io();
+					gmBytes.resize(io.size());
+					io.seek(0, Exiv2::BasicIo::beg);
+					io.read(gmBytes.data(), gmBytes.size());
+				}
+			}
+			catch (...)
+			{
+			}
+
+			injectJpegApp2Segment(gmBytes, buildJpegIsoApp2Payload(serializeIso214961(doc.gainMap->params)));
+		}
+
+		if (meta.valid || !gmBytes.empty())
+		{
+			try
+			{
+				if (auto primImg = Exiv2::ImageFactory::open(primaryBytes.data(), primaryBytes.size()))
+				{
+					primImg->readMetadata();
+					if (meta.valid && !meta.exif.empty()) primImg->setExifData(meta.exif);
+					if (meta.valid && !meta.iptc.empty()) primImg->setIptcData(meta.iptc);
+					Exiv2::XmpData xmp = meta.valid ? meta.xmp : Exiv2::XmpData{};
+					if (!gmBytes.empty())
+					{
+						xmp["Xmp.hdrgm.Version"] = "1.0";
+						xmp["Xmp.Container.Directory"] = "";
+						xmp["Xmp.Container.Directory[1]/Container:Item/Item:Mime"] = "image/jpeg";
+						xmp["Xmp.Container.Directory[1]/Container:Item/Item:Semantic"] = "Primary";
+						xmp["Xmp.Container.Directory[2]/Container:Item/Item:Mime"] = "image/jpeg";
+						xmp["Xmp.Container.Directory[2]/Container:Item/Item:Semantic"] = "GainMap";
+						xmp["Xmp.Container.Directory[2]/Container:Item/Item:Length"] = std::to_string(gmBytes.size());
+					}
+					if (!xmp.empty()) primImg->setXmpData(xmp);
+					primImg->writeMetadata();
+					auto & io = primImg->io();
+					primaryBytes.resize(io.size());
+					io.seek(0, Exiv2::BasicIo::beg);
+					io.read(primaryBytes.data(), primaryBytes.size());
+				}
+			}
+			catch (...)
+			{
+			}
+		}
+
+		if (!gmBytes.empty())
+		{
+			injectJpegUltraHdrApp2(primaryBytes, gmBytes.size());
+			primaryBytes.insert(primaryBytes.end(), gmBytes.begin(), gmBytes.end());
+		}
+
+		return writeWholeFile(dstPath, primaryBytes);
 	}
 };
 
