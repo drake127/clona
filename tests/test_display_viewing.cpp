@@ -80,7 +80,7 @@ ImageBuffer inverseExifOrientation(const ImageBuffer & canonical, int orient)
 	// In the dihedral group D4, orientation 6 (90 CW) and 8 (270 CW) are inverses of each other;
 	// all other 6 orientations (1, 2, 3, 4, 5, 7) are self-inverse (involutions).
 	const int inv = (orient == 6) ? 8 : (orient == 8) ? 6 : orient;
-	return canonical.applyExifOrientation(inv);
+	return orientOnCpu(canonical, *orientationFromExif(inv));
 }
 
 bool writeJpegWithExifOrient(const QString & path, const ImageBuffer & rgba, uint16_t orient)

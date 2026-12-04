@@ -139,6 +139,59 @@ inline ImageBuffer makeQuadrantGray8(int w, int h)
 	return img;
 }
 
+/// Reference orientation for tests, written from the EXIF definitions: returns @p stored as displayed with
+/// @p orientation, reading for every display pixel (x, y) the stored pixel the EXIF table names.
+inline ImageBuffer orientOnCpu(const ImageBuffer & stored, Orientation orientation)
+{
+	const int w = stored.width;
+	const int h = stored.height;
+	const bool swap = static_cast<int>(orientation) >= 5;
+	ImageBuffer out;
+	out.allocate(swap ? h : w, swap ? w : h, stored.format, stored.hasAlpha);
+	const int bpp = stored.bpp();
+	for (int y = 0; y < out.height; ++y)
+	{
+		for (int x = 0; x < out.width; ++x)
+		{
+			int sx = x;
+			int sy = y;
+			switch (orientation)
+			{
+			case Orientation::Normal:
+				break;
+			case Orientation::MirrorHorizontal:
+				sx = w - 1 - x;
+				break;
+			case Orientation::Rotate180:
+				sx = w - 1 - x;
+				sy = h - 1 - y;
+				break;
+			case Orientation::MirrorVertical:
+				sy = h - 1 - y;
+				break;
+			case Orientation::Transpose:
+				sx = y;
+				sy = x;
+				break;
+			case Orientation::Rotate90:
+				sx = y;
+				sy = h - 1 - x;
+				break;
+			case Orientation::Transverse:
+				sx = w - 1 - y;
+				sy = h - 1 - x;
+				break;
+			case Orientation::Rotate270:
+				sx = w - 1 - y;
+				sy = x;
+				break;
+			}
+			std::memcpy(out.scanLine(y) + x * bpp, stored.constScanLine(sy) + sx * bpp, static_cast<size_t>(bpp));
+		}
+	}
+	return out;
+}
+
 /// Presents Rgba8 @p stored pixels with @p geometry on the CPU, sampling each display pixel through
 /// mapDisplayRectToStored(), as a reference for decoders and the renderer.
 inline ImageBuffer presentOnCpu(const ImageBuffer & stored, const ImageGeometry & geometry)

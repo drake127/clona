@@ -1,5 +1,6 @@
 #include "image_buffer.h"
 #include "image_geometry.h"
+#include "test_helpers.h"
 
 #include <QFloat16>
 #include <QtTest/QtTest>
@@ -161,7 +162,7 @@ private slots:
 		QFETCH(int, expTopRight);
 		QFETCH(int, expBotLeft);
 
-		const ImageBuffer out = make2x3Rgba8Pattern().applyExifOrientation(orientation);
+		const ImageBuffer out = test_helpers::orientOnCpu(make2x3Rgba8Pattern(), *orientationFromExif(orientation));
 		QCOMPARE(out.width, expW);
 		QCOMPARE(out.height, expH);
 		QCOMPARE(static_cast<int>(pxRed(out, 0, 0)), expTopLeft);
@@ -181,7 +182,7 @@ private slots:
 		QFETCH(int, orientation);
 
 		const ImageBuffer stored = make2x3Rgba8Pattern();
-		const ImageBuffer reference = stored.applyExifOrientation(orientation);
+		const ImageBuffer reference = test_helpers::orientOnCpu(stored, *orientationFromExif(orientation));
 		const ImageGeometry geometry{*orientationFromExif(orientation), std::nullopt};
 
 		const int dw = geometry.displayWidth(stored.width, stored.height);
@@ -228,10 +229,11 @@ private slots:
 		{
 			for (int second = 1; second <= 8; ++second)
 			{
-				const ImageBuffer twice = pattern.applyExifOrientation(first).applyExifOrientation(second);
+				const ImageBuffer twice = test_helpers::orientOnCpu(
+				    test_helpers::orientOnCpu(pattern, *orientationFromExif(first)), *orientationFromExif(second));
 				const Orientation composed =
 				    composeOrientations(*orientationFromExif(first), *orientationFromExif(second));
-				const ImageBuffer once = pattern.applyExifOrientation(static_cast<int>(composed));
+				const ImageBuffer once = test_helpers::orientOnCpu(pattern, composed);
 				QCOMPARE(once.width, twice.width);
 				QCOMPARE(once.height, twice.height);
 				for (int y = 0; y < once.height; ++y)
@@ -255,7 +257,7 @@ private slots:
 		QCOMPARE(geometry.displayWidth(stored.width, stored.height), 2);
 		QCOMPARE(geometry.displayHeight(stored.width, stored.height), 2);
 
-		const ImageBuffer oriented = stored.applyExifOrientation(6);
+		const ImageBuffer oriented = test_helpers::orientOnCpu(stored, Orientation::Rotate90);
 		const RectF whole{0.0f, 0.0f, 2.0f, 2.0f};
 		const StoredSampling s = mapDisplayRectToStored(geometry, stored.width, stored.height, whole);
 		for (int y = 0; y < 2; ++y)
