@@ -375,7 +375,7 @@ std::optional<std::span<const uint8_t>> parseJpegMpfSecondary(std::span<const ui
 				if (readU16Endian(tiff.data() + 2, bigEndian) != 0x002A) break;
 
 				const uint32_t ifdOffset = readU32Endian(tiff.data() + 4, bigEndian);
-				if (ifdOffset + 2 > tiff.size()) break;
+				if (ifdOffset > tiff.size() - 2) break;
 				const uint16_t numEntries = readU16Endian(tiff.data() + ifdOffset, bigEndian);
 
 				uint32_t numImages = 0;
@@ -397,18 +397,20 @@ std::optional<std::span<const uint8_t>> parseJpegMpfSecondary(std::span<const ui
 					}
 				}
 
-				if (numImages >= 2 && mpEntryCount >= 32 && mpEntryOffset + 32 <= tiff.size())
+				if (numImages >= 2 && mpEntryCount >= 32 && mpEntryOffset <= tiff.size())
 				{
 					// Scan secondary MP entries (index 1..numImages-1) for a valid JPEG payload.
-					const uint32_t maxEntries = std::min(numImages, mpEntryCount / 16);
-					for (uint32_t idx = 1; idx < maxEntries; ++idx)
+					const size_t entriesInSegment = (tiff.size() - mpEntryOffset) / 16;
+					const size_t maxEntries = std::min(
+					    {static_cast<size_t>(numImages), static_cast<size_t>(mpEntryCount / 16), entriesInSegment});
+					for (size_t idx = 1; idx < maxEntries; ++idx)
 					{
-						const size_t mpPos = mpEntryOffset + static_cast<size_t>(idx) * 16;
+						const size_t mpPos = mpEntryOffset + idx * 16;
 						const uint32_t imgSize = readU32Endian(tiff.data() + mpPos + 4, bigEndian);
 						const uint32_t imgOff = readU32Endian(tiff.data() + mpPos + 8, bigEndian);
-						if (imgSize < 64 || imgOff == 0) continue;
+						if (imgSize < 64 || imgOff == 0 || imgOff > jpegBytes.size() - tiffBase) continue;
 						const size_t absOff = tiffBase + imgOff;
-						if (absOff + imgSize <= jpegBytes.size() && jpegBytes[absOff] == 0xFF &&
+						if (imgSize <= jpegBytes.size() - absOff && jpegBytes[absOff] == 0xFF &&
 						    jpegBytes[absOff + 1] == 0xD8)
 						{
 							return jpegBytes.subspan(absOff, imgSize);
