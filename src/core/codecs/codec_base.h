@@ -44,6 +44,7 @@ public:
 [[nodiscard]] const FormatCodec & jxlCodec();
 [[nodiscard]] const FormatCodec & jpegCodec();
 [[nodiscard]] const FormatCodec & avifCodec();
+[[nodiscard]] const FormatCodec & heifCodec();
 [[nodiscard]] const FormatCodec & pngCodec();
 [[nodiscard]] const FormatCodec & webpCodec();
 [[nodiscard]] const FormatCodec & svgCodec();

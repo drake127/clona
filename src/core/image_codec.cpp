@@ -34,13 +34,19 @@ const FormatCodec * codecForBytes(std::span<const uint8_t> head, const QString &
 		{
 			const char * brand = reinterpret_cast<const char *>(head.data() + 8);
 			if (std::memcmp(brand, "avif", 4) == 0 || std::memcmp(brand, "avis", 4) == 0) return &codecs::avifCodec();
-			if (std::memcmp(brand, "mif1", 4) == 0 || std::memcmp(brand, "msf1", 4) == 0)
+			if (std::memcmp(brand, "heic", 4) == 0 || std::memcmp(brand, "heix", 4) == 0 ||
+			    std::memcmp(brand, "hevc", 4) == 0 || std::memcmp(brand, "hevx", 4) == 0 ||
+			    std::memcmp(brand, "mif1", 4) == 0 || std::memcmp(brand, "msf1", 4) == 0)
 			{
-				const size_t scanEnd = std::min<size_t>(head.size(), 64);
-				for (size_t off = 16; off + 4 <= scanEnd; off += 4)
+				if (std::memcmp(brand, "mif1", 4) == 0 || std::memcmp(brand, "msf1", 4) == 0)
 				{
-					if (std::memcmp(head.data() + off, "avif", 4) == 0) return &codecs::avifCodec();
+					const size_t scanEnd = std::min<size_t>(head.size(), 64);
+					for (size_t off = 16; off + 4 <= scanEnd; off += 4)
+					{
+						if (std::memcmp(head.data() + off, "avif", 4) == 0) return &codecs::avifCodec();
+					}
 				}
+				return &codecs::heifCodec();
 			}
 		}
 	}
@@ -52,6 +58,10 @@ const FormatCodec * codecForBytes(std::span<const uint8_t> head, const QString &
 	if (ext == QStringLiteral("jxl")) return &codecs::jxlCodec();
 	if (ext == QStringLiteral("jpg") || ext == QStringLiteral("jpeg")) return &codecs::jpegCodec();
 	if (ext == QStringLiteral("avif")) return &codecs::avifCodec();
+	if (ext == QStringLiteral("heic") || ext == QStringLiteral("heif") || ext == QStringLiteral("hif"))
+	{
+		return &codecs::heifCodec();
+	}
 	if (ext == QStringLiteral("png")) return &codecs::pngCodec();
 	if (ext == QStringLiteral("webp")) return &codecs::webpCodec();
 	return nullptr;
@@ -90,16 +100,17 @@ std::expected<ImageDocument, std::string> ImageCodec::decode(const QString & pat
 const QStringList & ImageCodec::supportedReadExtensions()
 {
 	static const QStringList kExts = {
-	    QStringLiteral("jxl"), QStringLiteral("jpg"),  QStringLiteral("jpeg"), QStringLiteral("avif"),
-	    QStringLiteral("png"), QStringLiteral("webp"), QStringLiteral("svg"),  QStringLiteral("svgz"),
+	    QStringLiteral("jxl"),  QStringLiteral("jpg"),  QStringLiteral("jpeg"), QStringLiteral("avif"),
+	    QStringLiteral("heic"), QStringLiteral("heif"), QStringLiteral("hif"),  QStringLiteral("png"),
+	    QStringLiteral("webp"), QStringLiteral("svg"),  QStringLiteral("svgz"),
 	};
 	return kExts;
 }
 
 QString ImageCodec::openFileDialogFilter()
 {
-	return QStringLiteral("Images (*.jxl *.jpg *.jpeg *.avif *.png *.webp *.svg *.svgz);;"
-	                      "JPEG XL (*.jxl);;JPEG (*.jpg *.jpeg);;AVIF (*.avif);;"
+	return QStringLiteral("Images (*.jxl *.jpg *.jpeg *.avif *.heic *.heif *.hif *.png *.webp *.svg *.svgz);;"
+	                      "JPEG XL (*.jxl);;JPEG (*.jpg *.jpeg);;AVIF (*.avif);;HEIC (*.heic *.heif *.hif);;"
 	                      "PNG (*.png);;WebP (*.webp);;SVG (*.svg *.svgz);;All Files (*)");
 }
 
