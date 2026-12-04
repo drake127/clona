@@ -27,6 +27,8 @@
 #include <QTreeView>
 #include <QVBoxLayout>
 
+#include <cstdlib>
+
 namespace clona
 {
 
@@ -67,6 +69,16 @@ MainWindow::MainWindow(const QStringList & initialArgs, QWidget * parent) : QMai
 	setupStatusBar();
 	loadSettings();
 
+	// Queued: the renderer fails inside expose/paint handling, which must not run a modal dialog.
+	connect(
+	    m_canvas, &Canvas::rendererFailed, this,
+	    [this](const QString & reason)
+	    {
+		    QMessageBox::critical(this, QStringLiteral("Clona"),
+			                      tr("Clona cannot display images in this session.\n\n%1").arg(reason));
+		    QCoreApplication::exit(EXIT_FAILURE);
+	    },
+	    Qt::QueuedConnection);
 	connect(m_canvas, &Canvas::statusChanged, this, &MainWindow::updateStatus);
 	connect(m_canvas, &Canvas::activeFileChanged, this, &MainWindow::requestExifRefresh);
 	connect(m_canvas, &Canvas::viewModeChanged, this,

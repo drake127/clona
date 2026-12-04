@@ -317,7 +317,11 @@ bool Canvas::ensureRendererReady()
 	const std::string cacheFile =
 	    cacheDir.isEmpty() ? std::string{} : (cacheDir + QStringLiteral("/placebo.cache")).toStdString();
 
-	if (!m_renderer.init(wlDisplay, wlSurface, cacheFile)) return false;
+	if (!m_renderer.init(wlDisplay, wlSurface, cacheFile))
+	{
+		if (m_renderer.initFailed()) emit rendererFailed(QString::fromStdString(m_renderer.initError()));
+		return false;
+	}
 
 	QPointer<Canvas> self(this);
 	m_renderer.setDisplayColorEventCallback(

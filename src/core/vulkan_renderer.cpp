@@ -246,6 +246,7 @@ struct VulkanRenderer::Impl
 	WaylandColorManager wlcm;
 
 	bool initFailed = false;
+	std::string initError;
 	bool cmAttempted = false;
 	bool isScRgbFloat = false;
 	int lastReqW = 0;
@@ -475,6 +476,11 @@ bool VulkanRenderer::initFailed() const noexcept
 	return m_impl && m_impl->initFailed;
 }
 
+std::string VulkanRenderer::initError() const
+{
+	return m_impl ? m_impl->initError : std::string{};
+}
+
 void VulkanRenderer::setDisplayColorEventCallback(DisplayColorBackend::EventCallback cb)
 {
 	if (!m_impl) return;
@@ -508,6 +514,23 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 	m_impl->wlSurface = wlSurface;
 	m_impl->cachePath = cacheFilePath;
 
+	const auto fail = [this](std::string reason)
+	{
+		std::println(stderr, "clona: {}", reason);
+		m_impl->destroy();
+		m_impl->initError = std::move(reason);
+		m_impl->initFailed = true;
+		return false;
+	};
+
+	// Step 0: The Display P3 output path must be expressible in the compositor's wp_color_management_v1.
+	// Checking up front keeps unsupported requests (fatal protocol errors) from ever being sent.
+	if (const std::string missing = m_impl->wlcm.missingSupport(wlDisplay, SurfaceColorSpace::DisplayP3Gamma22);
+	    !missing.empty())
+	{
+		return fail("The compositor's color management (wp_color_management_v1) does not support: " + missing);
+	}
+
 	// Step 1: Create libplacebo logger and Vulkan instance with Wayland WSI extensions.
 	// VK_EXT_swapchain_colorspace exposes VK_COLOR_SPACE_PASS_THROUGH_EXT, which keeps the WSI out of
 	// wp_color_management_v1 (see Step 5).
@@ -526,12 +549,7 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 	instParams.opt_extensions = kOptExts;
 	instParams.num_opt_extensions = static_cast<int>(std::size(kOptExts));
 	m_impl->inst = pl_vk_inst_create(m_impl->log, &instParams);
-	if (!m_impl->inst)
-	{
-		std::println(stderr, "clona: failed to create Vulkan instance");
-		m_impl->initFailed = true;
-		return false;
-	}
+	if (!m_impl->inst) return fail("Failed to create a Vulkan instance.");
 
 	// Step 2: Bind Vulkan VkSurfaceKHR directly to Qt's Wayland wl_surface.
 	VkWaylandSurfaceCreateInfoKHR surfInfo{};
@@ -540,10 +558,7 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 	surfInfo.surface = wlSurface;
 	if (vkCreateWaylandSurfaceKHR(m_impl->inst->instance, &surfInfo, nullptr, &m_impl->surface) != VK_SUCCESS)
 	{
-		std::println(stderr, "clona: vkCreateWaylandSurfaceKHR failed");
-		m_impl->destroy();
-		m_impl->initFailed = true;
-		return false;
+		return fail("vkCreateWaylandSurfaceKHR failed.");
 	}
 
 	// Step 3: Create libplacebo Vulkan device (async transfer/compute + VK_KHR_swapchain).
@@ -552,13 +567,7 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 	vkParams.get_proc_addr = m_impl->inst->get_proc_addr;
 	vkParams.surface = m_impl->surface;
 	m_impl->vk = pl_vulkan_create(m_impl->log, &vkParams);
-	if (!m_impl->vk)
-	{
-		std::println(stderr, "clona: failed to create libplacebo Vulkan device");
-		m_impl->destroy();
-		m_impl->initFailed = true;
-		return false;
-	}
+	if (!m_impl->vk) return fail("Failed to create a Vulkan device.");
 
 	// Step 4: Attach persistent disk cache for compiled SPIR-V shaders and 65^3 GPU ICC 3D LUTs.
 	m_impl->initCache(cacheFilePath, /*createIfEmpty=*/true);
@@ -568,11 +577,8 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 	// advertising the sRGB transfer function), and a second one is a fatal protocol error (surface_exists).
 	if (!surfaceSupportsPassThrough(m_impl->vk->phys_device, m_impl->surface))
 	{
-		std::println(stderr, "clona: Vulkan surface does not offer VK_COLOR_SPACE_PASS_THROUGH_EXT "
-		                     "(required to manage Wayland color management ourselves)");
-		m_impl->destroy();
-		m_impl->initFailed = true;
-		return false;
+		return fail("The Vulkan surface does not offer VK_COLOR_SPACE_PASS_THROUGH_EXT "
+		            "(required to manage Wayland color management ourselves).");
 	}
 
 	// Step 6: Create 16-bit floating-point Vulkan swapchain (FP16 scRGB), falling back to 10-bit/8-bit.
@@ -583,13 +589,7 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 	swParams.color_bits = 16;
 	swParams.alpha_bits = 0;
 	m_impl->swapchain = pl_vulkan_create_swapchain(m_impl->vk, &swParams);
-	if (!m_impl->swapchain)
-	{
-		std::println(stderr, "clona: failed to create Vulkan swapchain");
-		m_impl->destroy();
-		m_impl->initFailed = true;
-		return false;
-	}
+	if (!m_impl->swapchain) return fail("Failed to create a Vulkan swapchain.");
 	// An empty color space requests VK_COLOR_SPACE_PASS_THROUGH_EXT (applied before the first VkSwapchainKHR).
 	constexpr pl_color_space kPassThrough{};
 	pl_swapchain_colorspace_hint(m_impl->swapchain, &kPassThrough);
