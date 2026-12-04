@@ -44,6 +44,7 @@ release date.
   with an EXIF orientation are shown upright.
 - Images too large to fit in memory fail to load with an error instead of crashing Clona.
 - Reading XMP metadata from several images at once no longer races inside Exiv2.
+- Quitting Clona while the EXIF panel is still reading a file can no longer crash it.
 - Clona starts on systems whose only Vulkan driver is a software one, such as Mesa's lavapipe,
   instead of failing to create a Vulkan device.
 - The live Gentoo ebuild (`clona-9999`) lists the native codec libraries it needs.

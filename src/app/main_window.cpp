@@ -15,7 +15,6 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMetaObject>
-#include <QPointer>
 #include <QRunnable>
 #include <QScrollBar>
 #include <QSettings>
@@ -23,7 +22,6 @@
 #include <QSlider>
 #include <QStatusBar>
 #include <QTextBrowser>
-#include <QThreadPool>
 #include <QTreeView>
 #include <QVBoxLayout>
 
@@ -136,6 +134,7 @@ MainWindow::MainWindow(const QStringList & initialArgs, QWidget * parent) : QMai
 MainWindow::~MainWindow()
 {
 	saveSettings();
+	m_exifPool.clear(); // The pool's destructor then waits only for the read in progress.
 }
 
 void MainWindow::setupCentralArea()
@@ -438,20 +437,16 @@ void MainWindow::requestExifRefresh(const QString & path)
 	}
 
 	// Read EXIF metadata off the GUI thread so browsing stays 100% responsive.
-	QPointer<MainWindow> self(this);
-	QThreadPool::globalInstance()->start(QRunnable::create(
-	    [self, path]
+	// m_exifPool finishes this task before the window is destroyed, and ~QObject drops the queued call.
+	m_exifPool.start(QRunnable::create(
+	    [this, path]
 	    {
 		    ExifSummary summary = readExifMetadata(path);
-		    if (!self) return;
 		    QMetaObject::invokeMethod(
-		        self,
-		        [self, path, s = std::move(summary)]()
+		        this,
+		        [this, path, s = std::move(summary)]()
 		        {
-			        if (self && self->m_pendingExifPath == path)
-			        {
-				        self->applyExifSummary(s);
-			        }
+			        if (m_pendingExifPath == path) applyExifSummary(s);
 		        },
 		        Qt::QueuedConnection);
 	    }));
