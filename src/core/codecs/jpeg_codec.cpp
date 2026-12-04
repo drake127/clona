@@ -5,6 +5,7 @@
 
 #include <csetjmp>
 #include <cstdio>
+#include <jerror.h>
 #include <jpeglib.h>
 
 #include <algorithm>
@@ -220,74 +221,123 @@ std::optional<ExtractedJpegGainMap> extractJpegGainMapInfo(std::span<const uint8
 	return std::nullopt;
 }
 
-std::expected<std::vector<uint8_t>, std::string>
-encodeJpegToMemory(const ImageBuffer & img, std::span<const uint8_t> iccProfile, int quality, bool progressive)
+/// Growable libjpeg output buffer. jpeg_mem_dest() is unusable with longjmp error handling: it publishes the buffer
+/// pointer only in term_destination(), but frees the previous buffer on every growth, so after an error the caller
+/// holds an already freed pointer while the live buffer leaks. Here every (re)allocation updates @c buffer
+/// immediately, and the caller frees it on every path.
+struct JpegMemoryDestination
 {
-	const bool isGray = (img.format == PixelFormat::Gray8);
-	const ImageBuffer src = isGray ? img : img.convertToRgba8();
+	jpeg_destination_mgr pub{}; // Must stay the first member: libjpeg hands back &pub as cinfo->dest.
+	unsigned char * buffer = nullptr;
+	size_t capacity = 0;
+};
 
-	jpeg_compress_struct cinfo{};
-	JpegErrorMgr jerr{};
-	cinfo.err = jpeg_std_error(&jerr.pub);
-	jerr.pub.error_exit = jpegErrorExit;
+JpegMemoryDestination & jpegDestination(j_compress_ptr cinfo) noexcept
+{
+	return *reinterpret_cast<JpegMemoryDestination *>(cinfo->dest);
+}
 
-	unsigned char * memBuf = nullptr;
-	unsigned long memSize = 0;
+void jpegDestinationInit(j_compress_ptr cinfo) noexcept
+{
+	JpegMemoryDestination & d = jpegDestination(cinfo);
+	constexpr size_t kInitialCapacity = 64 * 1024;
+	d.buffer = static_cast<unsigned char *>(std::malloc(kInitialCapacity));
+	if (!d.buffer) ERREXIT1(cinfo, JERR_OUT_OF_MEMORY, 0); // longjmps, never returns.
+	d.capacity = kInitialCapacity;
+	d.pub.next_output_byte = d.buffer;
+	d.pub.free_in_buffer = d.capacity;
+}
 
-	if (setjmp(jerr.env))
-	{
-		jpeg_destroy_compress(&cinfo);
-		if (memBuf) std::free(memBuf);
-		return std::unexpected(std::string("libjpeg encode error: ") + jerr.msg);
-	}
+boolean jpegDestinationGrow(j_compress_ptr cinfo) noexcept
+{
+	JpegMemoryDestination & d = jpegDestination(cinfo);
+	auto * grown = static_cast<unsigned char *>(std::realloc(d.buffer, d.capacity * 2));
+	if (!grown) ERREXIT1(cinfo, JERR_OUT_OF_MEMORY, 1); // longjmps; d.buffer stays valid and owned.
+	d.buffer = grown;
+	d.pub.next_output_byte = grown + d.capacity;
+	d.pub.free_in_buffer = d.capacity;
+	d.capacity *= 2;
+	return TRUE;
+}
+
+void jpegDestinationTerm(j_compress_ptr /*cinfo*/) noexcept {}
+
+/// Compresses @p src into @p dest (see the setjmp note above jpegReadHeader). Returns false on libjpeg error.
+bool jpegCompress(jpeg_compress_struct & cinfo, JpegMemoryDestination & dest, const ImageBuffer & src, bool isGray,
+                  int quality, bool progressive, std::span<const std::vector<uint8_t>> iccMarkers) noexcept
+{
+	if (setjmp(reinterpret_cast<JpegErrorMgr *>(cinfo.err)->env)) return false;
 
 	jpeg_create_compress(&cinfo);
-	jpeg_mem_dest(&cinfo, &memBuf, &memSize);
-
+	cinfo.dest = &dest.pub;
 	cinfo.image_width = static_cast<JDIMENSION>(src.width);
 	cinfo.image_height = static_cast<JDIMENSION>(src.height);
 	cinfo.input_components = isGray ? 1 : 4;
 	cinfo.in_color_space = isGray ? JCS_GRAYSCALE : JCS_EXT_RGBX;
 
 	jpeg_set_defaults(&cinfo);
-	jpeg_set_quality(&cinfo, std::clamp(quality, 1, 100), TRUE);
+	jpeg_set_quality(&cinfo, quality, TRUE);
 	if (progressive) jpeg_simple_progression(&cinfo);
 
 	jpeg_start_compress(&cinfo, TRUE);
-
-	if (!iccProfile.empty())
+	for (const std::vector<uint8_t> & marker : iccMarkers)
 	{
-		constexpr char kIccSig[] = "ICC_PROFILE";
-		constexpr size_t kChunkMax = 65519;
-		const size_t numChunks = (iccProfile.size() + kChunkMax - 1) / kChunkMax;
-		if (numChunks <= 255)
-		{
-			for (size_t i = 0; i < numChunks; ++i)
-			{
-				const size_t off = i * kChunkMax;
-				const size_t len = std::min(kChunkMax, iccProfile.size() - off);
-				std::vector<uint8_t> marker(14 + len);
-				std::memcpy(marker.data(), kIccSig, 12);
-				marker[12] = static_cast<uint8_t>(i + 1);
-				marker[13] = static_cast<uint8_t>(numChunks);
-				std::memcpy(marker.data() + 14, iccProfile.data() + off, len);
-				jpeg_write_marker(&cinfo, JPEG_APP0 + 2, marker.data(), static_cast<unsigned int>(marker.size()));
-			}
-		}
+		jpeg_write_marker(&cinfo, JPEG_APP0 + 2, marker.data(), static_cast<unsigned int>(marker.size()));
 	}
-
 	while (cinfo.next_scanline < cinfo.image_height)
 	{
 		JSAMPROW row = const_cast<JSAMPROW>(src.constScanLine(static_cast<int>(cinfo.next_scanline)));
 		jpeg_write_scanlines(&cinfo, &row, 1);
 	}
-
 	jpeg_finish_compress(&cinfo);
-	jpeg_destroy_compress(&cinfo);
+	return true;
+}
 
-	std::vector<uint8_t> out(memBuf, memBuf + memSize);
-	std::free(memBuf);
-	return out;
+std::expected<std::vector<uint8_t>, std::string>
+encodeJpegToMemory(const ImageBuffer & img, std::span<const uint8_t> iccProfile, int quality, bool progressive)
+{
+	const bool isGray = (img.format == PixelFormat::Gray8);
+	const ImageBuffer src = isGray ? img : img.convertToRgba8();
+
+	// ICC_PROFILE APP2 chunks are built up front: C++ allocations must not happen inside the setjmp step.
+	std::vector<std::vector<uint8_t>> iccMarkers;
+	constexpr char kIccSig[] = "ICC_PROFILE";
+	constexpr size_t kChunkMax = 65519;
+	const size_t numChunks = (iccProfile.size() + kChunkMax - 1) / kChunkMax;
+	if (numChunks <= 255)
+	{
+		for (size_t i = 0; i < numChunks; ++i)
+		{
+			const size_t off = i * kChunkMax;
+			const size_t len = std::min(kChunkMax, iccProfile.size() - off);
+			std::vector<uint8_t> & marker = iccMarkers.emplace_back(14 + len);
+			std::memcpy(marker.data(), kIccSig, 12);
+			marker[12] = static_cast<uint8_t>(i + 1);
+			marker[13] = static_cast<uint8_t>(numChunks);
+			std::memcpy(marker.data() + 14, iccProfile.data() + off, len);
+		}
+	}
+
+	jpeg_compress_struct cinfo{};
+	JpegErrorMgr jerr{};
+	cinfo.err = jpeg_std_error(&jerr.pub);
+	jerr.pub.error_exit = jpegErrorExit;
+	JpegMemoryDestination dest{};
+	dest.pub.init_destination = jpegDestinationInit;
+	dest.pub.empty_output_buffer = jpegDestinationGrow;
+	dest.pub.term_destination = jpegDestinationTerm;
+	const auto cleanup = qScopeGuard(
+	    [&cinfo, &dest]
+	    {
+		    jpeg_destroy_compress(&cinfo); // Safe if never created.
+		    std::free(dest.buffer);
+	    });
+
+	if (!jpegCompress(cinfo, dest, src, isGray, std::clamp(quality, 1, 100), progressive, iccMarkers))
+	{
+		return std::unexpected(std::string("libjpeg encode error: ") + jerr.msg);
+	}
+	return std::vector<uint8_t>(dest.buffer, dest.buffer + (dest.capacity - dest.pub.free_in_buffer));
 }
 
 class JpegCodec final : public FormatCodec

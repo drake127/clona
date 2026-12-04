@@ -73,6 +73,61 @@ bool pngReadPixels(png_structp png, png_bytepp rows) noexcept
 	return true;
 }
 
+/// Writes @p src as an RGB(A) 8/16-bit PNG to @p fp. @p rowBuf must hold one output row. Returns false on libpng error.
+bool pngWriteImage(png_structp png, png_infop info, FILE * fp, const ImageBuffer & src, bool use16, bool hasAlpha,
+                   std::span<const uint8_t> icc, uint8_t * rowBuf) noexcept
+{
+	if (setjmp(png_jmpbuf(png))) return false;
+
+	png_init_io(png, fp);
+	png_set_compression_level(png, 9);
+	png_set_IHDR(png, info, static_cast<png_uint_32>(src.width), static_cast<png_uint_32>(src.height), use16 ? 16 : 8,
+	             hasAlpha ? PNG_COLOR_TYPE_RGBA : PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT,
+	             PNG_FILTER_TYPE_DEFAULT);
+	if (!icc.empty())
+	{
+		png_set_iCCP(png, info, "ICC Profile", PNG_COMPRESSION_TYPE_BASE, icc.data(),
+		             static_cast<png_uint_32>(icc.size()));
+	}
+	png_write_info(png, info);
+
+	for (int y = 0; y < src.height; ++y)
+	{
+		if (use16)
+		{
+			const int ch = hasAlpha ? 4 : 3;
+			const auto * s = reinterpret_cast<const uint16_t *>(src.constScanLine(y));
+			for (int x = 0; x < src.width; ++x)
+			{
+				for (int c = 0; c < ch; ++c)
+				{
+					const uint16_t v = s[x * 4 + c];
+					rowBuf[(x * ch + c) * 2 + 0] = static_cast<uint8_t>(v >> 8);
+					rowBuf[(x * ch + c) * 2 + 1] = static_cast<uint8_t>(v & 0xFF);
+				}
+			}
+			png_write_row(png, rowBuf);
+		}
+		else if (hasAlpha)
+		{
+			png_write_row(png, src.constScanLine(y));
+		}
+		else
+		{
+			const uint8_t * s = src.constScanLine(y);
+			for (int x = 0; x < src.width; ++x)
+			{
+				rowBuf[x * 3 + 0] = s[x * 4 + 0];
+				rowBuf[x * 3 + 1] = s[x * 4 + 1];
+				rowBuf[x * 3 + 2] = s[x * 4 + 2];
+			}
+			png_write_row(png, rowBuf);
+		}
+	}
+	png_write_end(png, info);
+	return true;
+}
+
 class PngCodec final : public FormatCodec
 {
 public:
@@ -145,81 +200,32 @@ public:
 	                                        const ExportSettings & settings,
 	                                        const PreparedMetadata & meta) const override
 	{
-		FILE * fp = std::fopen(dstPath.toStdString().c_str(), "wb");
-		if (!fp) return std::unexpected("Failed to open PNG output file.");
-
-		png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
-		png_infop info = png ? png_create_info_struct(png) : nullptr;
-		if (!png || !info)
-		{
-			if (png) png_destroy_write_struct(&png, &info);
-			std::fclose(fp);
-			return std::unexpected("libpng write init failed.");
-		}
-		if (setjmp(png_jmpbuf(png)))
-		{
-			png_destroy_write_struct(&png, &info);
-			std::fclose(fp);
-			return std::unexpected("libpng write error.");
-		}
-
-		png_init_io(png, fp);
-		png_set_compression_level(png, 9);
-
 		const bool use16 = (doc.primary.format != PixelFormat::Rgba8 && doc.primary.format != PixelFormat::Gray8);
 		const bool hasAlpha = doc.primary.hasAlpha;
 		const ImageBuffer src = use16 ? doc.primary.convertToRgba16() : doc.primary.convertToRgba8();
+		// Scratch row for 16-bit byte swapping / alpha stripping, allocated before the setjmp step.
+		std::vector<uint8_t> rowBuf(static_cast<size_t>(src.width) * (hasAlpha ? 4 : 3) * (use16 ? 2 : 1));
+		const std::span<const uint8_t> icc =
+		    settings.stripIcc ? std::span<const uint8_t>{} : std::span<const uint8_t>(doc.color.iccProfile);
 
-		png_set_IHDR(png, info, static_cast<png_uint_32>(src.width), static_cast<png_uint_32>(src.height),
-		             use16 ? 16 : 8, hasAlpha ? PNG_COLOR_TYPE_RGBA : PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE,
-		             PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
-
-		if (!settings.stripIcc && !doc.color.iccProfile.empty())
 		{
-			png_set_iCCP(png, info, "ICC Profile", PNG_COMPRESSION_TYPE_BASE, doc.color.iccProfile.data(),
-			             static_cast<png_uint_32>(doc.color.iccProfile.size()));
-		}
-		png_write_info(png, info);
+			FILE * fp = std::fopen(dstPath.toStdString().c_str(), "wb");
+			png_structp png = fp ? png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr) : nullptr;
+			png_infop info = png ? png_create_info_struct(png) : nullptr;
+			const auto cleanup = qScopeGuard(
+			    [&fp, &png, &info]
+			    {
+				    png_destroy_write_struct(&png, &info);
+				    if (fp) std::fclose(fp);
+			    });
+			if (!fp) return std::unexpected("Failed to open PNG output file.");
+			if (!png || !info) return std::unexpected("libpng write init failed.");
 
-		std::vector<uint8_t> rowBuf;
-		for (int y = 0; y < src.height; ++y)
-		{
-			if (use16)
+			if (!pngWriteImage(png, info, fp, src, use16, hasAlpha, icc, rowBuf.data()))
 			{
-				const int ch = hasAlpha ? 4 : 3;
-				rowBuf.resize(static_cast<size_t>(src.width) * ch * 2);
-				const auto * s = reinterpret_cast<const uint16_t *>(src.constScanLine(y));
-				for (int x = 0; x < src.width; ++x)
-				{
-					for (int c = 0; c < ch; ++c)
-					{
-						const uint16_t v = s[x * 4 + c];
-						rowBuf[(x * ch + c) * 2 + 0] = static_cast<uint8_t>(v >> 8);
-						rowBuf[(x * ch + c) * 2 + 1] = static_cast<uint8_t>(v & 0xFF);
-					}
-				}
-				png_write_row(png, rowBuf.data());
+				return std::unexpected("libpng write error.");
 			}
-			else if (hasAlpha)
-			{
-				png_write_row(png, const_cast<png_bytep>(src.constScanLine(y)));
-			}
-			else
-			{
-				rowBuf.resize(static_cast<size_t>(src.width) * 3);
-				const uint8_t * s = src.constScanLine(y);
-				for (int x = 0; x < src.width; ++x)
-				{
-					rowBuf[x * 3 + 0] = s[x * 4 + 0];
-					rowBuf[x * 3 + 1] = s[x * 4 + 1];
-					rowBuf[x * 3 + 2] = s[x * 4 + 2];
-				}
-				png_write_row(png, rowBuf.data());
-			}
-		}
-		png_write_end(png, info);
-		png_destroy_write_struct(&png, &info);
-		std::fclose(fp);
+		} // Closes the file before Exiv2 reopens it.
 
 		writeExiv2MetadataToFile(dstPath, meta);
 		return {};
