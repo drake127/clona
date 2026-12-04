@@ -12,7 +12,12 @@ BuildRequires:  gcc-c++
 BuildRequires:  ninja-build
 BuildRequires:  pkgconfig(exiv2)
 BuildRequires:  pkgconfig(lcms2)
+BuildRequires:  pkgconfig(libjpeg)
 BuildRequires:  pkgconfig(libplacebo)
+BuildRequires:  pkgconfig(libpng)
+BuildRequires:  pkgconfig(libwebp)
+BuildRequires:  pkgconfig(libwebpdemux)
+BuildRequires:  pkgconfig(libwebpmux)
 BuildRequires:  pkgconfig(wayland-client)
 BuildRequires:  pkgconfig(wayland-protocols) >= 1.41
 BuildRequires:  qt6-qtbase-devel
