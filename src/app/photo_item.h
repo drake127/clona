@@ -29,13 +29,17 @@ struct PhotoItem
 	float hdrPeakScale = 1.0f;
 	int imgWidth = 0;
 	int imgHeight = 0;
-	ImageBuffer pendingImage; ///< Cleared immediately once uploaded to Vulkan VRAM.
+	ImageBuffer pendingImage;   ///< Cleared immediately once uploaded to Vulkan VRAM.
+	ImageBuffer pendingGainMap; ///< Optional tiny 8-bit Gain Map uploaded to VRAM.
+	std::optional<GainMapParams> gainMapParams;
 	QByteArray iccProfile;
 	uint64_t iccSignature = 0;
 	QString sourceCS;
 	GpuTexture gpuTex;
+	GpuTexture gainMapTex;
 	bool loading = false;
 	bool texDirty = false;
+	bool gainMapTexDirty = false;
 
 	void applyDecoded(const DecodedImage & decoded)
 	{
@@ -46,10 +50,31 @@ struct PhotoItem
 		imgWidth = decoded.image.width;
 		imgHeight = decoded.image.height;
 		pendingImage = decoded.image;
+		if (decoded.gainMap && !decoded.gainMap->image.isEmpty())
+		{
+			pendingGainMap = decoded.gainMap->image;
+			gainMapParams = decoded.gainMap->params;
+			gainMapTexDirty = true;
+		}
+		else
+		{
+			pendingGainMap = {};
+			gainMapParams.reset();
+			gainMapTexDirty = false;
+		}
 		iccProfile = decoded.iccProfile;
 		iccSignature = VulkanRenderer::computeIccSignature(iccProfile);
 		sourceCS = decoded.sourceColorSpace;
 		texDirty = true;
+	}
+
+	[[nodiscard]] QString displayColorSpace(bool ultraHdrEnabled) const
+	{
+		if (ultraHdrEnabled && gainMapParams)
+		{
+			return QStringLiteral("%1 + %2").arg(sourceCS, gainMapParams->description());
+		}
+		return sourceCS;
 	}
 
 	/// Computes physical pixel scale (image px -> physical display px) inside @p rect.
@@ -64,7 +89,8 @@ struct PhotoItem
 	/// clamped to the physical framebuffer bounds [0, fbWidth] x [0, fbHeight].
 	[[nodiscard]] std::optional<TileDraw> buildTileDraw(const CellRect & rect, int fbWidth, int fbHeight, bool oneToOne,
 	                                                    float zoom, QVector2D pan, bool nearestUpscale,
-	                                                    bool isActiveTile, float paddingPx = 0.0f) const noexcept
+	                                                    bool isActiveTile, float paddingPx = 0.0f,
+	                                                    bool applyGainMap = false) const noexcept
 	{
 		if (!gpuTex || imgWidth <= 0 || imgHeight <= 0) return std::nullopt;
 
@@ -99,8 +125,11 @@ struct PhotoItem
 		const float clipY1 = std::clamp(dy1, visY0, visY1);
 		if (clipX1 <= clipX0 || clipY1 <= clipY0) return std::nullopt;
 
+		const bool useGm = applyGainMap && gainMapParams.has_value() && static_cast<bool>(gainMapTex);
 		return TileDraw{
 		    .texture = &gpuTex,
+		    .gainMapTex = useGm ? &gainMapTex : nullptr,
+		    .gainMapParams = useGm ? &*gainMapParams : nullptr,
 		    .iccProfile = &iccProfile,
 		    .iccSignature = iccSignature,
 		    .srcIsLinear = isLinear,
