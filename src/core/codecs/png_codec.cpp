@@ -1,5 +1,7 @@
 #include "codec_base.h"
 
+#include <QScopeGuard>
+
 #include <png.h>
 
 #include <csetjmp>
@@ -29,6 +31,46 @@ void pngReadCallback(png_structp pngPtr, png_bytep outBytes, png_size_t byteCoun
 	}
 	std::memcpy(outBytes, r->data.data() + r->pos, byteCount);
 	r->pos += byteCount;
+}
+
+// libpng reports fatal errors by longjmp'ing to png_jmpbuf(). In C++ such a jump is undefined behaviour if it skips a
+// non-trivial destructor, and locals of the function that called setjmp() which were modified before the jump have
+// indeterminate values afterwards. Every libpng step that may fail therefore runs in its own function that arms
+// setjmp() itself and has only trivially destructible locals; the caller owns the png/info structs and all buffers
+// and releases them on every path (including exceptions).
+
+/// Reads the header and configures RGBA8/RGBA16 output transforms. Returns false on libpng error.
+bool pngReadHeader(png_structp png, png_infop info, PngMemReader & reader, bool & hasAlpha) noexcept
+{
+	if (setjmp(png_jmpbuf(png))) return false;
+
+	png_set_read_fn(png, &reader, pngReadCallback);
+	png_read_info(png, info);
+
+	const int bitDepth = png_get_bit_depth(png, info);
+	const int colorType = png_get_color_type(png, info);
+	hasAlpha = (colorType & PNG_COLOR_MASK_ALPHA) != 0 || png_get_valid(png, info, PNG_INFO_tRNS) != 0;
+
+	if (colorType == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png);
+	if (colorType == PNG_COLOR_TYPE_GRAY && bitDepth < 8) png_set_expand_gray_1_2_4_to_8(png);
+	if (png_get_valid(png, info, PNG_INFO_tRNS)) png_set_tRNS_to_alpha(png);
+	if (colorType == PNG_COLOR_TYPE_GRAY || colorType == PNG_COLOR_TYPE_GRAY_ALPHA) png_set_gray_to_rgb(png);
+	if (!(colorType & PNG_COLOR_MASK_ALPHA) && !png_get_valid(png, info, PNG_INFO_tRNS))
+	{
+		png_set_filler(png, 0xFFFF, PNG_FILLER_AFTER);
+	}
+	if (bitDepth == 16) png_set_swap(png);
+
+	png_read_update_info(png, info);
+	return true;
+}
+
+/// Decodes all rows into caller-owned row pointers. Returns false on libpng error.
+bool pngReadPixels(png_structp png, png_bytepp rows) noexcept
+{
+	if (setjmp(png_jmpbuf(png))) return false;
+	png_read_image(png, rows);
+	return true;
 }
 
 class PngCodec final : public FormatCodec
@@ -66,38 +108,16 @@ public:
 	{
 		png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
 		png_infop info = png ? png_create_info_struct(png) : nullptr;
-		if (!png || !info)
-		{
-			if (png) png_destroy_read_struct(&png, &info, nullptr);
-			return std::unexpected("libpng init failed.");
-		}
-		if (setjmp(png_jmpbuf(png)))
-		{
-			png_destroy_read_struct(&png, &info, nullptr);
-			return std::unexpected("libpng decode error.");
-		}
+		const auto cleanup = qScopeGuard([&png, &info] { png_destroy_read_struct(&png, &info, nullptr); });
+		if (!png || !info) return std::unexpected("libpng init failed.");
 
 		PngMemReader reader{bytes, 0};
-		png_set_read_fn(png, &reader, pngReadCallback);
-		png_read_info(png, info);
+		bool hasAlpha = false;
+		if (!pngReadHeader(png, info, reader, hasAlpha)) return std::unexpected("libpng decode error.");
 
 		const int w = static_cast<int>(png_get_image_width(png, info));
 		const int h = static_cast<int>(png_get_image_height(png, info));
 		const int bitDepth = png_get_bit_depth(png, info);
-		const int colorType = png_get_color_type(png, info);
-		const bool hasAlpha = (colorType & PNG_COLOR_MASK_ALPHA) != 0 || png_get_valid(png, info, PNG_INFO_tRNS) != 0;
-
-		if (colorType == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png);
-		if (colorType == PNG_COLOR_TYPE_GRAY && bitDepth < 8) png_set_expand_gray_1_2_4_to_8(png);
-		if (png_get_valid(png, info, PNG_INFO_tRNS)) png_set_tRNS_to_alpha(png);
-		if (colorType == PNG_COLOR_TYPE_GRAY || colorType == PNG_COLOR_TYPE_GRAY_ALPHA) png_set_gray_to_rgb(png);
-		if (!(colorType & PNG_COLOR_MASK_ALPHA) && !png_get_valid(png, info, PNG_INFO_tRNS))
-		{
-			png_set_filler(png, 0xFFFF, PNG_FILLER_AFTER);
-		}
-		if (bitDepth == 16) png_set_swap(png);
-
-		png_read_update_info(png, info);
 
 		ImageDocument doc;
 		doc.primary.allocate(w, h, (bitDepth == 16) ? PixelFormat::Rgba16 : PixelFormat::Rgba8, hasAlpha);
@@ -105,7 +125,7 @@ public:
 		std::vector<png_bytep> rows(static_cast<size_t>(h));
 		for (int y = 0; y < h; ++y)
 			rows[y] = doc.primary.scanLine(y);
-		png_read_image(png, rows.data());
+		if (!pngReadPixels(png, rows.data())) return std::unexpected("libpng decode error.");
 
 		png_charp iccName = nullptr;
 		int compType = 0;
@@ -115,7 +135,6 @@ public:
 		{
 			doc.color.iccProfile.assign(iccPtr, iccPtr + iccLen);
 		}
-		png_destroy_read_struct(&png, &info, nullptr);
 
 		populateColorDescription(doc.color);
 		if (maxDimension > 0) doc.primary = doc.primary.downscaleToMaxDim(maxDimension);

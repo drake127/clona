@@ -1,6 +1,8 @@
 #include "../iso_gain_map.h"
 #include "codec_base.h"
 
+#include <QScopeGuard>
+
 #include <csetjmp>
 #include <cstdio>
 #include <jpeglib.h>
@@ -62,19 +64,17 @@ std::vector<uint8_t> extractJpegIcc(j_decompress_ptr cinfo)
 	return icc;
 }
 
-std::expected<ImageDocument, std::string> decodeJpegRawBytes(std::span<const uint8_t> bytes, int maxDimension,
-                                                             bool asGray = false)
-{
-	jpeg_decompress_struct cinfo{};
-	JpegErrorMgr jerr{};
-	cinfo.err = jpeg_std_error(&jerr.pub);
-	jerr.pub.error_exit = jpegErrorExit;
+// libjpeg reports fatal errors by longjmp'ing out of error_exit(). In C++ such a jump is undefined behaviour if it
+// skips a non-trivial destructor, and locals of the function that called setjmp() which were modified before the
+// jump have indeterminate values afterwards. Every libjpeg step that may fail therefore runs in its own function that
+// arms setjmp() itself and has only trivially destructible locals; the caller owns the decompressor and all buffers
+// and releases them on every path (including exceptions).
 
-	if (setjmp(jerr.env))
-	{
-		jpeg_destroy_decompress(&cinfo);
-		return std::unexpected(std::string("libjpeg decode error: ") + jerr.msg);
-	}
+/// Parses the header and computes the (optionally DCT-scaled) output geometry. Returns false on libjpeg error.
+bool jpegReadHeader(jpeg_decompress_struct & cinfo, std::span<const uint8_t> bytes, int maxDimension,
+                    bool asGray) noexcept
+{
+	if (setjmp(reinterpret_cast<JpegErrorMgr *>(cinfo.err)->env)) return false;
 
 	jpeg_create_decompress(&cinfo);
 	jpeg_save_markers(&cinfo, JPEG_APP0 + 2, 0xFFFF);
@@ -102,22 +102,50 @@ std::expected<ImageDocument, std::string> decodeJpegRawBytes(std::span<const uin
 	}
 
 	cinfo.out_color_space = (asGray && cinfo.num_components == 1) ? JCS_GRAYSCALE : JCS_EXT_RGBA;
+	jpeg_calc_output_dimensions(&cinfo);
+	return true;
+}
+
+/// Decodes all scanlines into caller-owned memory with @p stride bytes per row. Returns false on libjpeg error.
+bool jpegReadPixels(jpeg_decompress_struct & cinfo, uint8_t * dst, size_t stride) noexcept
+{
+	if (setjmp(reinterpret_cast<JpegErrorMgr *>(cinfo.err)->env)) return false;
+
 	jpeg_start_decompress(&cinfo);
+	while (cinfo.output_scanline < cinfo.output_height)
+	{
+		JSAMPROW row = dst + static_cast<size_t>(cinfo.output_scanline) * stride;
+		jpeg_read_scanlines(&cinfo, &row, 1);
+	}
+	jpeg_finish_decompress(&cinfo);
+	return true;
+}
+
+std::expected<ImageDocument, std::string> decodeJpegRawBytes(std::span<const uint8_t> bytes, int maxDimension,
+                                                             bool asGray = false)
+{
+	jpeg_decompress_struct cinfo{};
+	JpegErrorMgr jerr{};
+	cinfo.err = jpeg_std_error(&jerr.pub);
+	jerr.pub.error_exit = jpegErrorExit;
+	const auto cleanup = qScopeGuard([&cinfo] { jpeg_destroy_decompress(&cinfo); }); // Safe if never created.
+
+	if (!jpegReadHeader(cinfo, bytes, maxDimension, asGray))
+	{
+		return std::unexpected(std::string("libjpeg decode error: ") + jerr.msg);
+	}
 
 	ImageDocument doc;
 	const bool outGray = (cinfo.out_color_space == JCS_GRAYSCALE);
 	doc.primary.allocate(static_cast<int>(cinfo.output_width), static_cast<int>(cinfo.output_height),
 	                     outGray ? PixelFormat::Gray8 : PixelFormat::Rgba8, false);
-
-	while (cinfo.output_scanline < cinfo.output_height)
-	{
-		JSAMPROW row = doc.primary.scanLine(static_cast<int>(cinfo.output_scanline));
-		jpeg_read_scanlines(&cinfo, &row, 1);
-	}
-
+	// APP2 markers are saved while reading the header and freed by jpeg_finish_decompress().
 	doc.color.iccProfile = extractJpegIcc(&cinfo);
-	jpeg_finish_decompress(&cinfo);
-	jpeg_destroy_decompress(&cinfo);
+
+	if (!jpegReadPixels(cinfo, doc.primary.rawData(), doc.primary.strideBytes))
+	{
+		return std::unexpected(std::string("libjpeg decode error: ") + jerr.msg);
+	}
 	FormatCodec::populateColorDescription(doc.color);
 	return doc;
 }
@@ -274,19 +302,14 @@ public:
 		JpegErrorMgr jerr{};
 		cinfo.err = jpeg_std_error(&jerr.pub);
 		jerr.pub.error_exit = jpegErrorExit;
+		const auto cleanup = qScopeGuard([&cinfo] { jpeg_destroy_decompress(&cinfo); });
 
-		if (setjmp(jerr.env))
+		if (!jpegReadHeader(cinfo, bytes, 0, false))
 		{
-			jpeg_destroy_decompress(&cinfo);
 			return std::unexpected(std::string("libjpeg probe error: ") + jerr.msg);
 		}
-
-		jpeg_create_decompress(&cinfo);
-		jpeg_mem_src(&cinfo, bytes.data(), static_cast<unsigned long>(bytes.size()));
-		jpeg_read_header(&cinfo, TRUE);
 		int w = static_cast<int>(cinfo.image_width);
 		int h = static_cast<int>(cinfo.image_height);
-		jpeg_destroy_decompress(&cinfo);
 
 		const int orient = readJpegExifOrientationFast(bytes);
 		if (orient >= 5 && orient <= 8) std::swap(w, h);
