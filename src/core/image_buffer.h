@@ -1,5 +1,7 @@
 #pragma once
 
+#include "image_geometry.h"
+
 #include <QString>
 
 #include <array>
@@ -181,10 +183,12 @@ struct GainMapData
 	std::vector<uint8_t> altIccProfile; ///< Optional alternate rendition ICC profile.
 };
 
-/// Complete decoded image document (primary raster, color info, optional gain map).
+/// Complete decoded image document: the stored primary raster, how to present it, color info, and an
+/// optional gain map in the same stored coordinates as the primary (possibly at a lower resolution).
 struct ImageDocument
 {
 	ImageBuffer primary;
+	ImageGeometry geometry;
 	ColorInfo color;
 	std::optional<GainMapData> gainMap;
 };

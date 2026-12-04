@@ -1,4 +1,5 @@
 #include "image_buffer.h"
+#include "image_geometry.h"
 
 #include <QFloat16>
 #include <QtTest/QtTest>
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace
@@ -77,6 +79,30 @@ uint8_t pxRed(const ImageBuffer & buf, int x, int y)
 	return buf.constScanLine(y)[x * 4 + 0];
 }
 
+/// Stored pixel coordinates that a display point samples, following libplacebo's semantics:
+/// the (possibly mirrored) crop is rotated clockwise by @c clockwiseTurns onto @p displayRect.
+std::pair<float, float> sampleStored(const StoredSampling & s, RectF displayRect, float px, float py)
+{
+	float u = (px - displayRect.x0) / (displayRect.x1 - displayRect.x0);
+	float v = (py - displayRect.y0) / (displayRect.y1 - displayRect.y0);
+	for (int i = 0; i < s.clockwiseTurns; ++i)
+	{
+		// A clockwise turn maps normalized (u, v) to (1 - v, u); undo it.
+		const float prevU = v;
+		const float prevV = 1.0f - u;
+		u = prevU;
+		v = prevV;
+	}
+	return {s.crop.x0 + u * (s.crop.x1 - s.crop.x0), s.crop.y0 + v * (s.crop.y1 - s.crop.y0)};
+}
+
+/// Red value of the stored pixel that the center of display pixel (@p x, @p y) samples.
+int sampledRed(const ImageBuffer & stored, const StoredSampling & s, RectF displayRect, int x, int y)
+{
+	const auto [sx, sy] = sampleStored(s, displayRect, static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
+	return pxRed(stored, static_cast<int>(std::floor(sx)), static_cast<int>(std::floor(sy)));
+}
+
 } // namespace
 
 class TestImageBuffer : public QObject
@@ -141,6 +167,65 @@ private slots:
 		QCOMPARE(static_cast<int>(pxRed(out, 0, 0)), expTopLeft);
 		QCOMPARE(static_cast<int>(pxRed(out, expW - 1, 0)), expTopRight);
 		QCOMPARE(static_cast<int>(pxRed(out, 0, expH - 1)), expBotLeft);
+	}
+
+	void testGeometryMatchesExifOrientation_data()
+	{
+		QTest::addColumn<int>("orientation");
+		for (int o = 1; o <= 8; ++o)
+			QTest::newRow(qPrintable(QStringLiteral("orientation_%1").arg(o))) << o;
+	}
+
+	void testGeometryMatchesExifOrientation()
+	{
+		QFETCH(int, orientation);
+
+		const ImageBuffer stored = make2x3Rgba8Pattern();
+		const ImageBuffer reference = stored.applyExifOrientation(orientation);
+		const ImageGeometry geometry{*orientationFromExif(orientation), std::nullopt};
+
+		const int dw = geometry.displayWidth(stored.width, stored.height);
+		const int dh = geometry.displayHeight(stored.width, stored.height);
+		QCOMPARE(dw, reference.width);
+		QCOMPARE(dh, reference.height);
+
+		// The whole image and a single-pixel view (as when zoomed in) must sample the same pixels.
+		const RectF whole{0.0f, 0.0f, static_cast<float>(dw), static_cast<float>(dh)};
+		const StoredSampling all = mapDisplayRectToStored(geometry, stored.width, stored.height, whole);
+		for (int y = 0; y < dh; ++y)
+		{
+			for (int x = 0; x < dw; ++x)
+			{
+				QCOMPARE(sampledRed(stored, all, whole, x, y), static_cast<int>(pxRed(reference, x, y)));
+
+				const RectF pixel{static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + 1),
+				                  static_cast<float>(y + 1)};
+				const StoredSampling one = mapDisplayRectToStored(geometry, stored.width, stored.height, pixel);
+				QCOMPARE(sampledRed(stored, one, pixel, x, y), static_cast<int>(pxRed(reference, x, y)));
+			}
+		}
+	}
+
+	void testGeometryCropBeforeOrientation()
+	{
+		// Crop the right column (20, 40, 60 top to bottom), then rotate it 90° clockwise into a row.
+		const ImageBuffer stored = make2x3Rgba8Pattern();
+		const ImageGeometry geometry{Orientation::Rotate90, PixelRect{1, 0, 1, 3}};
+		QCOMPARE(geometry.displayWidth(stored.width, stored.height), 3);
+		QCOMPARE(geometry.displayHeight(stored.width, stored.height), 1);
+
+		const RectF whole{0.0f, 0.0f, 3.0f, 1.0f};
+		const StoredSampling s = mapDisplayRectToStored(geometry, stored.width, stored.height, whole);
+		QCOMPARE(sampledRed(stored, s, whole, 0, 0), 60);
+		QCOMPARE(sampledRed(stored, s, whole, 1, 0), 40);
+		QCOMPARE(sampledRed(stored, s, whole, 2, 0), 20);
+	}
+
+	void testOrientationFromExif()
+	{
+		QVERIFY(!orientationFromExif(0).has_value());
+		QVERIFY(!orientationFromExif(9).has_value());
+		QCOMPARE(*orientationFromExif(6), Orientation::Rotate90);
 	}
 
 	void testFormatConversions()
