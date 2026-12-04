@@ -9,7 +9,10 @@ license=('Artistic-2.0')
 depends=(
 	'exiv2'
 	'lcms2'
+	'libjpeg-turbo'
 	'libplacebo'
+	'libpng'
+	'libwebp'
 	'qt6-base'
 	'qt6-svg'
 	'vulkan-icd-loader'
