@@ -418,6 +418,114 @@ private slots:
 		const auto tm2 = readFp16Pixel(sdrOut, 2 * kPS + kPS / 2, kPS / 2);
 		QVERIFY2(tm2[0] > 0.75f && tm2[0] <= 1.05f, "Native FP16 HDR white not tone-mapped into SDR [0.75, 1.05]");
 	}
+
+	/// Verifies CICP-only files (no embedded ICC blob) map wide-gamut primaries accurately into scRGB.
+	void testCicpWithoutIcc_data()
+	{
+		QTest::addColumn<int>("avifPrim");
+		QTest::addColumn<int>("expectedPrim");
+		QTest::addColumn<float>("expectedRedR");
+		QTest::addColumn<float>("expectedRedG");
+
+		QTest::newRow("AVIF_CICP_DisplayP3") << static_cast<int>(AVIF_COLOR_PRIMARIES_SMPTE432)
+		                                     << static_cast<int>(ColorPrimaries::DisplayP3) << 1.22494f << -0.04206f;
+		QTest::newRow("AVIF_CICP_BT2020") << static_cast<int>(AVIF_COLOR_PRIMARIES_BT2020)
+		                                  << static_cast<int>(ColorPrimaries::Bt2020) << 1.66049f << -0.12455f;
+	}
+
+	void testCicpWithoutIcc()
+	{
+		QFETCH(int, avifPrim);
+		QFETCH(int, expectedPrim);
+		QFETCH(float, expectedRedR);
+		QFETCH(float, expectedRedG);
+
+		constexpr int kW = 16;
+		constexpr int kH = 16;
+		std::vector<uint16_t> rgb16(static_cast<size_t>(kW) * kH * 3, 0);
+		for (int i = 0; i < kW * kH; ++i)
+			rgb16[i * 3 + 0] = 65535;
+
+		const QString path = m_tmpDir.filePath(QStringLiteral("%1.avif").arg(QTest::currentDataTag()));
+		QVERIFY(writeAvifCicp(path, kW, kH, 10, static_cast<avifColorPrimaries>(avifPrim), rgb16));
+
+		const auto docRes = ImageCodec::decode(path);
+		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
+		QVERIFY2(docRes->color.iccProfile.empty(), "Expected CICP-only AVIF without ICC profile");
+		QCOMPARE(static_cast<int>(docRes->color.primaries), expectedPrim);
+
+		TexGuard tex{m_renderer, {}};
+		QVERIFY(m_renderer.uploadTexture(docRes->primary, tex.tex));
+		TileDraw tile{};
+		tile.texture = &tex.tex;
+		tile.srcPrimaries = docRes->color.primaries;
+
+		ImageBuffer out;
+		QVERIFY(m_renderer.renderToScRgbFp16(tile, out));
+		const auto px = readFp16Pixel(out, kW / 2, kH / 2);
+		QVERIFY2(std::abs(px[0] - expectedRedR) < 0.015f && std::abs(px[1] - expectedRedG) < 0.015f,
+		         "CICP-only AVIF red did not map to exact unbounded linear scRGB");
+	}
+
+	/// Verifies the fallback Display P3 (Gamma 2.2) swapchain target path in VulkanRenderer.
+	void testDisplayP3Gamma22Fallback()
+	{
+		// 1. sRGB input (MidGray 0.5, Pure Red 1.0) -> Display P3 Gamma 2.2.
+		constexpr int kPS = 8;
+		ImageBuffer srgbImg;
+		srgbImg.allocate(kPS * 2, kPS, PixelFormat::Rgba8, false);
+		for (int y = 0; y < kPS; ++y)
+		{
+			uint8_t * row = srgbImg.scanLine(y);
+			for (int x = 0; x < kPS * 2; ++x)
+			{
+				const bool right = (x >= kPS);
+				row[x * 4 + 0] = right ? 255 : 128;
+				row[x * 4 + 1] = right ? 0 : 128;
+				row[x * 4 + 2] = right ? 0 : 128;
+				row[x * 4 + 3] = 255;
+			}
+		}
+
+		TexGuard srgbTex{m_renderer, {}};
+		QVERIFY(m_renderer.uploadTexture(srgbImg, srgbTex.tex));
+		TileDraw srgbTile{};
+		srgbTile.texture = &srgbTex.tex;
+		srgbTile.srcPrimaries = ColorPrimaries::Bt709;
+
+		ImageBuffer p3Out;
+		QVERIFY(m_renderer.renderToScRgbFp16(srgbTile, p3Out, 1.0f, false, 0, 0, Downscaler::Hermite,
+		                                     SurfaceColorSpace::DisplayP3Gamma22));
+
+		// sRGB 128/255 -> linear 0.21586 -> Gamma 2.2 = 0.21586^(1/2.2) ≈ 0.4981.
+		const auto grayPx = readFp16Pixel(p3Out, kPS / 2, kPS / 2);
+		const float expGray = std::pow(0.21586f, 1.0f / 2.2f);
+		QVERIFY2(std::abs(grayPx[0] - expGray) < 0.01f && std::abs(grayPx[0] - grayPx[1]) < 0.005f,
+		         "sRGB mid-gray in Display P3 Gamma 2.2 fallback diverged");
+
+		// sRGB pure red (1, 0, 0) in Display P3 linear is (0.82246, 0.03319, 0.01708) -> Gamma 2.2 ≈ (0.915, 0.213,
+		// 0.157).
+		const auto srgbRedInP3 = readFp16Pixel(p3Out, kPS + kPS / 2, kPS / 2);
+		QVERIFY2(std::abs(srgbRedInP3[0] - std::pow(0.82246f, 1.0f / 2.2f)) < 0.015f && srgbRedInP3[1] > 0.18f &&
+		             srgbRedInP3[1] < 0.25f,
+		         "sRGB pure red was not gamut-mapped cleanly into Display P3 Gamma 2.2");
+
+		// 2. Display P3 ICC pure red (1, 0, 0) -> Display P3 Gamma 2.2 must stay (1.0, 0.0, 0.0).
+		const std::vector<uint8_t> p3Icc = createDisplayP3Icc();
+		QByteArray p3Qa(reinterpret_cast<const char *>(p3Icc.data()), static_cast<qsizetype>(p3Icc.size()));
+		TileDraw p3Tile{};
+		p3Tile.texture = &srgbTex.tex;
+		p3Tile.iccProfile = &p3Qa;
+		p3Tile.iccSignature = VulkanRenderer::computeIccSignature(p3Qa);
+		p3Tile.srcPrimaries = ColorPrimaries::DisplayP3;
+
+		ImageBuffer p3Direct;
+		QVERIFY(m_renderer.renderToScRgbFp16(p3Tile, p3Direct, 1.0f, false, 0, 0, Downscaler::Hermite,
+		                                     SurfaceColorSpace::DisplayP3Gamma22));
+		const auto p3Red = readFp16Pixel(p3Direct, kPS + kPS / 2, kPS / 2);
+		QVERIFY2(p3Red[0] > 0.97f && p3Red[1] < 0.03f && p3Red[2] < 0.03f,
+		         "Display P3 pure red diverged in Display P3 Gamma 2.2 fallback");
+	}
 };
 
 QTEST_GUILESS_MAIN(TestDisplayFidelity)
