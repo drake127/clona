@@ -9,6 +9,7 @@
 #include <print>
 #include <string>
 #include <unistd.h>
+#include <utility>
 
 namespace clona
 {
@@ -250,6 +251,13 @@ bool WaylandColorManager::isAttached() const noexcept
 DisplayLuminance WaylandColorManager::displayLuminance() const noexcept
 {
 	return m_impl->displayLum;
+}
+
+void WaylandColorManager::reset() noexcept
+{
+	if (!m_impl) return;
+	// The old state is destroyed in reverse member order, so the event queue goes last, after its proxies.
+	const Impl old = std::exchange(*m_impl, Impl{});
 }
 
 void WaylandColorManager::setEventCallback(EventCallback cb)

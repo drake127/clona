@@ -9,6 +9,7 @@
 #include <QMetaObject>
 #include <QMouseEvent>
 #include <qpa/qplatformnativeinterface.h>
+#include <QPlatformSurfaceEvent>
 #include <QPointer>
 #include <QStandardPaths>
 #include <QWheelEvent>
@@ -41,13 +42,7 @@ Canvas::Canvas(QWindow * parent) : QWindow(parent)
 
 Canvas::~Canvas()
 {
-	for (auto & [path, item] : m_items)
-	{
-		m_renderer.destroyTexture(item.gpuTex);
-		m_renderer.destroyTexture(item.gainMapTex);
-	}
-	m_items.clear();
-	m_renderer.shutdown();
+	releaseRenderer();
 }
 
 // -----------------------------------------------------------------------------
@@ -341,6 +336,18 @@ bool Canvas::ensureRendererReady()
 	return true;
 }
 
+// Releases everything built on the native surface. The next expose initializes the renderer again.
+void Canvas::releaseRenderer()
+{
+	for (auto & [path, item] : m_items)
+	{
+		m_renderer.destroyTexture(item.gpuTex);
+		m_renderer.destroyTexture(item.gainMapTex);
+	}
+	m_items.clear();
+	m_renderer.shutdown();
+}
+
 void Canvas::scheduleRender()
 {
 	if (!isExposed() || m_renderScheduled) return;
@@ -370,6 +377,13 @@ bool Canvas::event(QEvent * e)
 		m_renderScheduled = false;
 		if (isExposed()) renderFrame();
 		return true;
+	}
+	// The Vulkan swapchain and the color management objects must go before the wl_surface they are built on.
+	// QWindowContainer destroys the native window before deleting the Canvas, so ~Canvas would be too late.
+	if (e->type() == QEvent::PlatformSurface &&
+	    static_cast<QPlatformSurfaceEvent *>(e)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed)
+	{
+		releaseRenderer();
 	}
 	const bool handled = QWindow::event(e);
 	if (e->type() == QEvent::DevicePixelRatioChange)

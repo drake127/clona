@@ -351,6 +351,12 @@ struct VulkanRenderer::Impl
 
 	void destroy() noexcept
 	{
+		// The color management objects tag the wl_surface, which may be destroyed right after this.
+		wlcm.reset();
+		cmAttempted = false;
+		isScRgbFloat = false;
+		lastReqW = 0;
+		lastReqH = 0;
 		if (vk)
 		{
 			pl_gpu_finish(vk->gpu);

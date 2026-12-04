@@ -37,6 +37,10 @@ public:
 	/// Sends no request the compositor does not support. Returns true if it accepted the image description.
 	bool attach(wl_display * display, wl_surface * surface, SurfaceColorSpace cs);
 
+	/// Destroys all protocol objects and forgets the event callback. Call before the tagged wl_surface is
+	/// destroyed; a later attach() binds again.
+	void reset() noexcept;
+
 private:
 	struct Impl;
 	std::unique_ptr<Impl> m_impl;

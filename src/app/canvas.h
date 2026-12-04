@@ -108,6 +108,7 @@ private:
 	};
 
 	bool ensureRendererReady();
+	void releaseRenderer();
 	void renderFrame();
 	void scheduleRender();
 	void syncVisibleItems();
