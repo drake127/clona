@@ -36,6 +36,7 @@ release date.
 
 ### Removed
 - Formats that were only available through Qt image plugins, such as TIFF, EXR, and BMP.
+- CMYK JPEG images, which Qt's JPEG plugin opened, fail to load with an error until a later release.
 
 ### Fixed
 - GNOME Mutter no longer kills Clona with a Wayland protocol error. Mutter is not supported yet
