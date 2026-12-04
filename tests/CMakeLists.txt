@@ -18,3 +18,17 @@ target_link_libraries(test_iso_gain_map PRIVATE
     Qt6::Test
 )
 add_test(NAME iso_gain_map COMMAND test_iso_gain_map)
+
+add_executable(test_scrgb_pipeline
+    test_scrgb_pipeline.cpp
+)
+target_compile_options(test_scrgb_pipeline PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>)
+target_link_libraries(test_scrgb_pipeline PRIVATE
+    clona_core
+    Qt6::Test
+    PkgConfig::LCMS2
+    PkgConfig::LIBJXL
+    PkgConfig::LIBJPEG
+    PkgConfig::LIBPNG
+)
+add_test(NAME scrgb_pipeline COMMAND test_scrgb_pipeline)
