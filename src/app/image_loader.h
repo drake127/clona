@@ -40,8 +40,8 @@ public:
 	/// Decodes @p path (respecting EXIF orientation) into a GPU-uploadable ImageBuffer + raw ICC profile.
 	/// When @p maxDimension > 0, requests fast codec-level downscaling for Browse previews.
 	/// When @p maxDimension == 0, also decodes any embedded Gain Map alongside the primary image.
-	[[nodiscard]] static std::expected<DecodedImage, std::string> loadForGpu(const QString & path, int maxDimension = 0,
-	                                                                         bool applyUltraHdr = false);
+	[[nodiscard]] static std::expected<DecodedImage, std::string> loadForGpu(const QString & path,
+	                                                                         int maxDimension = 0);
 };
 
 /// Asynchronous multithreaded image decode queue with a bounded LRU RAM cache and priority scheduling.
@@ -49,8 +49,8 @@ public:
 class ImageCache
 {
 public:
-	using Callback = std::function<void(const QString & path, int maxDimension, bool applyUltraHdr,
-	                                    std::expected<DecodedImage, std::string> result)>;
+	using Callback =
+	    std::function<void(const QString & path, int maxDimension, std::expected<DecodedImage, std::string> result)>;
 
 	explicit ImageCache(size_t maxMemoryBytes = 512ULL * 1024 * 1024);
 	~ImageCache();
@@ -58,12 +58,11 @@ public:
 	ImageCache(const ImageCache &) = delete;
 	ImageCache & operator=(const ImageCache &) = delete;
 
-	/// Non-blocking LRU cache lookup for (@p path, @p maxDimension, @p applyUltraHdr).
-	[[nodiscard]] std::optional<DecodedImage> get(const QString & path, int maxDimension = 0,
-	                                              bool applyUltraHdr = false);
+	/// Non-blocking LRU cache lookup for (@p path, @p maxDimension).
+	[[nodiscard]] std::optional<DecodedImage> get(const QString & path, int maxDimension = 0);
 
 	/// Queues an asynchronous decode if not cached or already in-flight.
-	void requestAsync(const QString & path, int maxDimension, bool applyUltraHdr, int priority, Callback onReady);
+	void requestAsync(const QString & path, int maxDimension, int priority, Callback onReady);
 
 	/// Removes @p path from the cache (e.g. after deleting a file).
 	void invalidate(const QString & path);

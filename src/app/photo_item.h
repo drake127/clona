@@ -23,7 +23,6 @@ struct PhotoItem
 {
 	QString filePath;
 	int maxDimBucket = 0; ///< 0 = full resolution, >0 = preview resolution bucket.
-	bool ultraHdrApplied = false;
 	bool isLinear = false;
 	ColorPrimaries primaries = ColorPrimaries::Bt709;
 	float hdrPeakScale = 1.0f;

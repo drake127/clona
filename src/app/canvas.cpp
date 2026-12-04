@@ -720,7 +720,6 @@ void Canvas::syncVisibleItems()
 	m_scrollTarget = std::clamp(m_scrollTarget, 0.0f, m_layout.maxScrollY);
 
 	const int targetDim = desiredMaxDimBucket();
-	const bool useUltraHdr = (targetDim == 0);
 	std::unordered_set<QString, QStringHash> needed;
 	needed.reserve(m_layout.cells.size());
 	for (const LayoutCell & cell : m_layout.cells)
@@ -752,18 +751,16 @@ void Canvas::syncVisibleItems()
 	{
 		if (cell.fileIndex < 0 || cell.fileIndex >= static_cast<int>(m_files.size())) continue;
 		const QString & path = m_files[cell.fileIndex];
-		if (auto it = m_items.find(path);
-		    it != m_items.end() && it->second.maxDimBucket == targetDim && it->second.ultraHdrApplied == useUltraHdr)
+		if (auto it = m_items.find(path); it != m_items.end() && it->second.maxDimBucket == targetDim)
 		{
-			continue; // Already in VRAM or loading for this exact mode!
+			continue; // Already in VRAM or loading for this exact resolution!
 		}
 
 		PhotoItem & item = m_items[path];
 		item.filePath = path;
 		item.maxDimBucket = targetDim;
-		item.ultraHdrApplied = useUltraHdr;
 
-		if (auto cached = m_cache.get(path, targetDim, useUltraHdr))
+		if (auto cached = m_cache.get(path, targetDim))
 		{
 			item.applyDecoded(*cached);
 			continue;
@@ -772,15 +769,15 @@ void Canvas::syncVisibleItems()
 		item.loading = !static_cast<bool>(item.gpuTex);
 		if (item.loading) item.sourceCS = QStringLiteral("Loading...");
 		const int prio = cell.isActive ? 20 : 10;
-		m_cache.requestAsync(path, targetDim, useUltraHdr, prio,
-		                     [self](const QString & p, int dim, bool hdr, auto res)
+		m_cache.requestAsync(path, targetDim, prio,
+		                     [self](const QString & p, int dim, auto res)
 		                     {
 			                     if (!self) return;
 			                     QMetaObject::invokeMethod(
 			                         self,
-			                         [self, p, dim, hdr, r = std::move(res)]() mutable
+			                         [self, p, dim, r = std::move(res)]() mutable
 			                         {
-				                         if (self) self->onImageDecoded(p, dim, hdr, std::move(r));
+				                         if (self) self->onImageDecoded(p, dim, std::move(r));
 			                         },
 			                         Qt::QueuedConnection);
 		                     });
@@ -798,11 +795,10 @@ void Canvas::syncVisibleItems()
 	}
 }
 
-void Canvas::onImageDecoded(const QString & path, int maxDim, bool ultraHdr,
-                            std::expected<DecodedImage, std::string> result)
+void Canvas::onImageDecoded(const QString & path, int maxDim, std::expected<DecodedImage, std::string> result)
 {
 	auto it = m_items.find(path);
-	if (it == m_items.end() || it->second.maxDimBucket != maxDim || it->second.ultraHdrApplied != ultraHdr) return;
+	if (it == m_items.end() || it->second.maxDimBucket != maxDim) return;
 
 	PhotoItem & item = it->second;
 	if (result)
@@ -831,7 +827,6 @@ void Canvas::prefetchNeighbors()
 	if (n <= 1 || m_layout.cells.empty()) return;
 
 	const int targetDim = desiredMaxDimBucket();
-	const bool useUltraHdr = (targetDim == 0);
 	if (m_viewMode == ViewMode::Browse)
 	{
 		// Prefetch the next grid page of lightweight previews so paging is instantaneous.
@@ -839,9 +834,9 @@ void Canvas::prefetchNeighbors()
 		const int end = std::min(nextStart + m_layout.pageSize, n);
 		for (int idx = nextStart; idx < end; ++idx)
 		{
-			if (!m_cache.get(m_files[idx], targetDim, false))
+			if (!m_cache.get(m_files[idx], targetDim))
 			{
-				m_cache.requestAsync(m_files[idx], targetDim, false, /*priority=*/-10, nullptr);
+				m_cache.requestAsync(m_files[idx], targetDim, /*priority=*/-10, nullptr);
 			}
 		}
 		return;
@@ -853,9 +848,9 @@ void Canvas::prefetchNeighbors()
 	{
 		const int idx = m_index + off;
 		if (idx < 0 || idx >= n) continue;
-		if (!m_cache.get(m_files[idx], 0, useUltraHdr))
+		if (!m_cache.get(m_files[idx], 0))
 		{
-			m_cache.requestAsync(m_files[idx], 0, useUltraHdr, /*priority=*/-10, nullptr);
+			m_cache.requestAsync(m_files[idx], 0, /*priority=*/-10, nullptr);
 		}
 	}
 }
