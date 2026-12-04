@@ -41,4 +41,7 @@ public:
 	[[nodiscard]] static int64_t findGainMapLengthFromXmp(const Exiv2::XmpData & xmp);
 };
 
+// Concrete codec singletons
+[[nodiscard]] const FormatCodec & jpegCodec();
+
 } // namespace clona::codecs
