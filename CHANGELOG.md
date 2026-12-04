@@ -17,8 +17,7 @@ release date.
 - Clona shows an error dialog and exits when it cannot present color-managed output: outside a
   Wayland session, when the Vulkan driver cannot leave color management to Clona, or when the
   compositor lacks a `wp_color_management_v1` capability Clona needs. The dialog names the cause.
-- Test suite (`ctest`). Tests that render need a Vulkan device (Mesa's lavapipe is enough) and are
-  skipped without one.
+- Test suite (`ctest`). Tests that render need a Vulkan device (Mesa's lavapipe is enough) and fail without one.
 
 ### Changed
 - Gain maps are applied on the GPU. Toggling HDR with `H` is instant and no longer decodes the

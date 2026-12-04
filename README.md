@@ -116,7 +116,7 @@ cmake --build --preset clang -j$(nproc)
 
 ### Tests
 
-The tests need a Vulkan device; Mesa's software driver (lavapipe) is enough. CI runs them on a Clang build with AddressSanitizer, LeakSanitizer, and UBSan, which the `clang-asan` preset reproduces locally:
+The tests need a Vulkan device and fail without one; Mesa's software driver (lavapipe) is enough. CI runs them on a Clang build with AddressSanitizer, LeakSanitizer, and UBSan, which the `clang-asan` preset reproduces locally:
 
 ```bash
 cmake --preset clang-asan

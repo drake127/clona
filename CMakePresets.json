@@ -60,7 +60,6 @@
       },
       "environment": {
         "QT_QPA_PLATFORM": "offscreen",
-        "CLONA_TEST_REQUIRE_VULKAN": "1",
         "VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING": "1",
         "UBSAN_OPTIONS": "print_stacktrace=1"
       }

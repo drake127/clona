@@ -481,10 +481,7 @@ private slots:
 	void initTestCase()
 	{
 		QVERIFY2(m_tmpDir.isValid(), "Failed to create temporary directory");
-		if (!m_renderer.initHeadless())
-		{
-			CLONA_SKIP_WITHOUT_VULKAN("No Vulkan device available for headless Ultra HDR tests");
-		}
+		QVERIFY2(m_renderer.initHeadless(), "No Vulkan device available (a software one such as lavapipe suffices)");
 	}
 
 	void cleanupTestCase() { m_renderer.shutdown(); }

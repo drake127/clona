@@ -35,6 +35,7 @@ DEPEND="
 	${COMMON_DEPEND}
 	>=dev-libs/wayland-protocols-1.41
 	dev-util/vulkan-headers
+	test? ( media-libs/mesa[video_cards_lavapipe] )
 "
 
 RDEPEND="${COMMON_DEPEND}"

@@ -112,8 +112,6 @@ jobs:
         run: cmake --build build --parallel
 
       - name: Test
-        env:
-          VK_LOADER_DRIVERS_SELECT: '*lvp*'
         run: ctest --preset clang-asan --test-dir build
 
       - name: Verify install layout and CLI
