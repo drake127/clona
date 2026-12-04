@@ -45,7 +45,7 @@ public:
 
 		ImageDocument doc;
 		doc.primary.allocate(sz.width(), sz.height(), PixelFormat::Rgba8, true);
-		QImage wrap(doc.primary.rawData(), sz.width(), sz.height(), doc.primary.strideBytes,
+		QImage wrap(doc.primary.rawData(), sz.width(), sz.height(), static_cast<qsizetype>(doc.primary.strideBytes),
 		            QImage::Format_RGBA8888_Premultiplied);
 		wrap.fill(Qt::transparent);
 		QPainter p(&wrap);
