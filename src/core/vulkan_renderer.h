@@ -35,6 +35,8 @@ struct GpuTexture
 struct TileDraw
 {
 	const GpuTexture * texture = nullptr;
+	const GpuTexture * gainMapTex = nullptr;       ///< Optional 8-bit Gray8/Rgba8 Gain Map texture.
+	const GainMapParams * gainMapParams = nullptr; ///< Non-null when GPU Gain Map reconstruction is active.
 	const QByteArray * iccProfile = nullptr;
 	uint64_t iccSignature = 0;
 	bool srcIsLinear = false;
@@ -103,8 +105,8 @@ public:
 	                 std::span<const TileDraw> tiles, FrameMetrics & outMetrics);
 
 	/// Renders @p tile into an offscreen 16-bit floating-point buffer using the exact production libplacebo
-	/// color-management & resampling pipeline (including Gamut Overlay, downscaling, and ScRgbLinear vs
-	/// DisplayP3Gamma22 output target). When @p dstW / @p dstH are 0, renders 1:1.
+	/// color-management & resampling pipeline (including GPU Gain Map, Gamut Overlay, downscaling, and
+	/// ScRgbLinear vs DisplayP3Gamma22 output target). When @p dstW / @p dstH are 0, renders 1:1.
 	bool renderToScRgbFp16(const TileDraw & tile, ImageBuffer & outFp16, float displayHeadroom = 1.0f,
 	                       bool gamutOverlay = false, int dstW = 0, int dstH = 0,
 	                       Downscaler downscaler = Downscaler::Hermite,

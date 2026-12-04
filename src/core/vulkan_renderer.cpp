@@ -4,6 +4,7 @@
 
 #include <libplacebo/cache.h>
 #include <libplacebo/colorspace.h>
+#include <libplacebo/dispatch.h>
 #include <libplacebo/dither.h>
 #include <libplacebo/filters.h>
 #include <libplacebo/log.h>
@@ -16,6 +17,7 @@
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <print>
@@ -223,8 +225,12 @@ struct VulkanRenderer::Impl
 	pl_cache cache = nullptr;
 	pl_swapchain swapchain = nullptr;
 	pl_renderer renderer = nullptr;
+	pl_dispatch dispatch = nullptr;
 	pl_tex activeBgTex = nullptr;
 	pl_plane activeBgPlane{};
+	// Reusable viewport-sized FP16 linear textures for GPU Gain Map reconstruction (zero CPU HDR work).
+	pl_tex hdrBaseTex = nullptr;
+	pl_tex hdrOutTex = nullptr;
 	WaylandColorManager wlcm;
 
 	bool initFailed = false;
@@ -269,6 +275,8 @@ struct VulkanRenderer::Impl
 		{
 			pl_gpu_finish(vk->gpu);
 			pl_tex_destroy(vk->gpu, &activeBgTex);
+			pl_tex_destroy(vk->gpu, &hdrBaseTex);
+			pl_tex_destroy(vk->gpu, &hdrOutTex);
 			if (cache && !cachePath.empty())
 			{
 				std::error_code ec;
@@ -280,6 +288,7 @@ struct VulkanRenderer::Impl
 				}
 			}
 		}
+		pl_dispatch_destroy(&dispatch);
 		pl_renderer_destroy(&renderer);
 		pl_swapchain_destroy(&swapchain);
 		pl_vulkan_destroy(&vk);
@@ -291,6 +300,151 @@ struct VulkanRenderer::Impl
 		}
 		pl_vk_inst_destroy(&inst);
 		pl_log_destroy(&log);
+	}
+
+	bool ensureHdrWorkTex(pl_tex & tex, int w, int h) noexcept
+	{
+		if (tex && tex->params.w >= w && tex->params.h >= h) return true;
+		const int capW = std::max(tex ? tex->params.w : 0, ((w + 255) / 256) * 256);
+		const int capH = std::max(tex ? tex->params.h : 0, ((h + 255) / 256) * 256);
+		pl_fmt fmt =
+		    pl_find_fmt(vk->gpu, PL_FMT_FLOAT, 4, 16, 32,
+			            static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_SAMPLEABLE | PL_FMT_CAP_LINEAR));
+		if (!fmt) return false;
+		pl_tex_params tp{};
+		tp.w = capW;
+		tp.h = capH;
+		tp.format = fmt;
+		tp.sampleable = true;
+		tp.renderable = true;
+		return pl_tex_recreate(vk->gpu, &tex, &tp);
+	}
+
+	/// 3-pass pure-GPU ISO/IEC 21496-1 Gain Map reconstruction (zero CPU FP16 work):
+	/// Pass 1: SDR base (with exact GPU ICC 3D LUT + scaling) -> hdrBaseTex (linear FP16).
+	/// Pass 2: Dispatch ISO 21496-1 exp2(weight * logG) in GPU FP32 with bilinear Gain Map -> hdrOutTex.
+	/// Pass 3: Render hdrOutTex (linear wide-gamut HDR) -> @p dstFrame (tone-mapping + Gamut Overlay).
+	bool renderGainMapPasses(const TileDraw & tile, const pl_frame & srcFrame, pl_frame & dstFrame,
+	                         const pl_render_params & params, int dstW, int dstH, float exactDstW, float exactDstH,
+	                         const float srcCrop[4], pl_alpha_mode workAlpha, bool * outRendered = nullptr)
+	{
+		if (!dispatch || !tile.gainMapTex || !*tile.gainMapTex || !tile.gainMapParams) return false;
+		if (!ensureHdrWorkTex(hdrBaseTex, dstW, dstH) || !ensureHdrWorkTex(hdrOutTex, dstW, dstH)) return false;
+
+		const pl_color_primaries linPrim =
+		    (tile.srcPrimaries == ColorPrimaries::Bt2020) ? PL_COLOR_PRIM_BT_2020 : PL_COLOR_PRIM_DISPLAY_P3;
+
+		pl_color_repr workRepr{};
+		workRepr.sys = PL_COLOR_SYSTEM_RGB;
+		workRepr.levels = PL_COLOR_LEVELS_FULL;
+		workRepr.alpha = workAlpha;
+		workRepr.bits.sample_depth = 16;
+		workRepr.bits.color_depth = 16;
+
+		// Pass 1: SDR base -> linear wide-gamut FP16 hdrBaseTex
+		pl_frame baseDst{};
+		baseDst.num_planes = 1;
+		baseDst.planes[0].texture = hdrBaseTex;
+		baseDst.planes[0].components = 4;
+		for (int c = 0; c < 4; ++c)
+			baseDst.planes[0].component_mapping[c] = c;
+		baseDst.repr = workRepr;
+		baseDst.color = {linPrim, PL_COLOR_TRC_LINEAR, {}};
+		baseDst.crop = {0.0f, 0.0f, exactDstW, exactDstH};
+
+		pl_render_params p1Params = params;
+		p1Params.hooks = nullptr;
+		p1Params.num_hooks = 0;
+		p1Params.background = PL_CLEAR_SKIP;
+		p1Params.border = PL_CLEAR_SKIP;
+		pl_render_image(renderer, &srcFrame, &baseDst, &p1Params);
+
+		// Pass 2: Apply ISO 21496-1 Gain Map in GPU FP32
+		const GainMapParams & gp = *tile.gainMapParams;
+		const float srcSize[2] = {static_cast<float>(tile.texture->width), static_cast<float>(tile.texture->height)};
+		const float dstSize[2] = {exactDstW, exactDstH};
+		const float baseTexSize[2] = {static_cast<float>(hdrBaseTex->params.w),
+		                              static_cast<float>(hdrBaseTex->params.h)};
+		const float gmMin[3] = {gp.gainMapMin[0], gp.gainMapMin[1], gp.gainMapMin[2]};
+		const float gmMax[3] = {gp.gainMapMax[0], gp.gainMapMax[1], gp.gainMapMax[2]};
+		const float invGamma[3] = {1.0f / std::max(gp.gamma[0], 0.01f), 1.0f / std::max(gp.gamma[1], 0.01f),
+		                           1.0f / std::max(gp.gamma[2], 0.01f)};
+		const float offSdr[3] = {gp.offsetSdr[0], gp.offsetSdr[1], gp.offsetSdr[2]};
+		const float offHdr[3] = {gp.offsetHdr[0], gp.offsetHdr[1], gp.offsetHdr[2]};
+		const float weight = 1.0f;
+		const float gmMono = (tile.gainMapTex->componentMap[1] < 0) ? 1.0f : 0.0f;
+
+		pl_shader_desc descs[2]{};
+		descs[0].desc.name = "u_base";
+		descs[0].desc.type = PL_DESC_SAMPLED_TEX;
+		descs[0].binding.object = hdrBaseTex;
+		descs[0].binding.sample_mode = PL_TEX_SAMPLE_NEAREST;
+		descs[0].binding.address_mode = PL_TEX_ADDRESS_CLAMP;
+
+		descs[1].desc.name = "u_gm";
+		descs[1].desc.type = PL_DESC_SAMPLED_TEX;
+		descs[1].binding.object = static_cast<pl_tex>(tile.gainMapTex->tex);
+		descs[1].binding.sample_mode = PL_TEX_SAMPLE_LINEAR;
+		descs[1].binding.address_mode = PL_TEX_ADDRESS_CLAMP;
+
+		const pl_shader_var vars[11] = {
+		    {.var = pl_var_vec2("u_srcSize"), .data = srcSize, .dynamic = false},
+		    {.var = pl_var_vec2("u_dstSize"), .data = dstSize, .dynamic = false},
+		    {.var = pl_var_vec2("u_baseTexSize"), .data = baseTexSize, .dynamic = false},
+		    {.var = pl_var_vec4("u_srcCrop"), .data = srcCrop, .dynamic = false},
+		    {.var = pl_var_vec3("u_gmMin"), .data = gmMin, .dynamic = false},
+		    {.var = pl_var_vec3("u_gmMax"), .data = gmMax, .dynamic = false},
+		    {.var = pl_var_vec3("u_invGamma"), .data = invGamma, .dynamic = false},
+		    {.var = pl_var_vec3("u_offSdr"), .data = offSdr, .dynamic = false},
+		    {.var = pl_var_vec3("u_offHdr"), .data = offHdr, .dynamic = false},
+		    {.var = pl_var_float("u_weight"), .data = &weight, .dynamic = false},
+		    {.var = pl_var_float("u_gmMono"), .data = &gmMono, .dynamic = false},
+		};
+
+		pl_shader sh = pl_dispatch_begin(dispatch);
+		pl_custom_shader cs{};
+		cs.description = "clona_gpu_gain_map";
+		cs.input = PL_SHADER_SIG_NONE;
+		cs.output = PL_SHADER_SIG_COLOR;
+		cs.descriptors = descs;
+		cs.num_descriptors = 2;
+		cs.variables = vars;
+		cs.num_variables = 11;
+		cs.body = R"(
+            vec4 base = texture(u_base, gl_FragCoord.xy / u_baseTexSize);
+            vec2 t = gl_FragCoord.xy / u_dstSize;
+            vec2 s = mix(u_srcCrop.xy, u_srcCrop.zw, t);
+            vec2 gmUv = clamp(s / u_srcSize, 0.0, 1.0);
+            vec4 gs = texture(u_gm, gmUv);
+            vec3 gmVal = (u_gmMono > 0.5) ? vec3(gs.r) : gs.rgb;
+            vec3 logG = u_gmMin + pow(max(gmVal, vec3(0.0)), u_invGamma) * (u_gmMax - u_gmMin);
+            vec3 gain = exp2(u_weight * logG);
+            color = vec4(max((base.rgb + u_offSdr) * gain - u_offHdr, vec3(0.0)), base.a);
+        )";
+		pl_shader_custom(sh, &cs);
+
+		pl_dispatch_params dp{};
+		dp.shader = &sh;
+		dp.target = hdrOutTex;
+		dp.rect = {0, 0, dstW, dstH};
+		pl_dispatch_finish(dispatch, &dp);
+
+		// Pass 3: Render linear wide-gamut HDR -> target (tone-mapping + Gamut Overlay if enabled)
+		const float peakScale = std::exp2(std::max(gp.hdrCapacityMax, 0.0f));
+		pl_frame hdrSrc{};
+		hdrSrc.num_planes = 1;
+		hdrSrc.planes[0].texture = hdrOutTex;
+		hdrSrc.planes[0].components = 4;
+		for (int c = 0; c < 4; ++c)
+			hdrSrc.planes[0].component_mapping[c] = c;
+		hdrSrc.repr = workRepr;
+		hdrSrc.color = {linPrim, PL_COLOR_TRC_LINEAR, {}};
+		if (peakScale > 1.01f) hdrSrc.color.hdr.max_luma = PL_COLOR_SDR_WHITE * peakScale;
+		hdrSrc.crop = {0.0f, 0.0f, exactDstW, exactDstH};
+
+		const bool ok = pl_render_image(renderer, &hdrSrc, &dstFrame, &params);
+		if (outRendered) *outRendered = ok;
+		return true;
 	}
 };
 
@@ -409,6 +563,7 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 
 	// Step 6: Create libplacebo renderer and 1x1 highlight texture.
 	m_impl->renderer = pl_renderer_create(m_impl->log, m_impl->vk->gpu);
+	m_impl->dispatch = pl_dispatch_create(m_impl->log, m_impl->vk->gpu);
 	const float px[4] = {kActiveTileGrayLinear, kActiveTileGrayLinear, kActiveTileGrayLinear, 1.0f};
 	pl_plane_data bgData{};
 	bgData.type = PL_FMT_FLOAT;
@@ -462,6 +617,7 @@ bool VulkanRenderer::initHeadless(const std::string & cacheFilePath)
 	m_impl->initCache(cacheFilePath, /*createIfEmpty=*/false);
 
 	m_impl->renderer = pl_renderer_create(m_impl->log, m_impl->vk->gpu);
+	m_impl->dispatch = pl_dispatch_create(m_impl->log, m_impl->vk->gpu);
 	m_impl->isScRgbFloat = true;
 	return m_impl->renderer != nullptr;
 }
@@ -656,6 +812,20 @@ bool VulkanRenderer::renderFrame(int reqW, int reqH, Downscaler downscaler, bool
 		dstFrame.crop = swFrame.flipped ? pl_rect2df{tile.dstX0, totalH - tile.dstY0, tile.dstX1, totalH - tile.dstY1}
 		                                : pl_rect2df{tile.dstX0, tile.dstY0, tile.dstX1, tile.dstY1};
 
+		if (tile.gainMapTex && *tile.gainMapTex && tile.gainMapParams && m_impl->dispatch)
+		{
+			const float exactDstW = std::max(tile.dstX1 - tile.dstX0, 1.0f);
+			const float exactDstH = std::max(tile.dstY1 - tile.dstY0, 1.0f);
+			const int dstW = std::clamp(static_cast<int>(std::ceil(exactDstW)), 1, totalW);
+			const int dstH = std::clamp(static_cast<int>(std::ceil(exactDstH)), 1, totalH);
+			const float srcCrop[4] = {tile.srcX0, tile.srcY0, tile.srcX1, tile.srcY1};
+			if (m_impl->renderGainMapPasses(tile, srcFrame, dstFrame, params, dstW, dstH, exactDstW, exactDstH, srcCrop,
+			                                PL_ALPHA_INDEPENDENT))
+			{
+				continue;
+			}
+		}
+
 		pl_render_image(m_impl->renderer, &srcFrame, &dstFrame, &params);
 	}
 
@@ -722,7 +892,13 @@ bool VulkanRenderer::renderToScRgbFp16(const TileDraw & tile, ImageBuffer & outF
 	pl_render_params params = makeStillRenderParams(downscaler, gamutOverlay);
 	params.upscaler = tile.nearestUpscale ? &pl_filter_nearest : &pl_filter_ewa_lanczossharp;
 
-	const bool rendered = pl_render_image(m_impl->renderer, &srcFrame, &dstFrame, &params);
+	const float srcCrop[4] = {0.0f, 0.0f, static_cast<float>(srcW), static_cast<float>(srcH)};
+	bool rendered = false;
+	if (!m_impl->renderGainMapPasses(tile, srcFrame, dstFrame, params, w, h, static_cast<float>(w),
+	                                 static_cast<float>(h), srcCrop, dstFrame.repr.alpha, &rendered))
+	{
+		rendered = pl_render_image(m_impl->renderer, &srcFrame, &dstFrame, &params);
+	}
 
 	bool downloaded = false;
 	if (rendered)
