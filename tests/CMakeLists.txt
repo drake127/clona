@@ -32,3 +32,14 @@ target_link_libraries(test_scrgb_pipeline PRIVATE
     PkgConfig::LIBPNG
 )
 add_test(NAME scrgb_pipeline COMMAND test_scrgb_pipeline)
+
+add_executable(test_display_viewing
+    test_display_viewing.cpp
+)
+target_compile_options(test_display_viewing PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>)
+target_link_libraries(test_display_viewing PRIVATE
+    clona_core
+    Qt6::Test
+    PkgConfig::LIBJPEG
+)
+add_test(NAME display_viewing COMMAND test_display_viewing)
