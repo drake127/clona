@@ -27,7 +27,7 @@ jobs:
                 base-devel cmake ninja pkgconf git \
                 qt6-base qt6-svg wayland wayland-protocols \
                 vulkan-headers vulkan-icd-loader libplacebo exiv2 lcms2 \
-                libjpeg-turbo libpng libwebp
+                libjpeg-turbo libpng libwebp libjxl libavif libheif
             package: |
               VERSION="$(sed -n 's/^pkgver=//p' build/packaging/arch/PKGBUILD)"
               mkdir -p /tmp/archpkg dist
@@ -49,7 +49,7 @@ jobs:
                 qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtsvg-devel \
                 wayland-devel wayland-protocols-devel \
                 vulkan-headers vulkan-loader-devel libplacebo-devel exiv2-devel lcms2-devel \
-                libjpeg-turbo-devel libpng-devel libwebp-devel
+                libjpeg-turbo-devel libpng-devel libwebp-devel libjxl-devel libavif-devel libheif-devel
             package: |
               VERSION="$(sed -n 's/^Version:[[:space:]]*//p' build/packaging/fedora/clona.spec)"
               mkdir -p "${HOME}/rpmbuild/SOURCES" "${HOME}/rpmbuild/SPECS" dist
@@ -70,7 +70,7 @@ jobs:
                 qt6-base-dev qt6-base-private-dev qt6-svg-dev \
                 libwayland-dev libwayland-bin wayland-protocols \
                 libvulkan-dev libplacebo-dev libexiv2-dev liblcms2-dev \
-                libjpeg-dev libpng-dev libwebp-dev
+                libjpeg-dev libpng-dev libwebp-dev libjxl-dev libavif-dev libheif-dev
             package: |
               mkdir -p /tmp/debbuild/clona dist
               tar --exclude='./.git' --exclude='./build' --exclude='./stage' --exclude='./dist' -cf - . \

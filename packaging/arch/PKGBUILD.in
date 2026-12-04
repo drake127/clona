@@ -9,7 +9,10 @@ license=('Artistic-2.0')
 depends=(
 	'exiv2'
 	'lcms2'
+	'libavif'
+	'libheif'
 	'libjpeg-turbo'
+	'libjxl'
 	'libplacebo'
 	'libpng'
 	'libwebp'
