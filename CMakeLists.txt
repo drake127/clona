@@ -27,6 +27,7 @@ pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols>=1.41)
 pkg_check_modules(PLACEBO REQUIRED IMPORTED_TARGET libplacebo)
 pkg_check_modules(EXIV2 REQUIRED IMPORTED_TARGET exiv2)
 pkg_check_modules(LCMS2 REQUIRED IMPORTED_TARGET lcms2)
+pkg_check_modules(LIBJXL REQUIRED IMPORTED_TARGET libjxl libjxl_threads)
 pkg_check_modules(LIBJPEG REQUIRED IMPORTED_TARGET libjpeg)
 pkg_check_modules(LIBPNG REQUIRED IMPORTED_TARGET libpng)
 pkg_check_modules(LIBWEBP REQUIRED IMPORTED_TARGET libwebp libwebpdemux libwebpmux)
@@ -76,6 +77,7 @@ add_library(clona_core STATIC
     src/core/image_codec.h
     src/core/codecs/codec_base.cpp
     src/core/codecs/codec_base.h
+    src/core/codecs/jxl_codec.cpp
     src/core/codecs/jpeg_codec.cpp
     src/core/codecs/png_codec.cpp
     src/core/codecs/webp_codec.cpp
@@ -106,6 +108,7 @@ target_link_libraries(clona_core
         PkgConfig::PLACEBO
         PkgConfig::EXIV2
         PkgConfig::LCMS2
+        PkgConfig::LIBJXL
         PkgConfig::LIBJPEG
         PkgConfig::LIBPNG
         PkgConfig::LIBWEBP

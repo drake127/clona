@@ -41,6 +41,7 @@ public:
 };
 
 // Concrete codec singletons
+[[nodiscard]] const FormatCodec & jxlCodec();
 [[nodiscard]] const FormatCodec & jpegCodec();
 [[nodiscard]] const FormatCodec & pngCodec();
 [[nodiscard]] const FormatCodec & webpCodec();
