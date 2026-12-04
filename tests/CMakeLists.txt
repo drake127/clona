@@ -5,6 +5,8 @@ function(clona_add_test name)
     target_compile_options(test_${name} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>)
     target_link_libraries(test_${name} PRIVATE clona_core Qt6::Test PkgConfig::LCMS2 PkgConfig::LIBAVIF ${ARGN})
     add_test(NAME ${name} COMMAND test_${name})
+    # libplacebo only logs failed validation and skips the operation, which a passing test would hide.
+    set_tests_properties(${name} PROPERTIES FAIL_REGULAR_EXPRESSION "Validation failed")
 endfunction()
 
 clona_add_test(image_buffer)

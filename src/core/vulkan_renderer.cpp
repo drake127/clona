@@ -196,6 +196,26 @@ void configureTileSrcColor(pl_frame & srcFrame, const TileDraw & tile) noexcept
 	}
 }
 
+/// The target color space of the output Clona describes to the compositor as @p space, on a display with @p lum.
+pl_color_space outputColorSpace(SurfaceColorSpace space, const DisplayLuminance & lum) noexcept
+{
+	const bool isScRgb = (space == SurfaceColorSpace::ScRgbLinear);
+	pl_color_space color = isScRgb ? kScRgbLinear : kDisplayP3Gamma22;
+	if (isScRgb)
+	{
+		// TRAP: scRGB uses BT.709 as its *encoding* primaries, but carries an unbounded wide-gamut
+		// signal via negative RGB values (Display P3 / AdobeRGB / BT.2020). Leaving hdr.prim
+		// unset causes libplacebo to default the target gamut to BT.709 and perceptually compress
+		// Display P3 / wide-gamut sources (e.g. linear Ultra HDR) down into sRGB!
+		color.hdr.prim = *pl_raw_primaries_get(PL_COLOR_PRIM_BT_2020);
+	}
+	color.hdr.min_luma = lum.minNits;
+	// Only the linear target can go above SDR white. With Gamma 2.2 libplacebo encodes max_luma as 1.0, while the
+	// compositor shows 1.0 as reference white, so any headroom there would only darken SDR images.
+	color.hdr.max_luma = PL_COLOR_SDR_WHITE * (isScRgb ? lum.headroomRatio() : 1.0f);
+	return color;
+}
+
 /// Returns true when @p surface offers VK_COLOR_SPACE_PASS_THROUGH_EXT (needs VK_EXT_swapchain_colorspace).
 bool surfaceSupportsPassThrough(VkPhysicalDevice physDevice, VkSurfaceKHR surface)
 {
@@ -545,6 +565,80 @@ struct VulkanRenderer::Impl
 		if (outRendered) *outRendered = ok;
 		return true;
 	}
+
+	/// Clears @p target and draws @p highlight and @p tiles into it, for the swapchain and for offscreen rendering
+	/// alike. @p target has the color space of @p space and its crop is overwritten. Rects are top-left based;
+	/// @p flipped is set when the target is stored bottom-up. Returns whether every tile was drawn.
+	bool composeFrame(pl_frame & target, SurfaceColorSpace space, bool flipped, Downscaler downscaler,
+	                  bool gamutOverlay, const HighlightRect & highlight, std::span<const TileDraw> tiles)
+	{
+		const int totalW = target.planes[0].texture->params.w;
+		const int totalH = target.planes[0].texture->params.h;
+		const auto targetRect = [&](float x0, float y0, float x1, float y1)
+		{ return flipped ? pl_rect2df{x0, totalH - y0, x1, totalH - y1} : pl_rect2df{x0, y0, x1, y1}; };
+
+		const bool isScRgb = (space == SurfaceColorSpace::ScRgbLinear);
+		const float clearGray = isScRgb ? kClearGrayLinear : kClearGrayGamma22;
+		const float activeGray = isScRgb ? kActiveTileGrayLinear : kActiveTileGrayGamma22;
+		const float clearRgba[4] = {clearGray, clearGray, clearGray, 1.0f};
+		pl_frame_clear_rgba(vk->gpu, &target, clearRgba);
+
+		// Draw subtle background highlight behind the active tile in multi-image view.
+		if (highlight.enabled && activeBgTex)
+		{
+			pl_frame bgSrc{};
+			bgSrc.num_planes = 1;
+			bgSrc.planes[0] = activeBgPlane;
+			bgSrc.repr.sys = PL_COLOR_SYSTEM_RGB;
+			bgSrc.repr.levels = PL_COLOR_LEVELS_FULL;
+			bgSrc.repr.alpha = PL_ALPHA_NONE;
+			bgSrc.color = kScRgbLinear;
+
+			pl_render_params bgParams = pl_render_fast_params;
+			bgParams.upscaler = &pl_filter_nearest;
+			bgParams.border = PL_CLEAR_SKIP;
+
+			target.crop = targetRect(highlight.x, highlight.y, highlight.x + highlight.w, highlight.y + highlight.h);
+			pl_render_image(renderer, &bgSrc, &target, &bgParams);
+		}
+
+		const pl_render_params baseParams = makeStillRenderParams(downscaler, gamutOverlay);
+		bool allDrawn = true;
+		for (const TileDraw & tile : tiles)
+		{
+			if (!tile.texture || !*tile.texture) continue;
+
+			pl_render_params params = baseParams;
+			params.upscaler = tile.nearestUpscale ? &pl_filter_nearest : &pl_filter_ewa_lanczossharp;
+			const float bg = tile.isActiveTile ? activeGray : clearGray;
+			params.background_color[0] = bg;
+			params.background_color[1] = bg;
+			params.background_color[2] = bg;
+
+			pl_frame srcFrame = makeTileSrcFrame(tile);
+			srcFrame.crop = {tile.srcX0, tile.srcY0, tile.srcX1, tile.srcY1};
+			target.crop = targetRect(tile.dstX0, tile.dstY0, tile.dstX1, tile.dstY1);
+
+			if (tile.gainMapTex && *tile.gainMapTex && tile.gainMapParams && dispatch)
+			{
+				const float exactDstW = std::max(tile.dstX1 - tile.dstX0, 1.0f);
+				const float exactDstH = std::max(tile.dstY1 - tile.dstY0, 1.0f);
+				const int dstW = std::clamp(static_cast<int>(std::ceil(exactDstW)), 1, totalW);
+				const int dstH = std::clamp(static_cast<int>(std::ceil(exactDstH)), 1, totalH);
+				const float srcCrop[4] = {tile.srcX0, tile.srcY0, tile.srcX1, tile.srcY1};
+				bool rendered = false;
+				if (renderGainMapPasses(tile, srcFrame, target, params, dstW, dstH, exactDstW, exactDstH, srcCrop,
+				                        PL_ALPHA_INDEPENDENT, &rendered))
+				{
+					allDrawn = allDrawn && rendered;
+					continue;
+				}
+			}
+
+			allDrawn = pl_render_image(renderer, &srcFrame, &target, &params) && allDrawn;
+		}
+		return allDrawn;
+	}
 };
 
 VulkanRenderer::VulkanRenderer() : m_impl(std::make_unique<Impl>()) {}
@@ -830,84 +924,12 @@ bool VulkanRenderer::renderFrame(int reqW, int reqH, Downscaler downscaler, bool
 	m_impl->displayHeadroom = headroom;
 	outMetrics = {totalW, totalH, outBits, m_impl->isScRgbFloat, headroom, changed};
 
+	const SurfaceColorSpace space =
+	    m_impl->isScRgbFloat ? SurfaceColorSpace::ScRgbLinear : SurfaceColorSpace::DisplayP3Gamma22;
 	pl_frame dstFrame{};
 	pl_frame_from_swapchain(&dstFrame, &swFrame);
-	dstFrame.color = m_impl->isScRgbFloat ? kScRgbLinear : kDisplayP3Gamma22;
-	if (m_impl->isScRgbFloat)
-	{
-		// TRAP: scRGB uses BT.709 as its *encoding* primaries, but carries an unbounded wide-gamut
-		// signal via negative RGB values (Display P3 / AdobeRGB / BT.2020). Leaving dst.hdr.prim
-		// unset causes libplacebo to default the target gamut to BT.709 and perceptually compress
-		// Display P3 / wide-gamut sources (e.g. linear Ultra HDR) down into sRGB!
-		dstFrame.color.hdr.prim = *pl_raw_primaries_get(PL_COLOR_PRIM_BT_2020);
-	}
-	dstFrame.color.hdr.min_luma = dispLum.minNits;
-	// Only the linear target can go above SDR white. With Gamma 2.2 libplacebo encodes max_luma as 1.0, while the
-	// compositor shows 1.0 as reference white, so any headroom there would only darken SDR images.
-	dstFrame.color.hdr.max_luma = PL_COLOR_SDR_WHITE * (m_impl->isScRgbFloat ? headroom : 1.0f);
-
-	const float clearGray = m_impl->isScRgbFloat ? kClearGrayLinear : kClearGrayGamma22;
-	const float activeGray = m_impl->isScRgbFloat ? kActiveTileGrayLinear : kActiveTileGrayGamma22;
-	const float clearRgba[4] = {clearGray, clearGray, clearGray, 1.0f};
-	pl_frame_clear_rgba(m_impl->vk->gpu, &dstFrame, clearRgba);
-
-	// Draw subtle background highlight behind the active tile in multi-image view.
-	if (highlight.enabled && m_impl->activeBgTex)
-	{
-		pl_frame bgSrc{};
-		bgSrc.num_planes = 1;
-		bgSrc.planes[0] = m_impl->activeBgPlane;
-		bgSrc.repr.sys = PL_COLOR_SYSTEM_RGB;
-		bgSrc.repr.levels = PL_COLOR_LEVELS_FULL;
-		bgSrc.repr.alpha = PL_ALPHA_NONE;
-		bgSrc.color = kScRgbLinear;
-
-		pl_render_params bgParams = pl_render_fast_params;
-		bgParams.upscaler = &pl_filter_nearest;
-		bgParams.border = PL_CLEAR_SKIP;
-
-		dstFrame.crop = swFrame.flipped ? pl_rect2df{highlight.x, totalH - highlight.y, highlight.x + highlight.w,
-		                                             totalH - (highlight.y + highlight.h)}
-		                                : pl_rect2df{highlight.x, highlight.y, highlight.x + highlight.w,
-		                                             highlight.y + highlight.h};
-		pl_render_image(m_impl->renderer, &bgSrc, &dstFrame, &bgParams);
-	}
-
-	const pl_render_params baseParams = makeStillRenderParams(downscaler, gamutOverlay);
-
-	for (const TileDraw & tile : tiles)
-	{
-		if (!tile.texture || !*tile.texture) continue;
-
-		pl_render_params params = baseParams;
-		params.upscaler = tile.nearestUpscale ? &pl_filter_nearest : &pl_filter_ewa_lanczossharp;
-		const float bg = tile.isActiveTile ? activeGray : clearGray;
-		params.background_color[0] = bg;
-		params.background_color[1] = bg;
-		params.background_color[2] = bg;
-
-		pl_frame srcFrame = makeTileSrcFrame(tile);
-		srcFrame.crop = {tile.srcX0, tile.srcY0, tile.srcX1, tile.srcY1};
-
-		dstFrame.crop = swFrame.flipped ? pl_rect2df{tile.dstX0, totalH - tile.dstY0, tile.dstX1, totalH - tile.dstY1}
-		                                : pl_rect2df{tile.dstX0, tile.dstY0, tile.dstX1, tile.dstY1};
-
-		if (tile.gainMapTex && *tile.gainMapTex && tile.gainMapParams && m_impl->dispatch)
-		{
-			const float exactDstW = std::max(tile.dstX1 - tile.dstX0, 1.0f);
-			const float exactDstH = std::max(tile.dstY1 - tile.dstY0, 1.0f);
-			const int dstW = std::clamp(static_cast<int>(std::ceil(exactDstW)), 1, totalW);
-			const int dstH = std::clamp(static_cast<int>(std::ceil(exactDstH)), 1, totalH);
-			const float srcCrop[4] = {tile.srcX0, tile.srcY0, tile.srcX1, tile.srcY1};
-			if (m_impl->renderGainMapPasses(tile, srcFrame, dstFrame, params, dstW, dstH, exactDstW, exactDstH, srcCrop,
-			                                PL_ALPHA_INDEPENDENT))
-			{
-				continue;
-			}
-		}
-
-		pl_render_image(m_impl->renderer, &srcFrame, &dstFrame, &params);
-	}
+	dstFrame.color = outputColorSpace(space, dispLum);
+	m_impl->composeFrame(dstFrame, space, swFrame.flipped, downscaler, gamutOverlay, highlight, tiles);
 
 	if (pl_swapchain_submit_frame(m_impl->swapchain))
 	{
@@ -937,8 +959,9 @@ bool VulkanRenderer::renderToScRgbFp16(const TileDraw & tile, ImageBuffer & outF
 	if (srcW <= 0 || srcH <= 0 || w <= 0 || h <= 0) return false;
 
 	pl_gpu gpu = m_impl->vk->gpu;
-	pl_fmt fp16Fmt = pl_find_fmt(gpu, PL_FMT_FLOAT, 4, 16, 16,
-	                             static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_HOST_READABLE));
+	pl_fmt fp16Fmt =
+	    pl_find_fmt(gpu, PL_FMT_FLOAT, 4, 16, 16,
+		            static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_BLITTABLE | PL_FMT_CAP_HOST_READABLE));
 	if (!fp16Fmt) return false;
 
 	pl_tex_params tp{};
@@ -946,14 +969,22 @@ bool VulkanRenderer::renderToScRgbFp16(const TileDraw & tile, ImageBuffer & outF
 	tp.h = h;
 	tp.format = fp16Fmt;
 	tp.renderable = true;
+	tp.blit_dst = true; // composeFrame clears the frame with pl_tex_clear
 	tp.host_readable = true;
 	pl_tex dstTex = pl_tex_create(gpu, &tp);
 	if (!dstTex) return false;
 
-	pl_frame srcFrame = makeTileSrcFrame(tile);
-	srcFrame.crop = crop;
+	// The tile as the swapchain path would draw it, onto the whole texture.
+	TileDraw placed = tile;
+	placed.srcX0 = crop.x0;
+	placed.srcY0 = crop.y0;
+	placed.srcX1 = crop.x1;
+	placed.srcY1 = crop.y1;
+	placed.dstX0 = 0.0f;
+	placed.dstY0 = 0.0f;
+	placed.dstX1 = static_cast<float>(w);
+	placed.dstY1 = static_cast<float>(h);
 
-	const bool isScRgb = (targetSpace == SurfaceColorSpace::ScRgbLinear);
 	pl_frame dstFrame{};
 	dstFrame.num_planes = 1;
 	dstFrame.planes[0].texture = dstTex;
@@ -967,25 +998,13 @@ bool VulkanRenderer::renderToScRgbFp16(const TileDraw & tile, ImageBuffer & outF
 	dstFrame.repr.alpha = PL_ALPHA_NONE;
 	dstFrame.repr.bits.sample_depth = 16;
 	dstFrame.repr.bits.color_depth = 16;
-	dstFrame.color = isScRgb ? kScRgbLinear : kDisplayP3Gamma22;
-	if (isScRgb)
-	{
-		dstFrame.color.hdr.prim = *pl_raw_primaries_get(PL_COLOR_PRIM_BT_2020);
-	}
-	dstFrame.color.hdr.min_luma = 0.0f;
-	dstFrame.color.hdr.max_luma = PL_COLOR_SDR_WHITE * (isScRgb ? std::max(displayHeadroom, 1.0f) : 1.0f);
-	dstFrame.crop = {0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)};
+	const DisplayLuminance lum{.minNits = 0.0f,
+	                           .maxNits = PL_COLOR_SDR_WHITE * std::max(displayHeadroom, 1.0f),
+	                           .referenceNits = PL_COLOR_SDR_WHITE};
+	dstFrame.color = outputColorSpace(targetSpace, lum);
 
-	pl_render_params params = makeStillRenderParams(downscaler, gamutOverlay);
-	params.upscaler = tile.nearestUpscale ? &pl_filter_nearest : &pl_filter_ewa_lanczossharp;
-
-	const float srcCrop[4] = {crop.x0, crop.y0, crop.x1, crop.y1};
-	bool rendered = false;
-	if (!m_impl->renderGainMapPasses(tile, srcFrame, dstFrame, params, w, h, static_cast<float>(w),
-	                                 static_cast<float>(h), srcCrop, dstFrame.repr.alpha, &rendered))
-	{
-		rendered = pl_render_image(m_impl->renderer, &srcFrame, &dstFrame, &params);
-	}
+	const bool rendered = m_impl->composeFrame(dstFrame, targetSpace, false, downscaler, gamutOverlay, {},
+	                                           std::span<const TileDraw>(&placed, 1));
 
 	bool downloaded = false;
 	if (rendered)
