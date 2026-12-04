@@ -562,6 +562,44 @@ private slots:
 		QCOMPARE(outPx[3], static_cast<uint8_t>(255));
 	}
 
+	/// An 'eXIf' chunk may also follow the image data, where libpng reads it only after the pixels.
+	void testPngExifAfterImageData()
+	{
+		const ImageBuffer stored = inverseExifOrientation(makeQuadrantRgba8(32, 16), 6);
+		const QString path = m_tmpDir.filePath(QStringLiteral("exif_after_idat.png"));
+		FILE * fp = std::fopen(path.toStdString().c_str(), "wb");
+		QVERIFY(fp != nullptr);
+		png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+		png_infop info = png_create_info_struct(png);
+		png_init_io(png, fp);
+		png_set_IHDR(png, info, static_cast<png_uint_32>(stored.width), static_cast<png_uint_32>(stored.height), 8,
+		             PNG_COLOR_TYPE_RGBA, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
+		png_write_info(png, info);
+		for (int y = 0; y < stored.height; ++y)
+			png_write_row(png, stored.constScanLine(y));
+		// Set after the image data, so png_write_end() writes the chunk there. PNG stores it without "Exif\0\0".
+		std::vector<uint8_t> exif = buildExifOrientationApp1(6);
+		png_set_eXIf_1(png, info, static_cast<png_uint_32>(exif.size() - 6), exif.data() + 6);
+		png_write_end(png, info);
+		png_destroy_write_struct(&png, &info);
+		std::fclose(fp);
+
+		QFile f(path);
+		QVERIFY(f.open(QIODevice::ReadOnly));
+		const QByteArray bytes = f.readAll();
+		QVERIFY(bytes.indexOf("eXIf") > bytes.indexOf("IDAT"));
+
+		const auto probeRes = ImageCodec::probe(path);
+		QVERIFY2(probeRes.has_value(), probeRes.has_value() ? "" : probeRes.error().c_str());
+		QCOMPARE(probeRes->width, 32);
+		QCOMPARE(probeRes->height, 16);
+
+		const auto docRes = ImageCodec::decode(path);
+		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
+		QCOMPARE(static_cast<int>(docRes->geometry.orientation), 6);
+		QVERIFY(docRes->ignored.empty());
+	}
+
 	void testCorruptFilesRejectedCleanly_data()
 	{
 		QTest::addColumn<QString>("filename");

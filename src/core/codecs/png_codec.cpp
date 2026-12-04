@@ -7,6 +7,8 @@
 #include <csetjmp>
 #include <cstdio>
 #include <cstring>
+#include <span>
+#include <string_view>
 #include <vector>
 
 namespace clona::codecs
@@ -65,13 +67,36 @@ bool pngReadHeader(png_structp png, png_infop info, PngMemReader & reader, bool 
 	return true;
 }
 
-/// EXIF orientation from an 'eXIf' chunk read with the header (before the image data).
+Orientation exifOrientation(std::span<const uint8_t> exif) noexcept
+{
+	return orientationFromExif(FormatCodec::readExifOrientation(exif)).value_or(Orientation::Normal);
+}
+
+/// EXIF orientation from the 'eXIf' chunk, if libpng has read it yet. One placed after the image data is read
+/// only by png_read_end().
 Orientation pngOrientation(png_structp png, png_infop info) noexcept
 {
 	png_uint_32 size = 0;
 	png_bytep exif = nullptr;
 	if (png_get_eXIf_1(png, info, &size, &exif) == 0 || !exif) return Orientation::Normal;
-	return orientationFromExif(FormatCodec::readExifOrientation({exif, size})).value_or(Orientation::Normal);
+	return exifOrientation({exif, size});
+}
+
+/// Data of the first chunk of @p type (four letters), found by walking the chunk headers without decoding
+/// anything or checking CRCs. Empty when there is none.
+std::span<const uint8_t> findPngChunk(std::span<const uint8_t> bytes, std::string_view type) noexcept
+{
+	size_t pos = 8; // signature
+	while (pos + 8 <= bytes.size())
+	{
+		const png_uint_32 length = png_get_uint_32(bytes.data() + pos);
+		if (length > bytes.size() - pos - 8) return {};
+		const auto * chunkType = bytes.data() + pos + 4;
+		if (std::memcmp(chunkType, type.data(), 4) == 0) return bytes.subspan(pos + 8, length);
+		if (std::memcmp(chunkType, "IEND", 4) == 0 || bytes.size() - pos - 8 - length < 4) return {};
+		pos += size_t{12} + length;
+	}
+	return {};
 }
 
 /// Decodes all rows into caller-owned row pointers. Returns false on libpng error.
@@ -79,6 +104,14 @@ bool pngReadPixels(png_structp png, png_bytepp rows) noexcept
 {
 	if (setjmp(png_jmpbuf(png))) return false;
 	png_read_image(png, rows);
+	return true;
+}
+
+/// Reads the chunks after the image data into @p info. Returns false on libpng error.
+bool pngReadEnd(png_structp png, png_infop info) noexcept
+{
+	if (setjmp(png_jmpbuf(png))) return false;
+	png_read_end(png, info);
 	return true;
 }
 
@@ -161,7 +194,11 @@ public:
 		png_set_read_fn(png, &reader, pngReadCallback);
 		png_read_info(png, info);
 
-		const ImageGeometry geometry{pngOrientation(png, info), std::nullopt};
+		// libpng reads an 'eXIf' after the image data only together with the pixels, so look for it directly.
+		const Orientation orientation = png_get_valid(png, info, PNG_INFO_eXIf) != 0
+		                                    ? pngOrientation(png, info)
+		                                    : exifOrientation(findPngChunk(bytes, "eXIf"));
+		const ImageGeometry geometry{orientation, std::nullopt};
 		const int w = static_cast<int>(png_get_image_width(png, info));
 		const int h = static_cast<int>(png_get_image_height(png, info));
 		ImageProbeInfo out{geometry.displayWidth(w, h), geometry.displayHeight(w, h), std::nullopt, "PNG"};
@@ -186,13 +223,15 @@ public:
 		const int bitDepth = png_get_bit_depth(png, info);
 
 		ImageDocument doc;
-		doc.geometry.orientation = pngOrientation(png, info);
 		doc.primary.allocate(w, h, (bitDepth == 16) ? PixelFormat::Rgba16 : PixelFormat::Rgba8, hasAlpha);
 
 		std::vector<png_bytep> rows(static_cast<size_t>(h));
 		for (int y = 0; y < h; ++y)
 			rows[y] = doc.primary.scanLine(y);
 		if (!pngReadPixels(png, rows.data())) return std::unexpected("libpng decode error.");
+		// The pixels are complete, so damage after them costs only the chunks there.
+		if (!pngReadEnd(png, info)) doc.ignored.push_back("damaged data after the image");
+		doc.geometry.orientation = pngOrientation(png, info);
 
 		png_charp iccName = nullptr;
 		int compType = 0;
