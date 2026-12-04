@@ -256,6 +256,39 @@ private slots:
 		}
 		renderAndCheckRed(m_renderer, *dec, displayP3);
 	}
+
+	void testWebpColorSpaceRoundTrip_data()
+	{
+		QTest::addColumn<bool>("displayP3");
+		QTest::addColumn<bool>("withAlpha");
+		QTest::newRow("WebP_Lossless_sRGB_Alpha") << false << true;
+		QTest::newRow("WebP_Lossless_DisplayP3") << true << false;
+	}
+
+	void testWebpColorSpaceRoundTrip()
+	{
+		QFETCH(bool, displayP3);
+		QFETCH(bool, withAlpha);
+		QVERIFY(ImageCodec::isFormatWritable(ExportFormat::Webp));
+
+		const ImageDocument src = makeSolidRedDoc(displayP3, withAlpha, 128);
+		const QString path = m_tmpDir.filePath(QStringLiteral("%1.webp").arg(QTest::currentDataTag()));
+		ExportSettings cfg{};
+		cfg.webpLossless = true;
+
+		const auto enc = ImageCodec::encode(path, src, ExportFormat::Webp, cfg);
+		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
+
+		const auto dec = ImageCodec::decode(path);
+		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
+		QCOMPARE(dec->color.primaries, displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
+		const uint8_t * px = dec->primary.constScanLine(kH / 2) + (kW / 2) * 4;
+		QCOMPARE(px[0], static_cast<uint8_t>(255));
+		QCOMPARE(px[1], static_cast<uint8_t>(0));
+		QCOMPARE(px[2], static_cast<uint8_t>(0));
+		QCOMPARE(px[3], static_cast<uint8_t>(withAlpha ? 128 : 255));
+		renderAndCheckRed(m_renderer, *dec, displayP3);
+	}
 };
 
 QTEST_GUILESS_MAIN(TestCodecRoundtrip)

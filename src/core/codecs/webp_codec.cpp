@@ -2,6 +2,8 @@
 
 #include <webp/decode.h>
 #include <webp/demux.h>
+#include <webp/encode.h>
+#include <webp/mux.h>
 
 #include <algorithm>
 #include <memory>
@@ -16,6 +18,8 @@ namespace
 class WebpCodec final : public FormatCodec
 {
 public:
+	bool supportsEncode() const noexcept override { return true; }
+
 	std::expected<ImageProbeInfo, std::string> probe(std::span<const uint8_t> bytes,
 	                                                 const QString & /*path*/) const override
 	{
@@ -59,6 +63,51 @@ public:
 
 		if (maxDimension > 0) doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
 		return doc;
+	}
+
+	std::expected<void, std::string> encode(const QString & dstPath, const ImageDocument & doc,
+	                                        const ExportSettings & settings,
+	                                        const PreparedMetadata & meta) const override
+	{
+		const ImageBuffer src = doc.primary.convertToRgba8();
+		uint8_t * webpOut = nullptr;
+		size_t webpSize = 0;
+
+		if (settings.webpLossless)
+		{
+			webpSize = WebPEncodeLosslessRGBA(src.rawData(), src.width, src.height, src.strideBytes, &webpOut);
+		}
+		else
+		{
+			const float q = static_cast<float>(std::clamp(settings.webpQuality, 1, 100));
+			webpSize = WebPEncodeRGBA(src.rawData(), src.width, src.height, src.strideBytes, q, &webpOut);
+		}
+		if (!webpOut || webpSize == 0) return std::unexpected("WebPEncode failed.");
+
+		std::vector<uint8_t> finalBytes(webpOut, webpOut + webpSize);
+		WebPFree(webpOut);
+
+		if (!settings.stripIcc && !doc.color.iccProfile.empty())
+		{
+			WebPData imgData{finalBytes.data(), finalBytes.size()};
+			std::unique_ptr<WebPMux, decltype(&WebPMuxDelete)> mux(WebPMuxCreate(&imgData, 1), WebPMuxDelete);
+			if (mux)
+			{
+				WebPData iccData{doc.color.iccProfile.data(), doc.color.iccProfile.size()};
+				WebPMuxSetChunk(mux.get(), "ICCP", &iccData, 1);
+				WebPData assembled{};
+				if (WebPMuxAssemble(mux.get(), &assembled) == WEBP_MUX_OK)
+				{
+					finalBytes.assign(assembled.bytes, assembled.bytes + assembled.size);
+					WebPDataClear(&assembled);
+				}
+			}
+		}
+
+		auto wr = writeWholeFile(dstPath, finalBytes);
+		if (!wr) return wr;
+		writeExiv2MetadataToFile(dstPath, meta);
+		return {};
 	}
 };
 
