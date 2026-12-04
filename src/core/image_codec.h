@@ -1,5 +1,6 @@
 #pragma once
 
+#include "export_settings.h"
 #include "image_buffer.h"
 
 #include <QString>
@@ -23,6 +24,14 @@ struct ImageProbeInfo
 	std::string formatName;
 };
 
+/// Optional metadata source used when encoding an edited image so EXIF/XMP/IPTC are preserved
+/// without disturbing format-specific Gain Map boxes (JXL `jhgm`, JPEG MPF, AVIF `tmap`).
+struct EncodeMetadataOptions
+{
+	QString sourcePath; ///< Original file path to copy EXIF/IPTC/XMP from (empty = none).
+	bool stripExif = false;
+};
+
 /// Universal native image codec registry (libjxl, libjpeg, libavif, libheif, libpng, libwebp + SVG).
 /// Operates directly on ImageBuffer / ImageDocument with zero QImage round-tripping.
 class ImageCodec
@@ -37,11 +46,26 @@ public:
 	[[nodiscard]] static std::expected<ImageDocument, std::string> decode(const QString & path, int maxDimension = 0,
 	                                                                      bool decodeGainMap = false);
 
+	/// Encodes @p doc to @p dstPath using the native encoder for @p format.
+	/// Preserves embedded ICC profiles, EXIF/XMP metadata, and (for JPEG, JXL, AVIF) ISO 21496-1 Gain Maps.
+	[[nodiscard]] static std::expected<void, std::string> encode(const QString & dstPath, const ImageDocument & doc,
+	                                                             ExportFormat format, const ExportSettings & settings,
+	                                                             const EncodeMetadataOptions & metaOpts = {});
+
+	/// Returns true when @p format preserves ISO 21496-1 Gain Maps natively (JPEG, JXL, AVIF).
+	[[nodiscard]] static bool formatPreservesGainMap(ExportFormat format) noexcept;
+
+	/// Returns true when Clona has a native encoder compiled in for @p format.
+	[[nodiscard]] static bool isFormatWritable(ExportFormat format) noexcept;
+
 	/// List of lowercase file extensions supported by Clona's native decoders.
 	[[nodiscard]] static const QStringList & supportedReadExtensions();
 
 	/// QFileDialog filter string for opening supported image files.
 	[[nodiscard]] static QString openFileDialogFilter();
+
+	/// QFileDialog filter string for saving supported image files.
+	[[nodiscard]] static QString saveFileDialogFilter();
 };
 
 } // namespace clona

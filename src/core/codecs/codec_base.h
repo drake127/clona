@@ -14,12 +14,27 @@
 namespace clona::codecs
 {
 
+/// Prepared EXIF/IPTC/XMP metadata ready for embedding into any output format.
+struct PreparedMetadata
+{
+	Exiv2::ExifData exif;
+	Exiv2::IptcData iptc;
+	Exiv2::XmpData xmp;
+	bool valid = false;
+
+	[[nodiscard]] std::vector<uint8_t> encodeExifBlob() const;
+	[[nodiscard]] std::vector<uint8_t> encodeXmpBlob() const;
+};
+
 /// Abstract base class for native format codecs (JXL, JPEG, AVIF, HEIF, PNG, WebP, SVG).
-/// Centralizes common file I/O, ICC description, and Exiv2 metadata helpers.
+/// Centralizes common file I/O, alpha stripping, ICC description, and Exiv2 metadata helpers.
 class FormatCodec
 {
 public:
 	virtual ~FormatCodec() = default;
+
+	[[nodiscard]] virtual bool supportsEncode() const noexcept { return false; }
+	[[nodiscard]] virtual bool preservesGainMap() const noexcept { return false; }
 
 	[[nodiscard]] virtual std::expected<ImageProbeInfo, std::string> probe(std::span<const uint8_t> bytes,
 	                                                                       const QString & path) const = 0;
@@ -27,11 +42,31 @@ public:
 	[[nodiscard]] virtual std::expected<ImageDocument, std::string>
 	decode(std::span<const uint8_t> bytes, const QString & path, int maxDimension, bool decodeGainMap) const = 0;
 
+	[[nodiscard]] virtual std::expected<void, std::string> encode(const QString & /*dstPath*/,
+	                                                              const ImageDocument & /*doc*/,
+	                                                              const ExportSettings & /*settings*/,
+	                                                              const PreparedMetadata & /*meta*/) const
+	{
+		return std::unexpected("Encoding is not supported for this format.");
+	}
+
 	// --- Shared utilities for concrete codec implementations ---
 
 	[[nodiscard]] static std::expected<std::vector<uint8_t>, std::string> readWholeFile(const QString & path);
+	[[nodiscard]] static std::expected<void, std::string> writeWholeFile(const QString & path,
+	                                                                     std::span<const uint8_t> data);
+
+	/// Strips alpha from Rgba8 -> tight RGB8 buffer (3 bytes/px).
+	[[nodiscard]] static std::vector<uint8_t> stripAlphaToRgb8(const ImageBuffer & rgba8);
+
+	/// Strips alpha from 16-bit 4-channel (Rgba16 or Rgba16F) -> tight 3-channel buffer (6 bytes/px).
+	[[nodiscard]] static std::vector<uint8_t> stripAlphaToRgb16(const ImageBuffer & rgba16);
 
 	static void populateColorDescription(ColorInfo & color);
+
+	[[nodiscard]] static PreparedMetadata prepareMetadata(const EncodeMetadataOptions & opts, int outW, int outH,
+	                                                      bool stripGContainer);
+	static void writeExiv2MetadataToFile(const QString & path, const PreparedMetadata & meta);
 
 	/// Fast zero-Exiv2 EXIF Orientation (tag 0x0112) reader from JPEG APP1 segment.
 	[[nodiscard]] static int readJpegExifOrientationFast(std::span<const uint8_t> bytes);

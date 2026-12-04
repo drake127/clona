@@ -31,6 +31,39 @@ std::optional<float> readXmpFloat(const Exiv2::XmpData & xmp, const char * key)
 
 } // namespace
 
+std::vector<uint8_t> PreparedMetadata::encodeExifBlob() const
+{
+	if (exif.empty()) return {};
+	try
+	{
+		Exiv2::Blob blob;
+		Exiv2::ExifData copy = exif;
+		Exiv2::ExifParser::encode(blob, Exiv2::littleEndian, copy);
+		return blob;
+	}
+	catch (...)
+	{
+		return {};
+	}
+}
+
+std::vector<uint8_t> PreparedMetadata::encodeXmpBlob() const
+{
+	if (xmp.empty()) return {};
+	try
+	{
+		std::string pkt;
+		if (Exiv2::XmpParser::encode(pkt, xmp) == 0 && !pkt.empty())
+		{
+			return std::vector<uint8_t>(pkt.begin(), pkt.end());
+		}
+	}
+	catch (...)
+	{
+	}
+	return {};
+}
+
 std::expected<std::vector<uint8_t>, std::string> FormatCodec::readWholeFile(const QString & path)
 {
 	QFile f(path);
@@ -43,6 +76,56 @@ std::expected<std::vector<uint8_t>, std::string> FormatCodec::readWholeFile(cons
 		return std::unexpected("Failed to read file: " + path.toStdString());
 	}
 	return buf;
+}
+
+std::expected<void, std::string> FormatCodec::writeWholeFile(const QString & path, std::span<const uint8_t> data)
+{
+	QFile f(path);
+	if (!f.open(QIODevice::WriteOnly))
+	{
+		return std::unexpected("Failed to open output file for writing: " + path.toStdString());
+	}
+	if (f.write(reinterpret_cast<const char *>(data.data()), static_cast<qint64>(data.size())) !=
+	    static_cast<qint64>(data.size()))
+	{
+		return std::unexpected("Failed to write output file: " + path.toStdString());
+	}
+	f.close();
+	return {};
+}
+
+std::vector<uint8_t> FormatCodec::stripAlphaToRgb8(const ImageBuffer & rgba8)
+{
+	std::vector<uint8_t> out(static_cast<size_t>(rgba8.width) * static_cast<size_t>(rgba8.height) * 3);
+	for (int y = 0; y < rgba8.height; ++y)
+	{
+		const uint8_t * s = rgba8.constScanLine(y);
+		uint8_t * d = out.data() + static_cast<size_t>(y) * rgba8.width * 3;
+		for (int x = 0; x < rgba8.width; ++x)
+		{
+			d[x * 3 + 0] = s[x * 4 + 0];
+			d[x * 3 + 1] = s[x * 4 + 1];
+			d[x * 3 + 2] = s[x * 4 + 2];
+		}
+	}
+	return out;
+}
+
+std::vector<uint8_t> FormatCodec::stripAlphaToRgb16(const ImageBuffer & rgba16)
+{
+	std::vector<uint8_t> out(static_cast<size_t>(rgba16.width) * static_cast<size_t>(rgba16.height) * 6);
+	for (int y = 0; y < rgba16.height; ++y)
+	{
+		const auto * s = reinterpret_cast<const uint16_t *>(rgba16.constScanLine(y));
+		auto * d = reinterpret_cast<uint16_t *>(out.data() + static_cast<size_t>(y) * rgba16.width * 6);
+		for (int x = 0; x < rgba16.width; ++x)
+		{
+			d[x * 3 + 0] = s[x * 4 + 0];
+			d[x * 3 + 1] = s[x * 4 + 1];
+			d[x * 3 + 2] = s[x * 4 + 2];
+		}
+	}
+	return out;
 }
 
 void FormatCodec::populateColorDescription(ColorInfo & color)
@@ -68,6 +151,75 @@ void FormatCodec::populateColorDescription(ColorInfo & color)
 			color.description = color.isLinear ? "sRGB (Linear)" : "sRGB";
 			break;
 		}
+	}
+}
+
+PreparedMetadata FormatCodec::prepareMetadata(const EncodeMetadataOptions & opts, int outW, int outH,
+                                              bool stripGContainer)
+{
+	PreparedMetadata out;
+	if (opts.stripExif || opts.sourcePath.isEmpty()) return out;
+	try
+	{
+		auto src = Exiv2::ImageFactory::open(opts.sourcePath.toStdString());
+		if (!src) return out;
+		src->readMetadata();
+		out.exif = src->exifData();
+		out.iptc = src->iptcData();
+		out.xmp = src->xmpData();
+		out.valid = true;
+
+		if (!out.exif.empty())
+		{
+			out.exif["Exif.Image.Orientation"] = static_cast<uint16_t>(1);
+			out.exif["Exif.Photo.PixelXDimension"] = static_cast<uint32_t>(outW);
+			out.exif["Exif.Photo.PixelYDimension"] = static_cast<uint32_t>(outH);
+			if (auto it = out.exif.findKey(Exiv2::ExifKey("Exif.Image.ImageWidth")); it != out.exif.end())
+			{
+				out.exif["Exif.Image.ImageWidth"] = static_cast<uint32_t>(outW);
+			}
+			if (auto it = out.exif.findKey(Exiv2::ExifKey("Exif.Image.ImageLength")); it != out.exif.end())
+			{
+				out.exif["Exif.Image.ImageLength"] = static_cast<uint32_t>(outH);
+			}
+		}
+		if (stripGContainer && !out.xmp.empty())
+		{
+			for (auto it = out.xmp.begin(); it != out.xmp.end();)
+			{
+				const std::string k = it->key();
+				if (k.find("Xmp.Container.") == 0 || k.find("Xmp.GContainer.") == 0 || k.find("Xmp.hdrgm.") == 0)
+				{
+					it = out.xmp.erase(it);
+				}
+				else
+				{
+					++it;
+				}
+			}
+		}
+	}
+	catch (...)
+	{
+	}
+	return out;
+}
+
+void FormatCodec::writeExiv2MetadataToFile(const QString & path, const PreparedMetadata & meta)
+{
+	if (!meta.valid) return;
+	try
+	{
+		auto img = Exiv2::ImageFactory::open(path.toStdString());
+		if (!img) return;
+		img->readMetadata();
+		if (!meta.exif.empty()) img->setExifData(meta.exif);
+		if (!meta.iptc.empty()) img->setIptcData(meta.iptc);
+		if (!meta.xmp.empty()) img->setXmpData(meta.xmp);
+		img->writeMetadata();
+	}
+	catch (...)
+	{
 	}
 }
 

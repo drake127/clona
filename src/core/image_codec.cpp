@@ -67,6 +67,28 @@ const FormatCodec * codecForBytes(std::span<const uint8_t> head, const QString &
 	return nullptr;
 }
 
+const FormatCodec * codecForExportFormat(ExportFormat format) noexcept
+{
+	switch (format)
+	{
+	case ExportFormat::Jxl:
+		return &codecs::jxlCodec();
+	case ExportFormat::Jpeg:
+		return &codecs::jpegCodec();
+	case ExportFormat::Avif:
+		return &codecs::avifCodec();
+	case ExportFormat::Heic:
+		return &codecs::heifCodec();
+	case ExportFormat::Png:
+		return &codecs::pngCodec();
+	case ExportFormat::Webp:
+		return &codecs::webpCodec();
+	case ExportFormat::SameAsSource:
+		return nullptr;
+	}
+	return nullptr;
+}
+
 bool isSvgPath(const QString & path)
 {
 	return path.endsWith(QStringLiteral(".svg"), Qt::CaseInsensitive) ||
@@ -97,6 +119,33 @@ std::expected<ImageDocument, std::string> ImageCodec::decode(const QString & pat
 	return codec->decode(*bytesRes, path, maxDimension, decodeGainMap);
 }
 
+std::expected<void, std::string> ImageCodec::encode(const QString & dstPath, const ImageDocument & doc,
+                                                    ExportFormat format, const ExportSettings & settings,
+                                                    const EncodeMetadataOptions & metaOpts)
+{
+	if (doc.primary.isEmpty()) return std::unexpected("Cannot encode empty image.");
+	const FormatCodec * codec = codecForExportFormat(format);
+	if (!codec) return std::unexpected("Unsupported export format.");
+
+	const bool stripGContainer = (format != ExportFormat::Jpeg);
+	const codecs::PreparedMetadata meta =
+	    FormatCodec::prepareMetadata(metaOpts, doc.primary.width, doc.primary.height, stripGContainer);
+	return codec->encode(dstPath, doc, settings, meta);
+}
+
+bool ImageCodec::formatPreservesGainMap(ExportFormat format) noexcept
+{
+	const FormatCodec * codec = codecForExportFormat(format);
+	return codec && codec->preservesGainMap();
+}
+
+bool ImageCodec::isFormatWritable(ExportFormat format) noexcept
+{
+	if (format == ExportFormat::SameAsSource) return true;
+	const FormatCodec * codec = codecForExportFormat(format);
+	return codec && codec->supportsEncode();
+}
+
 const QStringList & ImageCodec::supportedReadExtensions()
 {
 	static const QStringList kExts = {
@@ -112,6 +161,13 @@ QString ImageCodec::openFileDialogFilter()
 	return QStringLiteral("Images (*.jxl *.jpg *.jpeg *.avif *.heic *.heif *.hif *.png *.webp *.svg *.svgz);;"
 	                      "JPEG XL (*.jxl);;JPEG (*.jpg *.jpeg);;AVIF (*.avif);;HEIC (*.heic *.heif *.hif);;"
 	                      "PNG (*.png);;WebP (*.webp);;SVG (*.svg *.svgz);;All Files (*)");
+}
+
+QString ImageCodec::saveFileDialogFilter()
+{
+	return QStringLiteral("Images (*.jxl *.jpg *.jpeg *.avif *.heic *.heif *.png *.webp);;"
+	                      "JPEG XL (*.jxl);;JPEG (*.jpg *.jpeg);;AVIF (*.avif);;HEIC (*.heic *.heif);;"
+	                      "PNG (*.png);;WebP (*.webp);;All Files (*)");
 }
 
 } // namespace clona
