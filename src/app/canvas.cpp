@@ -44,6 +44,7 @@ Canvas::~Canvas()
 	for (auto & [path, item] : m_items)
 	{
 		m_renderer.destroyTexture(item.gpuTex);
+		m_renderer.destroyTexture(item.gainMapTex);
 	}
 	m_items.clear();
 	m_renderer.shutdown();
@@ -141,7 +142,7 @@ void Canvas::setUltraHdrEnabled(bool enabled)
 	if (m_ultraHdrEnabled == enabled) return;
 	m_ultraHdrEnabled = enabled;
 	emit ultraHdrChanged(m_ultraHdrEnabled);
-	syncVisibleItems();
+	emit statusChanged();
 	scheduleRender();
 }
 
@@ -420,9 +421,18 @@ void Canvas::renderFrame()
 				item.pendingImage = {};
 			}
 		}
+		if (item.gainMapTexDirty && !item.pendingGainMap.isEmpty())
+		{
+			if (m_renderer.uploadTexture(item.pendingGainMap, item.gainMapTex))
+			{
+				item.gainMapTexDirty = false;
+				item.pendingGainMap = {};
+			}
+		}
 		const float scale = item.effectiveScale(cell.rect, oneToOne, zoom);
+		const bool applyGm = (m_ultraHdrEnabled && item.maxDimBucket == 0);
 		if (auto td = item.buildTileDraw(cell.rect, reqW, reqH, oneToOne, zoom, pan, useNearestUpscale(scale),
-		                                 cell.isActive && m_layout.cells.size() > 1, pad))
+		                                 cell.isActive && m_layout.cells.size() > 1, pad, applyGm))
 		{
 			draws.push_back(*td);
 		}
@@ -676,6 +686,7 @@ void Canvas::deleteActiveFile(bool permanent)
 	if (auto it = m_items.find(path); it != m_items.end())
 	{
 		m_renderer.destroyTexture(it->second.gpuTex);
+		m_renderer.destroyTexture(it->second.gainMapTex);
 		m_items.erase(it);
 	}
 	m_files.erase(m_files.begin() + m_index);
@@ -709,7 +720,7 @@ void Canvas::syncVisibleItems()
 	m_scrollTarget = std::clamp(m_scrollTarget, 0.0f, m_layout.maxScrollY);
 
 	const int targetDim = desiredMaxDimBucket();
-	const bool useUltraHdr = (m_ultraHdrEnabled && targetDim == 0);
+	const bool useUltraHdr = (targetDim == 0);
 	std::unordered_set<QString, QStringHash> needed;
 	needed.reserve(m_layout.cells.size());
 	for (const LayoutCell & cell : m_layout.cells)
@@ -720,13 +731,14 @@ void Canvas::syncVisibleItems()
 		}
 	}
 
-	// Evict VRAM textures for photos that scrolled out of view or need a different resolution/HDR mode.
+	// Evict VRAM textures for photos that scrolled out of view.
+	// Keep textures whose resolution bucket changed until the new decode completes (eliminates black flash).
 	for (auto it = m_items.begin(); it != m_items.end();)
 	{
-		if (!needed.contains(it->first) || it->second.maxDimBucket != targetDim ||
-		    it->second.ultraHdrApplied != useUltraHdr)
+		if (!needed.contains(it->first))
 		{
 			m_renderer.destroyTexture(it->second.gpuTex);
+			m_renderer.destroyTexture(it->second.gainMapTex);
 			it = m_items.erase(it);
 		}
 		else
@@ -740,7 +752,11 @@ void Canvas::syncVisibleItems()
 	{
 		if (cell.fileIndex < 0 || cell.fileIndex >= static_cast<int>(m_files.size())) continue;
 		const QString & path = m_files[cell.fileIndex];
-		if (m_items.contains(path)) continue; // Already in VRAM or loading!
+		if (auto it = m_items.find(path);
+		    it != m_items.end() && it->second.maxDimBucket == targetDim && it->second.ultraHdrApplied == useUltraHdr)
+		{
+			continue; // Already in VRAM or loading for this exact mode!
+		}
 
 		PhotoItem & item = m_items[path];
 		item.filePath = path;
@@ -753,8 +769,8 @@ void Canvas::syncVisibleItems()
 			continue;
 		}
 
-		item.loading = true;
-		item.sourceCS = QStringLiteral("Loading...");
+		item.loading = !static_cast<bool>(item.gpuTex);
+		if (item.loading) item.sourceCS = QStringLiteral("Loading...");
 		const int prio = cell.isActive ? 20 : 10;
 		m_cache.requestAsync(path, targetDim, useUltraHdr, prio,
 		                     [self](const QString & p, int dim, bool hdr, auto res)
@@ -815,7 +831,7 @@ void Canvas::prefetchNeighbors()
 	if (n <= 1 || m_layout.cells.empty()) return;
 
 	const int targetDim = desiredMaxDimBucket();
-	const bool useUltraHdr = (m_ultraHdrEnabled && targetDim == 0);
+	const bool useUltraHdr = (targetDim == 0);
 	if (m_viewMode == ViewMode::Browse)
 	{
 		// Prefetch the next grid page of lightweight previews so paging is instantaneous.
@@ -914,7 +930,7 @@ QString Canvas::currentStatusText() const
 		    .arg(m_files.size())
 		    .arg(fname)
 		    .arg(m_layout.cols)
-		    .arg(item.sourceCS)
+		    .arg(item.displayColorSpace(m_ultraHdrEnabled))
 		    .arg(outMode)
 		    .arg(gamutTag);
 	}
@@ -940,7 +956,7 @@ QString Canvas::currentStatusText() const
 	    .arg(fname)
 	    .arg(item.imgWidth)
 	    .arg(item.imgHeight)
-	    .arg(item.sourceCS)
+	    .arg(item.displayColorSpace(m_ultraHdrEnabled))
 	    .arg(pct)
 	    .arg(upName)
 	    .arg(downName)
