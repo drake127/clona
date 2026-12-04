@@ -41,5 +41,6 @@ target_link_libraries(test_display_viewing PRIVATE
     clona_core
     Qt6::Test
     PkgConfig::LIBJPEG
+    PkgConfig::LIBPNG
 )
 add_test(NAME display_viewing COMMAND test_display_viewing)

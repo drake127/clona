@@ -1,23 +1,30 @@
 #include "image_buffer.h"
 #include "image_codec.h"
+#include "test_helpers.h"
 #include "vulkan_renderer.h"
 
 #include <QByteArray>
+#include <QFile>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
+
+#include <png.h>
 
 #include <csetjmp>
 #include <cstdio>
 #include <jpeglib.h>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace
 {
 
 using namespace clona;
+using namespace clona::test_helpers;
 
 /// Builds a minimal little-endian TIFF EXIF APP1 payload carrying only Tag 0x0112 (Orientation).
 std::vector<uint8_t> buildExifOrientationApp1(uint16_t orientation)
@@ -221,6 +228,150 @@ private slots:
 		checkQuadrant(3 * kW / 4, kH / 4, 0, 255, 0, "TopRight");
 		checkQuadrant(kW / 4, 3 * kH / 4, 0, 0, 255, "BottomLeft");
 		checkQuadrant(3 * kW / 4, 3 * kH / 4, 255, 255, 255, "BottomRight");
+	}
+
+	void testGamutAndHdrOverlay()
+	{
+		// 4 linear FP16 scRGB patches (64x16):
+		// 0: In-gamut sRGB mid-green (0.1, 0.6, 0.1)     -> dimmed neutral gray
+		// 1: Pure sRGB white (1.0, 1.0, 1.0)             -> dimmed neutral gray (NO false HDR amber!)
+		// 2: Out-of-sRGB Display P3 red (1.22, -0.04, -0.02) -> Wait: >1.003 triggers amber;
+		//    use out-of-sRGB P3 green (-0.15, 0.70, -0.05)   -> magenta!
+		// 3: HDR peak (2.5, 2.5, 2.5)                    -> amber (1.0, 0.65, 0.0)
+		constexpr int kPS = 16;
+		constexpr int kW = kPS * 4;
+		constexpr int kH = kPS;
+		constexpr std::array<std::array<float, 4>, 4> kLinPatches = {{
+		    {0.10f, 0.60f, 0.10f, 1.0f},
+		    {1.00f, 1.00f, 1.00f, 1.0f},
+		    {-0.15f, 0.70f, -0.05f, 1.0f},
+		    {2.50f, 2.50f, 2.50f, 1.0f},
+		}};
+
+		ImageBuffer src;
+		src.allocate(kW, kH, PixelFormat::Rgba16F, false);
+		std::vector<float> rowFlt(static_cast<size_t>(kW) * 4);
+		for (int p = 0; p < 4; ++p)
+		{
+			for (int x = 0; x < kPS; ++x)
+			{
+				std::memcpy(rowFlt.data() + (p * kPS + x) * 4, kLinPatches[p].data(), sizeof(float) * 4);
+			}
+		}
+		for (int y = 0; y < kH; ++y)
+		{
+			qFloatToFloat16(reinterpret_cast<qfloat16 *>(src.scanLine(y)), rowFlt.data(),
+			                static_cast<qsizetype>(rowFlt.size()));
+		}
+
+		GpuTexture tex;
+		QVERIFY(m_renderer.uploadTexture(src, tex));
+		TileDraw tile{};
+		tile.texture = &tex;
+		tile.srcIsLinear = true;
+		tile.srcPrimaries = ColorPrimaries::Bt709;
+		tile.hdrPeakScale = 3.0f;
+
+		ImageBuffer out;
+		QVERIFY(m_renderer.renderToScRgbFp16(tile, out, 4.0f, true));
+		m_renderer.destroyTexture(tex);
+
+		// Patch 0 (in-gamut sRGB): neutral dimmed gray (R == G == B < 0.3)
+		const auto p0 = readFp16Pixel(out, 0 * kPS + kPS / 2, kPS / 2);
+		QVERIFY2(std::abs(p0[0] - p0[1]) < 0.005f && std::abs(p0[1] - p0[2]) < 0.005f,
+		         "In-gamut sRGB pixel was not dimmed to neutral gray");
+		QVERIFY2(p0[0] > 0.05f && p0[0] < 0.25f, "In-gamut sRGB dimmed luma out of expected range");
+
+		// Patch 1 (pure sRGB white 1.0): must stay dimmed neutral gray (0.25), NOT false HDR amber!
+		const auto p1 = readFp16Pixel(out, 1 * kPS + kPS / 2, kPS / 2);
+		QVERIFY2(std::abs(p1[0] - 0.25f) < 0.01f && std::abs(p1[1] - 0.25f) < 0.01f && std::abs(p1[2] - 0.25f) < 0.01f,
+		         "Pure sRGB white triggered false HDR/gamut highlight in Gamut Overlay");
+
+		// Patch 2 (out-of-sRGB wide gamut): magenta highlight (high R & B, low G)
+		const auto p2 = readFp16Pixel(out, 2 * kPS + kPS / 2, kPS / 2);
+		QVERIFY2(p2[0] > 0.80f && p2[2] > 0.55f && p2[1] < 0.20f,
+		         "Out-of-sRGB wide-gamut pixel was not highlighted magenta");
+
+		// Patch 3 (HDR > 1.0): amber highlight (1.0, 0.65, 0.0)
+		const auto p3 = readFp16Pixel(out, 3 * kPS + kPS / 2, kPS / 2);
+		QVERIFY2(std::abs(p3[0] - 1.0f) < 0.02f && std::abs(p3[1] - 0.65f) < 0.02f && p3[2] < 0.02f,
+		         "HDR peak > 1.0 was not highlighted amber");
+	}
+
+	void testSvgMinimumRasterSize()
+	{
+		const QString path = m_tmpDir.filePath(QStringLiteral("tiny.svg"));
+		const QByteArray svg =
+		    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\">"
+		    "<rect width=\"16\" height=\"16\" fill=\"#ff0000\"/></svg>";
+		QVERIFY(writeBytesFile(path,
+		                       {reinterpret_cast<const uint8_t *>(svg.constData()), static_cast<size_t>(svg.size())}));
+
+		const auto docRes = ImageCodec::decode(path);
+		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
+		QVERIFY2(docRes->primary.width >= 256 && docRes->primary.height >= 256,
+		         "Small SVG was not rasterized to at least 256x256");
+	}
+
+	void testPngEdgeCases()
+	{
+		// 1x1 grayscale 8-bit PNG -> decoded cleanly as Rgba8 with neutral gray.
+		const QString path = m_tmpDir.filePath(QStringLiteral("gray_1x1.png"));
+		FILE * fp = std::fopen(path.toStdString().c_str(), "wb");
+		QVERIFY(fp != nullptr);
+		png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+		png_infop info = png_create_info_struct(png);
+		png_init_io(png, fp);
+		png_set_IHDR(png, info, 1, 1, 8, PNG_COLOR_TYPE_GRAY, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT,
+		             PNG_FILTER_TYPE_DEFAULT);
+		png_write_info(png, info);
+		uint8_t px = 128;
+		png_write_row(png, &px);
+		png_write_end(png, info);
+		png_destroy_write_struct(&png, &info);
+		std::fclose(fp);
+
+		const auto docRes = ImageCodec::decode(path);
+		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
+		QCOMPARE(docRes->primary.width, 1);
+		QCOMPARE(docRes->primary.height, 1);
+		const uint8_t * outPx = docRes->primary.constScanLine(0);
+		QCOMPARE(outPx[0], static_cast<uint8_t>(128));
+		QCOMPARE(outPx[1], static_cast<uint8_t>(128));
+		QCOMPARE(outPx[2], static_cast<uint8_t>(128));
+		QCOMPARE(outPx[3], static_cast<uint8_t>(255));
+	}
+
+	void testCorruptFilesRejectedCleanly_data()
+	{
+		QTest::addColumn<QString>("filename");
+		QTest::addColumn<QByteArray>("payload");
+
+		QTest::newRow("truncated_jpg") << QStringLiteral("bad.jpg") << QByteArray("\xFF\xD8\xFF\xE0\x00\x10JFIF", 10);
+		QTest::newRow("truncated_png") << QStringLiteral("bad.png")
+		                               << QByteArray("\x89PNG\r\n\x1A\n\x00\x00\x00\x0DIHDR", 16);
+		QTest::newRow("truncated_jxl") << QStringLiteral("bad.jxl") << QByteArray("\xFF\x0A", 2);
+		QTest::newRow("garbage_avif") << QStringLiteral("bad.avif") << QByteArray("not an avif file at all");
+		QTest::newRow("garbage_webp") << QStringLiteral("bad.webp") << QByteArray("RIFF\x08\x00\x00\x00WEBPVP8 ", 16);
+		QTest::newRow("empty_file") << QStringLiteral("empty.png") << QByteArray();
+	}
+
+	void testCorruptFilesRejectedCleanly()
+	{
+		QFETCH(QString, filename);
+		QFETCH(QByteArray, payload);
+
+		const QString path = m_tmpDir.filePath(filename);
+		QFile f(path);
+		QVERIFY(f.open(QIODevice::WriteOnly));
+		if (!payload.isEmpty()) f.write(payload);
+		f.close();
+
+		const auto probeRes = ImageCodec::probe(path);
+		QVERIFY2(!probeRes.has_value(), "probe() unexpectedly succeeded on corrupt file");
+
+		const auto decodeRes = ImageCodec::decode(path);
+		QVERIFY2(!decodeRes.has_value(), "decode() unexpectedly succeeded on corrupt file");
 	}
 };
 
