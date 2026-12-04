@@ -11,6 +11,19 @@ namespace clona::codecs
 namespace
 {
 
+// Exiv2 initializes the XMP Toolkit lazily and unsynchronized on first use, which would happen concurrently
+// from decode workers, and frees the namespaces it registers for unknown XMP schemas only in terminate().
+// Initialize it during static initialization, before any thread exists, and terminate it after main().
+struct XmpParserSession
+{
+	XmpParserSession() { Exiv2::XmpParser::initialize(); }
+	~XmpParserSession() { Exiv2::XmpParser::terminate(); }
+	XmpParserSession(const XmpParserSession &) = delete;
+	XmpParserSession & operator=(const XmpParserSession &) = delete;
+};
+
+const XmpParserSession xmpParserSession;
+
 std::optional<float> readXmpFloat(const Exiv2::XmpData & xmp, const char * key)
 {
 	try
