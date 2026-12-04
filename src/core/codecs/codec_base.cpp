@@ -262,7 +262,7 @@ int FormatCodec::readJpegExifOrientationFast(std::span<const uint8_t> bytes)
 					             (uint32_t(tiff[o + 1]) << 8) | tiff[o]);
 				};
 				const uint32_t ifd0 = r32(4);
-				if (ifd0 + 2 <= tiff.size())
+				if (ifd0 <= tiff.size() - 2)
 				{
 					const uint16_t n = r16(ifd0);
 					for (uint16_t i = 0; i < n; ++i)
