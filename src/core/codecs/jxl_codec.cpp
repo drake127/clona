@@ -9,7 +9,9 @@
 #include <jxl/thread_parallel_runner_cxx.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <optional>
 #include <vector>
 
 namespace clona::codecs
@@ -75,6 +77,56 @@ std::expected<std::vector<uint8_t>, std::string> drainEncoder(JxlEncoder * enc)
 	return out;
 }
 
+/// @p enc as a parametric description, if it is one Clona can display that way.
+std::optional<ParametricColor> parametricColor(const JxlColorEncoding & enc)
+{
+	if (enc.color_space != JXL_COLOR_SPACE_RGB && enc.color_space != JXL_COLOR_SPACE_GRAY) return std::nullopt;
+	ParametricColor color;
+	// Gray is the same with any primaries of its white point.
+	const bool rgb = (enc.color_space == JXL_COLOR_SPACE_RGB);
+	if (enc.white_point == JXL_WHITE_POINT_D65 && (!rgb || enc.primaries == JXL_PRIMARIES_SRGB))
+		color.primaries = ColorPrimaries::Bt709;
+	else if (enc.white_point == JXL_WHITE_POINT_D65 && enc.primaries == JXL_PRIMARIES_2100)
+		color.primaries = ColorPrimaries::Bt2020;
+	else if (enc.white_point == JXL_WHITE_POINT_D65 && enc.primaries == JXL_PRIMARIES_P3)
+		color.primaries = ColorPrimaries::DisplayP3;
+	else if (enc.white_point == JXL_WHITE_POINT_DCI && enc.primaries == JXL_PRIMARIES_P3)
+		color.primaries = ColorPrimaries::Dci;
+	else
+		return std::nullopt;
+
+	switch (enc.transfer_function)
+	{
+	case JXL_TRANSFER_FUNCTION_709:
+		color.transfer = TransferFunction::Bt709;
+		break;
+	case JXL_TRANSFER_FUNCTION_LINEAR:
+		color.transfer = TransferFunction::Linear;
+		break;
+	case JXL_TRANSFER_FUNCTION_SRGB:
+		color.transfer = TransferFunction::Srgb;
+		break;
+	case JXL_TRANSFER_FUNCTION_PQ:
+		color.transfer = TransferFunction::Pq;
+		break;
+	case JXL_TRANSFER_FUNCTION_HLG:
+		color.transfer = TransferFunction::Hlg;
+		break;
+	case JXL_TRANSFER_FUNCTION_GAMMA:
+		// JxlColorEncoding::gamma is the encoding exponent, e.g. 1/2.2.
+		if (std::abs(enc.gamma - 1.0 / 2.2) < 1e-4)
+			color.transfer = TransferFunction::Gamma22;
+		else if (std::abs(enc.gamma - 1.0 / 2.8) < 1e-4)
+			color.transfer = TransferFunction::Gamma28;
+		else
+			return std::nullopt;
+		break;
+	default:
+		return std::nullopt;
+	}
+	return color;
+}
+
 std::expected<ImageDocument, std::string> decodeJxlBytes(std::span<const uint8_t> bytes, int maxDimension,
                                                          bool decodeGainMap, bool asGray = false)
 {
@@ -133,34 +185,35 @@ std::expected<ImageDocument, std::string> decodeJxlBytes(std::span<const uint8_t
 		}
 		else if (status == JXL_DEC_COLOR_ENCODING)
 		{
-			size_t iccSize = 0;
-			std::vector<uint8_t> icc;
-			if (JxlDecoderGetICCProfileSize(dec.get(), JXL_COLOR_PROFILE_TARGET_DATA, &iccSize) == JXL_DEC_SUCCESS &&
-			    iccSize > 0)
-			{
-				icc.resize(iccSize);
-				if (JxlDecoderGetColorAsICCProfile(dec.get(), JXL_COLOR_PROFILE_TARGET_DATA, icc.data(), iccSize) !=
-				    JXL_DEC_SUCCESS)
-				{
-					icc.clear();
-				}
-			}
+			// The encoded description is exact; the ICC profile libjxl synthesizes from it tone-maps HDR to SDR and
+			// clips linear values above 1.0. Only an image without one has its color in an ICC profile alone.
 			JxlColorEncoding enc{};
-			if (!icc.empty())
+			const bool encoded =
+			    JxlDecoderGetColorAsEncodedProfile(dec.get(), JXL_COLOR_PROFILE_TARGET_DATA, &enc) == JXL_DEC_SUCCESS;
+			if (const std::optional<ParametricColor> parametric = encoded ? parametricColor(enc) : std::nullopt)
 			{
-				doc.color = IccProfile{std::move(icc)};
+				doc.color = *parametric;
 			}
-			else if (JxlDecoderGetColorAsEncodedProfile(dec.get(), JXL_COLOR_PROFILE_TARGET_DATA, &enc) ==
-			         JXL_DEC_SUCCESS)
+			else
 			{
-				ParametricColor parametric;
-				if (enc.primaries == JXL_PRIMARIES_P3)
-					parametric.primaries = ColorPrimaries::DisplayP3;
-				else if (enc.primaries == JXL_PRIMARIES_2100)
-					parametric.primaries = ColorPrimaries::Bt2020;
-				if (enc.transfer_function == JXL_TRANSFER_FUNCTION_LINEAR)
-					parametric.transfer = TransferFunction::Linear;
-				doc.color = parametric;
+				size_t iccSize = 0;
+				std::vector<uint8_t> icc;
+				if (JxlDecoderGetICCProfileSize(dec.get(), JXL_COLOR_PROFILE_TARGET_DATA, &iccSize) ==
+				        JXL_DEC_SUCCESS &&
+				    iccSize > 0)
+				{
+					icc.resize(iccSize);
+					if (JxlDecoderGetColorAsICCProfile(dec.get(), JXL_COLOR_PROFILE_TARGET_DATA, icc.data(), iccSize) !=
+					    JXL_DEC_SUCCESS)
+					{
+						icc.clear();
+					}
+				}
+				if (!icc.empty()) doc.color = IccProfile{std::move(icc)};
+				const bool hdr = encoded && (enc.transfer_function == JXL_TRANSFER_FUNCTION_PQ ||
+				                             enc.transfer_function == JXL_TRANSFER_FUNCTION_HLG);
+				if (hdr)
+					doc.ignored.push_back("HDR range of the color encoding (shown as SDR through its ICC profile)");
 			}
 		}
 		else if (status == JXL_DEC_BOX)

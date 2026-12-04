@@ -569,12 +569,11 @@ private slots:
 		const auto dec = ImageCodec::decode(path);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(dec->primary.format, PixelFormat::Rgba16F);
-		QCOMPARE(estimatePrimaries(dec->color), ColorPrimaries::DisplayP3);
+		QCOMPARE(dec->color, src.color);
 
 		ScopedGpuTex tex{m_renderer, {}};
 		QVERIFY(m_renderer.uploadTexture(dec->primary, tex.tex));
-		// The color the file was written with: the ICC profile libjxl gives on decoding clips the HDR range.
-		TileDraw tile = tileWithColor(tex.tex, src.color);
+		TileDraw tile = tileWithColor(tex.tex, dec->color);
 		tile.hdrPeakScale = 4.0f;
 
 		ImageBuffer scRgb;

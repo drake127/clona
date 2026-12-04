@@ -69,7 +69,9 @@ bool writePng16(const QString & path, int w, int h, const std::vector<uint16_t> 
 	return true;
 }
 
-bool writeJxlUint16(const QString & path, int w, int h, int bitDepth, const std::vector<uint16_t> & rgb16)
+/// Writes a lossless JPEG XL image with @p colorEncoding, sRGB without one.
+bool writeJxlUint16(const QString & path, int w, int h, int bitDepth, const std::vector<uint16_t> & rgb16,
+                    const JxlColorEncoding * colorEncoding = nullptr)
 {
 	auto enc = JxlEncoderMake(nullptr);
 	if (!enc) return false;
@@ -84,7 +86,7 @@ bool writeJxlUint16(const QString & path, int w, int h, int bitDepth, const std:
 
 	JxlColorEncoding ce{};
 	JxlColorEncodingSetToSRGB(&ce, JXL_FALSE);
-	if (JxlEncoderSetColorEncoding(enc.get(), &ce) != JXL_ENC_SUCCESS) return false;
+	if (JxlEncoderSetColorEncoding(enc.get(), colorEncoding ? colorEncoding : &ce) != JXL_ENC_SUCCESS) return false;
 
 	JxlEncoderFrameSettings * opts = JxlEncoderFrameSettingsCreate(enc.get(), nullptr);
 	JxlEncoderSetFrameLossless(opts, JXL_TRUE);
@@ -308,6 +310,91 @@ private slots:
 	}
 
 	/// Verifies native linear FP16 HDR JXL (no Gain Map) preserves >1.0 HDR peaks and wide-gamut primaries.
+	/// Verifies JPEG XL images are described by their encoded color, which carries HDR, and not by the ICC profile
+	/// libjxl synthesizes from it.
+	void testJxlEncodedColor_data()
+	{
+		QTest::addColumn<int>("jxlPrimaries");
+		QTest::addColumn<int>("jxlWhitePoint");
+		QTest::addColumn<int>("jxlTransfer");
+		QTest::addColumn<double>("jxlGamma");
+		QTest::addColumn<bool>("expectIcc");
+		QTest::addColumn<int>("expectedPrimaries");
+		QTest::addColumn<int>("expectedTransfer");
+		QTest::addColumn<QStringList>("expectedIgnored");
+
+		const auto row = [](const char * name, JxlPrimaries prim, JxlWhitePoint wp, JxlTransferFunction tf,
+		                    double gamma, ColorPrimaries expPrim, TransferFunction expTf)
+		{
+			QTest::newRow(name) << static_cast<int>(prim) << static_cast<int>(wp) << static_cast<int>(tf) << gamma
+			                    << false << static_cast<int>(expPrim) << static_cast<int>(expTf) << QStringList{};
+		};
+		row("P3_PQ", JXL_PRIMARIES_P3, JXL_WHITE_POINT_D65, JXL_TRANSFER_FUNCTION_PQ, 0.0, ColorPrimaries::DisplayP3,
+		    TransferFunction::Pq);
+		row("BT2020_HLG", JXL_PRIMARIES_2100, JXL_WHITE_POINT_D65, JXL_TRANSFER_FUNCTION_HLG, 0.0,
+		    ColorPrimaries::Bt2020, TransferFunction::Hlg);
+		row("DCI_PQ", JXL_PRIMARIES_P3, JXL_WHITE_POINT_DCI, JXL_TRANSFER_FUNCTION_PQ, 0.0, ColorPrimaries::Dci,
+		    TransferFunction::Pq);
+		row("sRGB_gamma22", JXL_PRIMARIES_SRGB, JXL_WHITE_POINT_D65, JXL_TRANSFER_FUNCTION_GAMMA, 1.0 / 2.2,
+		    ColorPrimaries::Bt709, TransferFunction::Gamma22);
+		QTest::newRow("custom_PQ") << static_cast<int>(JXL_PRIMARIES_CUSTOM) << static_cast<int>(JXL_WHITE_POINT_D65)
+		                           << static_cast<int>(JXL_TRANSFER_FUNCTION_PQ) << 0.0 << true << 0 << 0
+		                           << QStringList{QStringLiteral(
+		                                  "HDR range of the color encoding (shown as SDR through its ICC profile)")};
+	}
+
+	void testJxlEncodedColor()
+	{
+		QFETCH(int, jxlPrimaries);
+		QFETCH(int, jxlWhitePoint);
+		QFETCH(int, jxlTransfer);
+		QFETCH(double, jxlGamma);
+		QFETCH(bool, expectIcc);
+		QFETCH(int, expectedPrimaries);
+		QFETCH(int, expectedTransfer);
+		QFETCH(QStringList, expectedIgnored);
+
+		JxlColorEncoding ce{};
+		JxlColorEncodingSetToSRGB(&ce, JXL_FALSE);
+		ce.primaries = static_cast<JxlPrimaries>(jxlPrimaries);
+		ce.white_point = static_cast<JxlWhitePoint>(jxlWhitePoint);
+		ce.transfer_function = static_cast<JxlTransferFunction>(jxlTransfer);
+		ce.gamma = jxlGamma;
+		if (ce.primaries == JXL_PRIMARIES_CUSTOM)
+		{
+			// Adobe RGB (1998).
+			ce.primaries_red_xy[0] = 0.64;
+			ce.primaries_red_xy[1] = 0.33;
+			ce.primaries_green_xy[0] = 0.21;
+			ce.primaries_green_xy[1] = 0.71;
+			ce.primaries_blue_xy[0] = 0.15;
+			ce.primaries_blue_xy[1] = 0.06;
+		}
+
+		constexpr int kPS = 8;
+		const std::vector<uint16_t> gray(static_cast<size_t>(kPS) * kPS * 3, 0x8000);
+		const QString path = m_tmpDir.filePath(QStringLiteral("%1.jxl").arg(QTest::currentDataTag()));
+		QVERIFY(writeJxlUint16(path, kPS, kPS, 16, gray, &ce));
+
+		const auto docRes = ImageCodec::decode(path);
+		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
+		if (expectIcc)
+		{
+			QVERIFY(std::holds_alternative<IccProfile>(docRes->color));
+		}
+		else
+		{
+			const auto * parametric = std::get_if<ParametricColor>(&docRes->color);
+			QVERIFY(parametric);
+			QCOMPARE(static_cast<int>(parametric->primaries), expectedPrimaries);
+			QCOMPARE(static_cast<int>(parametric->transfer), expectedTransfer);
+		}
+		QStringList ignored;
+		for (const std::string & feature : docRes->ignored)
+			ignored << QString::fromStdString(feature);
+		QCOMPARE(ignored, expectedIgnored);
+	}
+
 	void testNativeLinearFp16HdrJxl()
 	{
 		constexpr int kPS = 8;
@@ -389,13 +476,12 @@ private slots:
 		const auto docRes = ImageCodec::decode(path);
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(docRes->primary.format, PixelFormat::Rgba16F);
-		QCOMPARE(estimatePrimaries(docRes->color), ColorPrimaries::DisplayP3);
+		const ColorInfo linearP3 = ParametricColor{ColorPrimaries::DisplayP3, TransferFunction::Linear};
+		QCOMPARE(docRes->color, linearP3);
 
 		TexGuard tex{m_renderer, {}};
 		QVERIFY(m_renderer.uploadTexture(docRes->primary, tex.tex));
-		// The color the file was written with: the ICC profile libjxl gives on decoding clips the HDR range.
-		const ColorInfo linearP3 = ParametricColor{ColorPrimaries::DisplayP3, TransferFunction::Linear};
-		TileDraw tile = tileWithColor(tex.tex, linearP3);
+		TileDraw tile = tileWithColor(tex.tex, docRes->color);
 		tile.hdrPeakScale = 4.0f;
 
 		// HDR display (4.0x headroom): exact passthrough of >1.0 peaks and unbounded P3 red.
