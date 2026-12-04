@@ -178,10 +178,17 @@ private slots:
 	{
 		QTest::addColumn<int>("format");
 		QTest::addColumn<int>("orientation");
-		for (int o = 1; o <= 8; ++o)
+		const std::pair<const char *, ExportFormat> formats[] = {
+		    {"JPEG", ExportFormat::Jpeg},
+		    {"JXL", ExportFormat::Jxl},
+		};
+		for (const auto & [name, fmt] : formats)
 		{
-			QTest::newRow(qPrintable(QStringLiteral("JPEG_orient_%1").arg(o)))
-			    << static_cast<int>(ExportFormat::Jpeg) << o;
+			for (int o = 1; o <= 8; ++o)
+			{
+				QTest::newRow(qPrintable(QStringLiteral("%1_orient_%2").arg(QLatin1StringView(name)).arg(o)))
+				    << static_cast<int>(fmt) << o;
+			}
 		}
 	}
 

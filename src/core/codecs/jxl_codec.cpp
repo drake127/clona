@@ -101,6 +101,12 @@ std::expected<ImageDocument, std::string> decodeJxlBytes(std::span<const uint8_t
 	{
 		return std::unexpected("JxlDecoderSubscribeEvents failed.");
 	}
+	// Keep the stored pixels; the orientation from the codestream header is reported as geometry.
+	// (An Exif orientation in a JPEG XL file is ignored by design: the codestream is authoritative.)
+	if (JxlDecoderSetKeepOrientation(dec.get(), JXL_TRUE) != JXL_DEC_SUCCESS)
+	{
+		return std::unexpected("JxlDecoderSetKeepOrientation failed.");
+	}
 
 	JxlDecoderSetInput(dec.get(), bytes.data(), bytes.size());
 	JxlDecoderCloseInput(dec.get());
@@ -122,6 +128,8 @@ std::expected<ImageDocument, std::string> decodeJxlBytes(std::span<const uint8_t
 				return std::unexpected("JxlDecoderGetBasicInfo failed.");
 			}
 			haveInfo = true;
+			doc.geometry.orientation =
+			    orientationFromExif(static_cast<int>(info.orientation)).value_or(Orientation::Normal);
 		}
 		else if (status == JXL_DEC_COLOR_ENCODING)
 		{
@@ -215,7 +223,16 @@ std::expected<ImageDocument, std::string> decodeJxlBytes(std::span<const uint8_t
 			{
 				if (auto gmDoc = decodeJxlBytes(parsed->gainMapCodestream, 0, false, !params->isMultichannel))
 				{
-					doc.gainMap = GainMapData{*params, std::move(gmDoc->primary), {}};
+					// A gain map without an orientation of its own is stored like the primary image.
+					const Orientation gmOrient = gmDoc->geometry.orientation;
+					if (gmOrient != Orientation::Normal && gmOrient != doc.geometry.orientation)
+					{
+						doc.ignored.push_back("gain map stored in another orientation than the image");
+					}
+					else
+					{
+						doc.gainMap = GainMapData{*params, std::move(gmDoc->primary), {}};
+					}
 				}
 			}
 		}
@@ -372,6 +389,7 @@ public:
 		JxlEncoderInitBasicInfo(&basicInfo);
 		basicInfo.xsize = static_cast<uint32_t>(doc.primary.width);
 		basicInfo.ysize = static_cast<uint32_t>(doc.primary.height);
+		basicInfo.orientation = static_cast<JxlOrientation>(doc.geometry.orientation);
 		basicInfo.num_color_channels = 3;
 		basicInfo.num_extra_channels = useAlpha ? 1 : 0;
 		basicInfo.uses_original_profile = distanceZero ? JXL_TRUE : JXL_FALSE;
