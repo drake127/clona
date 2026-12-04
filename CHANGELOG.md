@@ -45,6 +45,8 @@ release date.
   with an EXIF orientation are shown upright.
 - Images too large to fit in memory fail to load with an error instead of crashing Clona.
 - Reading XMP metadata from several images at once no longer races inside Exiv2.
+- Clona starts on systems whose only Vulkan driver is a software one, such as Mesa's lavapipe,
+  instead of failing to create a Vulkan device.
 - The live Gentoo ebuild (`clona-9999`) lists the native codec libraries it needs.
 
 ## [0.1.0](https://github.com/drake127/clona/releases/tag/v0.1.0)

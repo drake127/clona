@@ -84,7 +84,7 @@ public:
 
 	/// Initializes Vulkan, libplacebo, and optional disk shader/LUT cache on @p wlDisplay / @p wlSurface.
 	bool init(wl_display * wlDisplay, wl_surface * wlSurface, const std::string & cacheFilePath);
-	/// Initializes Vulkan + libplacebo without a Wayland surface (offscreen / unit-test mode, allows software Vulkan).
+	/// Initializes Vulkan + libplacebo like init(), but without a Wayland surface (offscreen rendering only).
 	bool initHeadless(const std::string & cacheFilePath = {});
 	/// Registers a platform-agnostic listener for external display color/HDR change events.
 	void setDisplayColorEventCallback(DisplayColorBackend::EventCallback cb);

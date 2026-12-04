@@ -87,7 +87,7 @@ Embedded ICC profiles are honored, and so are orientation and crop: the EXIF Ori
 ## Requirements
 
 - **Native Wayland session.** Clona renders through `VK_KHR_wayland_surface` and does not support X11 / XWayland; outside Wayland it shows an error and exits.
-- **Vulkan driver** whose Wayland surfaces offer `VK_COLOR_SPACE_PASS_THROUGH_EXT` (`VK_EXT_swapchain_colorspace`), as Mesa's drivers do.
+- **Vulkan driver** whose Wayland surfaces offer `VK_COLOR_SPACE_PASS_THROUGH_EXT` (`VK_EXT_swapchain_colorspace`), as Mesa's drivers do. Clona prefers a hardware GPU; a software driver such as lavapipe works too, only slower. The log names the device in use.
 - **Compositor with `wp_color_management_v1`** that advertises the `parametric` feature, `display_p3` primaries, the `gamma22` transfer function, and the `relative` rendering intent. If any of these is missing, Clona reports which one and exits instead of presenting uncorrected colors.
   - **KDE Plasma / KWin** — supported (tested with KWin 6.8).
   - **GNOME / Mutter** — not supported yet: Mutter 50 offers only the `perceptual` intent.

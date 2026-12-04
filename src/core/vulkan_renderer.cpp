@@ -20,7 +20,9 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <format>
 #include <print>
+#include <string>
 #include <vector>
 
 namespace clona
@@ -205,6 +207,39 @@ bool surfaceSupportsPassThrough(VkPhysicalDevice physDevice, VkSurfaceKHR surfac
 	                           { return f.colorSpace == VK_COLOR_SPACE_PASS_THROUGH_EXT; });
 }
 
+/// Describes a Vulkan device for the log as "name (driver, driver info), device type".
+std::string describeDevice(VkPhysicalDevice physDevice)
+{
+	VkPhysicalDeviceDriverProperties driver{};
+	driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
+	VkPhysicalDeviceProperties2 props{};
+	props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+	props.pNext = &driver;
+	vkGetPhysicalDeviceProperties2(physDevice, &props);
+
+	const char * type = "other";
+	switch (props.properties.deviceType)
+	{
+	case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+		type = "discrete GPU";
+		break;
+	case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+		type = "integrated GPU";
+		break;
+	case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
+		type = "virtual GPU";
+		break;
+	case VK_PHYSICAL_DEVICE_TYPE_CPU:
+		type = "software";
+		break;
+	default:
+		break;
+	}
+	return std::format("{} ({}, {}), {}", static_cast<const char *>(props.properties.deviceName),
+	                   static_cast<const char *>(driver.driverName), static_cast<const char *>(driver.driverInfo),
+	                   type);
+}
+
 pl_frame makeTileSrcFrame(const TileDraw & tile) noexcept
 {
 	pl_frame srcFrame{};
@@ -265,16 +300,47 @@ struct VulkanRenderer::Impl
 		log = pl_log_create(PL_API_VER, &logParams);
 	}
 
-	void initCache(const std::string & path, bool createIfEmpty) noexcept
+	/// Logs @p reason, releases everything created so far and makes further init attempts fail.
+	bool fail(std::string reason)
 	{
-		if (!createIfEmpty && path.empty()) return;
+		std::println(stderr, "clona: {}", reason);
+		destroy();
+		initError = std::move(reason);
+		initFailed = true;
+		return false;
+	}
+
+	/// Creates the libplacebo device (presenting to @p presentSurface, if any), its shader cache, renderer and
+	/// dispatch. Which device is used is up to the Vulkan loader and libplacebo's ranking, which prefers hardware
+	/// GPUs over software ones such as lavapipe.
+	bool createDevice(VkSurfaceKHR presentSurface)
+	{
+		pl_vulkan_params vkParams = pl_vulkan_default_params;
+		vkParams.instance = inst->instance;
+		vkParams.get_proc_addr = inst->get_proc_addr;
+		vkParams.surface = presentSurface;
+		vkParams.allow_software = true;
+		vk = pl_vulkan_create(log, &vkParams);
+		if (!vk) return fail("Failed to create a Vulkan device.");
+		std::println(stderr, "clona: Vulkan device {}", describeDevice(vk->phys_device));
+
+		// Persistent disk cache for compiled SPIR-V shaders and 65^3 GPU ICC 3D LUTs.
+		initCache();
+		renderer = pl_renderer_create(log, vk->gpu);
+		dispatch = pl_dispatch_create(log, vk->gpu);
+		if (!renderer || !dispatch) return fail("Failed to create the libplacebo renderer.");
+		return true;
+	}
+
+	void initCache() noexcept
+	{
 		pl_cache_params cacheParams = pl_cache_default_params;
 		cacheParams.log = log;
 		cache = pl_cache_create(&cacheParams);
 		if (!cache) return;
-		if (!path.empty())
+		if (!cachePath.empty())
 		{
-			if (FILE * f = std::fopen(path.c_str(), "rb"))
+			if (FILE * f = std::fopen(cachePath.c_str(), "rb"))
 			{
 				pl_cache_load_file(cache, f);
 				std::fclose(f);
@@ -528,14 +594,7 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 	m_impl->wlSurface = wlSurface;
 	m_impl->cachePath = cacheFilePath;
 
-	const auto fail = [this](std::string reason)
-	{
-		std::println(stderr, "clona: {}", reason);
-		m_impl->destroy();
-		m_impl->initError = std::move(reason);
-		m_impl->initFailed = true;
-		return false;
-	};
+	const auto fail = [this](std::string reason) { return m_impl->fail(std::move(reason)); };
 
 	// Step 0: The Display P3 output path must be expressible in the compositor's wp_color_management_v1.
 	// Checking up front keeps unsupported requests (fatal protocol errors) from ever being sent.
@@ -547,7 +606,7 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 
 	// Step 1: Create libplacebo logger and Vulkan instance with Wayland WSI extensions.
 	// VK_EXT_swapchain_colorspace exposes VK_COLOR_SPACE_PASS_THROUGH_EXT, which keeps the WSI out of
-	// wp_color_management_v1 (see Step 5).
+	// wp_color_management_v1 (see Step 4).
 	m_impl->initLog();
 
 	static constexpr const char * kReqExts[] = {
@@ -575,18 +634,10 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 		return fail("vkCreateWaylandSurfaceKHR failed.");
 	}
 
-	// Step 3: Create libplacebo Vulkan device (async transfer/compute + VK_KHR_swapchain).
-	pl_vulkan_params vkParams = pl_vulkan_default_params;
-	vkParams.instance = m_impl->inst->instance;
-	vkParams.get_proc_addr = m_impl->inst->get_proc_addr;
-	vkParams.surface = m_impl->surface;
-	m_impl->vk = pl_vulkan_create(m_impl->log, &vkParams);
-	if (!m_impl->vk) return fail("Failed to create a Vulkan device.");
+	// Step 3: Create the libplacebo Vulkan device that can present to the surface, with its cache and renderer.
+	if (!m_impl->createDevice(m_impl->surface)) return false;
 
-	// Step 4: Attach persistent disk cache for compiled SPIR-V shaders and 65^3 GPU ICC 3D LUTs.
-	m_impl->initCache(cacheFilePath, /*createIfEmpty=*/true);
-
-	// Step 5: WaylandColorManager owns the surface's wp_color_management_surface_v1. With any swapchain color space
+	// Step 4: WaylandColorManager owns the surface's wp_color_management_surface_v1. With any swapchain color space
 	// other than PASS_THROUGH, Mesa's WSI creates its own one for the same wl_surface (e.g. to tag sRGB on compositors
 	// advertising the sRGB transfer function), and a second one is a fatal protocol error (surface_exists).
 	if (!surfaceSupportsPassThrough(m_impl->vk->phys_device, m_impl->surface))
@@ -595,7 +646,7 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 		            "(required to manage Wayland color management ourselves).");
 	}
 
-	// Step 6: Create 16-bit floating-point Vulkan swapchain (FP16 scRGB), falling back to 10-bit/8-bit.
+	// Step 5: Create 16-bit floating-point Vulkan swapchain (FP16 scRGB), falling back to 10-bit/8-bit.
 	pl_vulkan_swapchain_params swParams{};
 	swParams.surface = m_impl->surface;
 	swParams.present_mode = VK_PRESENT_MODE_FIFO_KHR;
@@ -608,9 +659,7 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 	constexpr pl_color_space kPassThrough{};
 	pl_swapchain_colorspace_hint(m_impl->swapchain, &kPassThrough);
 
-	// Step 7: Create libplacebo renderer and 1x1 highlight texture.
-	m_impl->renderer = pl_renderer_create(m_impl->log, m_impl->vk->gpu);
-	m_impl->dispatch = pl_dispatch_create(m_impl->log, m_impl->vk->gpu);
+	// Step 6: Create the 1x1 highlight texture.
 	const float px[4] = {kActiveTileGrayLinear, kActiveTileGrayLinear, kActiveTileGrayLinear, 1.0f};
 	pl_plane_data bgData{};
 	bgData.type = PL_FMT_FLOAT;
@@ -640,33 +689,9 @@ bool VulkanRenderer::initHeadless(const std::string & cacheFilePath)
 
 	pl_vk_inst_params instParams = pl_vk_inst_default_params;
 	m_impl->inst = pl_vk_inst_create(m_impl->log, &instParams);
-	if (!m_impl->inst)
-	{
-		std::println(stderr, "clona: failed to create headless Vulkan instance");
-		m_impl->destroy();
-		m_impl->initFailed = true;
-		return false;
-	}
+	if (!m_impl->inst) return m_impl->fail("Failed to create a Vulkan instance.");
 
-	pl_vulkan_params vkParams = pl_vulkan_default_params;
-	vkParams.instance = m_impl->inst->instance;
-	vkParams.get_proc_addr = m_impl->inst->get_proc_addr;
-	vkParams.allow_software = true;
-	m_impl->vk = pl_vulkan_create(m_impl->log, &vkParams);
-	if (!m_impl->vk)
-	{
-		std::println(stderr, "clona: failed to create headless libplacebo Vulkan device");
-		m_impl->destroy();
-		m_impl->initFailed = true;
-		return false;
-	}
-
-	m_impl->initCache(cacheFilePath, /*createIfEmpty=*/false);
-
-	m_impl->renderer = pl_renderer_create(m_impl->log, m_impl->vk->gpu);
-	m_impl->dispatch = pl_dispatch_create(m_impl->log, m_impl->vk->gpu);
-	m_impl->isScRgbFloat = true;
-	return m_impl->renderer != nullptr;
+	return m_impl->createDevice(VK_NULL_HANDLE);
 }
 
 bool VulkanRenderer::uploadTexture(const ImageBuffer & img, GpuTexture & inOut)
