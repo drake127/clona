@@ -8,6 +8,7 @@
 #include <QString>
 #include <QTest>
 
+#include <avif/avif.h>
 #include <lcms2.h>
 
 #include <algorithm>
@@ -86,6 +87,40 @@ inline bool writeBytesFile(const QString & path, std::span<const uint8_t> data)
 	if (!f.open(QIODevice::WriteOnly)) return false;
 	return f.write(reinterpret_cast<const char *>(data.data()), static_cast<qint64>(data.size())) ==
 	       static_cast<qint64>(data.size());
+}
+
+/// Writes 16-bit RGB pixels as a lossless AVIF that describes its colors only by the CICP code points @p primaries
+/// and @p transfer.
+inline bool writeAvifCicp(const QString & path, int w, int h, int bitDepth, avifColorPrimaries primaries,
+                          avifTransferCharacteristics transfer, const std::vector<uint16_t> & rgb16)
+{
+	std::unique_ptr<avifImage, decltype(&avifImageDestroy)> img(
+	    avifImageCreate(static_cast<uint32_t>(w), static_cast<uint32_t>(h), static_cast<uint32_t>(bitDepth),
+		                AVIF_PIXEL_FORMAT_YUV444),
+	    avifImageDestroy);
+	if (!img) return false;
+	img->colorPrimaries = primaries;
+	img->transferCharacteristics = transfer;
+	img->matrixCoefficients = AVIF_MATRIX_COEFFICIENTS_IDENTITY;
+	img->yuvRange = AVIF_RANGE_FULL;
+
+	avifRGBImage rgb{};
+	avifRGBImageSetDefaults(&rgb, img.get());
+	rgb.format = AVIF_RGB_FORMAT_RGB;
+	rgb.depth = 16;
+	rgb.pixels = reinterpret_cast<uint8_t *>(const_cast<uint16_t *>(rgb16.data()));
+	rgb.rowBytes = static_cast<uint32_t>(w * 6);
+	if (avifImageRGBToYUV(img.get(), &rgb) != AVIF_RESULT_OK) return false;
+
+	std::unique_ptr<avifEncoder, decltype(&avifEncoderDestroy)> enc(avifEncoderCreate(), avifEncoderDestroy);
+	if (!enc) return false;
+	enc->quality = AVIF_QUALITY_LOSSLESS;
+	enc->speed = 10;
+	avifRWData outData = AVIF_DATA_EMPTY;
+	const avifResult res = avifEncoderWrite(enc.get(), img.get(), &outData);
+	const bool ok = (res == AVIF_RESULT_OK) && writeBytesFile(path, {outData.data, outData.size});
+	avifRWDataFree(&outData);
+	return ok;
 }
 
 /// Asymmetric image with 4 distinct quadrant colors, so that every orientation looks different:

@@ -120,38 +120,6 @@ bool writeJxlUint16(const QString & path, int w, int h, int bitDepth, const std:
 	}
 }
 
-bool writeAvifCicp(const QString & path, int w, int h, int bitDepth, avifColorPrimaries prim,
-                   const std::vector<uint16_t> & rgb16)
-{
-	std::unique_ptr<avifImage, decltype(&avifImageDestroy)> img(
-	    avifImageCreate(static_cast<uint32_t>(w), static_cast<uint32_t>(h), static_cast<uint32_t>(bitDepth),
-		                AVIF_PIXEL_FORMAT_YUV444),
-	    avifImageDestroy);
-	if (!img) return false;
-	img->colorPrimaries = prim;
-	img->transferCharacteristics = AVIF_TRANSFER_CHARACTERISTICS_SRGB;
-	img->matrixCoefficients = AVIF_MATRIX_COEFFICIENTS_IDENTITY;
-	img->yuvRange = AVIF_RANGE_FULL;
-
-	avifRGBImage rgb{};
-	avifRGBImageSetDefaults(&rgb, img.get());
-	rgb.format = AVIF_RGB_FORMAT_RGB;
-	rgb.depth = 16;
-	rgb.pixels = reinterpret_cast<uint8_t *>(const_cast<uint16_t *>(rgb16.data()));
-	rgb.rowBytes = static_cast<uint32_t>(w * 6);
-	if (avifImageRGBToYUV(img.get(), &rgb) != AVIF_RESULT_OK) return false;
-
-	std::unique_ptr<avifEncoder, decltype(&avifEncoderDestroy)> enc(avifEncoderCreate(), avifEncoderDestroy);
-	if (!enc) return false;
-	enc->quality = AVIF_QUALITY_LOSSLESS;
-	enc->speed = 10;
-	avifRWData outData = AVIF_DATA_EMPTY;
-	const avifResult res = avifEncoderWrite(enc.get(), img.get(), &outData);
-	const bool ok = (res == AVIF_RESULT_OK) && writeBytesFile(path, {outData.data, outData.size});
-	avifRWDataFree(&outData);
-	return ok;
-}
-
 bool writeJpegSolid(const QString & path, int w, int h, uint8_t r, uint8_t g, uint8_t b)
 {
 	FILE * fp = std::fopen(path.toStdString().c_str(), "wb");
@@ -311,7 +279,8 @@ private slots:
 		else if (format == QStringLiteral("jxl"))
 			QVERIFY(writeJxlUint16(path, kW, kH, 10, rgb16));
 		else
-			QVERIFY(writeAvifCicp(path, kW, kH, 10, AVIF_COLOR_PRIMARIES_BT709, rgb16));
+			QVERIFY(
+			    writeAvifCicp(path, kW, kH, 10, AVIF_COLOR_PRIMARIES_BT709, AVIF_TRANSFER_CHARACTERISTICS_SRGB, rgb16));
 
 		const auto docRes = ImageCodec::decode(path);
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
@@ -484,7 +453,8 @@ private slots:
 			rgb16[i * 3 + 0] = 65535;
 
 		const QString path = m_tmpDir.filePath(QStringLiteral("%1.avif").arg(QTest::currentDataTag()));
-		QVERIFY(writeAvifCicp(path, kW, kH, 10, static_cast<avifColorPrimaries>(avifPrim), rgb16));
+		QVERIFY(writeAvifCicp(path, kW, kH, 10, static_cast<avifColorPrimaries>(avifPrim),
+		                      AVIF_TRANSFER_CHARACTERISTICS_SRGB, rgb16));
 
 		const auto docRes = ImageCodec::decode(path);
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());

@@ -134,27 +134,6 @@ void renderAndCheckRed(VulkanRenderer & r, const ImageDocument & doc, bool expec
 	}
 }
 
-/// Writes a gray AVIF that describes its colors only by the CICP code points @p cp and @p tc.
-bool writeAvifWithCicp(const QString & path, int cp, int tc)
-{
-	std::unique_ptr<avifImage, decltype(&avifImageDestroy)> img(avifImageCreate(kW, kH, 8, AVIF_PIXEL_FORMAT_YUV444),
-	                                                            avifImageDestroy);
-	if (!img || avifImageAllocatePlanes(img.get(), AVIF_PLANES_YUV) != AVIF_RESULT_OK) return false;
-	for (int c = 0; c < 3; ++c)
-	{
-		for (int y = 0; y < kH; ++y)
-			std::memset(img->yuvPlanes[c] + static_cast<size_t>(y) * img->yuvRowBytes[c], 128, kW);
-	}
-	img->colorPrimaries = static_cast<avifColorPrimaries>(cp);
-	img->transferCharacteristics = static_cast<avifTransferCharacteristics>(tc);
-	std::unique_ptr<avifEncoder, decltype(&avifEncoderDestroy)> encoder(avifEncoderCreate(), avifEncoderDestroy);
-	avifRWData out = AVIF_DATA_EMPTY;
-	if (!encoder || avifEncoderWrite(encoder.get(), img.get(), &out) != AVIF_RESULT_OK) return false;
-	const bool written = writeBytesFile(path, std::span<const uint8_t>(out.data, out.size));
-	avifRWDataFree(&out);
-	return written;
-}
-
 /// Writes a gray HEIC with an 'nclx' color description of the code points @p cp and @p tc. Returns an error
 /// message, which is "No HEVC encoder" when libheif has none.
 std::string writeHeicWithNclx(const QString & path, int cp, int tc)
@@ -763,7 +742,9 @@ private slots:
 		}
 		else
 		{
-			QVERIFY(writeAvifWithCicp(path, primaries, transfer));
+			const std::vector<uint16_t> gray(static_cast<size_t>(kW) * kH * 3, 0x8080);
+			QVERIFY(writeAvifCicp(path, kW, kH, 8, static_cast<avifColorPrimaries>(primaries),
+			                      static_cast<avifTransferCharacteristics>(transfer), gray));
 		}
 
 		const auto dec = ImageCodec::decode(path);
