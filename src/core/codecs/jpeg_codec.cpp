@@ -1,5 +1,5 @@
-#include "codec_base.h"
 #include "../iso_gain_map.h"
+#include "codec_base.h"
 
 #include <csetjmp>
 #include <cstdio>
@@ -84,9 +84,21 @@ std::expected<ImageDocument, std::string> decodeJpegRawBytes(std::span<const uin
 	if (maxDimension > 0)
 	{
 		const int longest = std::max(static_cast<int>(cinfo.image_width), static_cast<int>(cinfo.image_height));
-		if (longest >= maxDimension * 8) { cinfo.scale_num = 1; cinfo.scale_denom = 8; }
-		else if (longest >= maxDimension * 4) { cinfo.scale_num = 1; cinfo.scale_denom = 4; }
-		else if (longest >= maxDimension * 2) { cinfo.scale_num = 1; cinfo.scale_denom = 2; }
+		if (longest >= maxDimension * 8)
+		{
+			cinfo.scale_num = 1;
+			cinfo.scale_denom = 8;
+		}
+		else if (longest >= maxDimension * 4)
+		{
+			cinfo.scale_num = 1;
+			cinfo.scale_denom = 4;
+		}
+		else if (longest >= maxDimension * 2)
+		{
+			cinfo.scale_num = 1;
+			cinfo.scale_denom = 2;
+		}
 	}
 
 	cinfo.out_color_space = (asGray && cinfo.num_components == 1) ? JCS_GRAYSCALE : JCS_EXT_RGBA;
