@@ -191,6 +191,23 @@ void configureTileSrcColor(pl_frame & srcFrame, const TileDraw & tile) noexcept
 	}
 }
 
+pl_frame makeTileSrcFrame(const TileDraw & tile) noexcept
+{
+	pl_frame srcFrame{};
+	srcFrame.num_planes = 1;
+	srcFrame.planes[0].texture = static_cast<pl_tex>(tile.texture->tex);
+	srcFrame.planes[0].components = 4;
+	for (int c = 0; c < 4; ++c)
+		srcFrame.planes[0].component_mapping[c] = tile.texture->componentMap[c];
+	srcFrame.repr.sys = PL_COLOR_SYSTEM_RGB;
+	srcFrame.repr.levels = PL_COLOR_LEVELS_FULL;
+	srcFrame.repr.alpha = tile.texture->hasAlpha ? PL_ALPHA_INDEPENDENT : PL_ALPHA_NONE;
+	srcFrame.repr.bits.sample_depth = tile.texture->srcBits;
+	srcFrame.repr.bits.color_depth = tile.texture->srcBits;
+	configureTileSrcColor(srcFrame, tile);
+	return srcFrame;
+}
+
 } // namespace
 
 struct VulkanRenderer::Impl
@@ -219,6 +236,32 @@ struct VulkanRenderer::Impl
 	int fbHeight = 1;
 	int outBits = 16;
 	float displayHeadroom = 1.0f;
+
+	void initLog() noexcept
+	{
+		pl_log_params logParams = pl_log_default_params;
+		logParams.log_cb = pl_log_color;
+		logParams.log_level = PL_LOG_WARN;
+		log = pl_log_create(PL_API_VER, &logParams);
+	}
+
+	void initCache(const std::string & path, bool createIfEmpty) noexcept
+	{
+		if (!createIfEmpty && path.empty()) return;
+		pl_cache_params cacheParams = pl_cache_default_params;
+		cacheParams.log = log;
+		cache = pl_cache_create(&cacheParams);
+		if (!cache) return;
+		if (!path.empty())
+		{
+			if (FILE * f = std::fopen(path.c_str(), "rb"))
+			{
+				pl_cache_load_file(cache, f);
+				std::fclose(f);
+			}
+		}
+		pl_gpu_set_cache(vk->gpu, cache);
+	}
 
 	void destroy() noexcept
 	{
@@ -301,10 +344,7 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 
 	// Step 1: Create libplacebo logger and Vulkan instance with Wayland WSI extensions.
 	// VK_EXT_swapchain_colorspace is omitted so Mesa WSI does not conflict with WaylandColorManager.
-	pl_log_params logParams = pl_log_default_params;
-	logParams.log_cb = pl_log_color;
-	logParams.log_level = PL_LOG_WARN;
-	m_impl->log = pl_log_create(PL_API_VER, &logParams);
+	m_impl->initLog();
 
 	static constexpr const char * kReqExts[] = {
 	    VK_KHR_SURFACE_EXTENSION_NAME,
@@ -349,21 +389,7 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 	}
 
 	// Step 4: Attach persistent disk cache for compiled SPIR-V shaders and 65^3 GPU ICC 3D LUTs.
-	pl_cache_params cacheParams = pl_cache_default_params;
-	cacheParams.log = m_impl->log;
-	m_impl->cache = pl_cache_create(&cacheParams);
-	if (m_impl->cache)
-	{
-		if (!cacheFilePath.empty())
-		{
-			if (FILE * f = std::fopen(cacheFilePath.c_str(), "rb"))
-			{
-				pl_cache_load_file(m_impl->cache, f);
-				std::fclose(f);
-			}
-		}
-		pl_gpu_set_cache(m_impl->vk->gpu, m_impl->cache);
-	}
+	m_impl->initCache(cacheFilePath, /*createIfEmpty=*/true);
 
 	// Step 5: Create 16-bit floating-point Vulkan swapchain (FP16 scRGB), falling back to 10-bit/8-bit.
 	pl_vulkan_swapchain_params swParams{};
@@ -408,10 +434,7 @@ bool VulkanRenderer::initHeadless(const std::string & cacheFilePath)
 
 	m_impl->cachePath = cacheFilePath;
 
-	pl_log_params logParams = pl_log_default_params;
-	logParams.log_cb = pl_log_color;
-	logParams.log_level = PL_LOG_WARN;
-	m_impl->log = pl_log_create(PL_API_VER, &logParams);
+	m_impl->initLog();
 
 	pl_vk_inst_params instParams = pl_vk_inst_default_params;
 	m_impl->inst = pl_vk_inst_create(m_impl->log, &instParams);
@@ -436,21 +459,7 @@ bool VulkanRenderer::initHeadless(const std::string & cacheFilePath)
 		return false;
 	}
 
-	if (!cacheFilePath.empty())
-	{
-		pl_cache_params cacheParams = pl_cache_default_params;
-		cacheParams.log = m_impl->log;
-		m_impl->cache = pl_cache_create(&cacheParams);
-		if (m_impl->cache)
-		{
-			if (FILE * f = std::fopen(cacheFilePath.c_str(), "rb"))
-			{
-				pl_cache_load_file(m_impl->cache, f);
-				std::fclose(f);
-			}
-			pl_gpu_set_cache(m_impl->vk->gpu, m_impl->cache);
-		}
-	}
+	m_impl->initCache(cacheFilePath, /*createIfEmpty=*/false);
 
 	m_impl->renderer = pl_renderer_create(m_impl->log, m_impl->vk->gpu);
 	m_impl->isScRgbFloat = true;
@@ -641,18 +650,7 @@ bool VulkanRenderer::renderFrame(int reqW, int reqH, Downscaler downscaler, bool
 		params.background_color[1] = bg;
 		params.background_color[2] = bg;
 
-		pl_frame srcFrame{};
-		srcFrame.num_planes = 1;
-		srcFrame.planes[0].texture = static_cast<pl_tex>(tile.texture->tex);
-		srcFrame.planes[0].components = 4;
-		for (int c = 0; c < 4; ++c)
-			srcFrame.planes[0].component_mapping[c] = tile.texture->componentMap[c];
-		srcFrame.repr.sys = PL_COLOR_SYSTEM_RGB;
-		srcFrame.repr.levels = PL_COLOR_LEVELS_FULL;
-		srcFrame.repr.alpha = tile.texture->hasAlpha ? PL_ALPHA_INDEPENDENT : PL_ALPHA_NONE;
-		srcFrame.repr.bits.sample_depth = tile.texture->srcBits;
-		srcFrame.repr.bits.color_depth = tile.texture->srcBits;
-		configureTileSrcColor(srcFrame, tile);
+		pl_frame srcFrame = makeTileSrcFrame(tile);
 		srcFrame.crop = {tile.srcX0, tile.srcY0, tile.srcX1, tile.srcY1};
 
 		dstFrame.crop = swFrame.flipped ? pl_rect2df{tile.dstX0, totalH - tile.dstY0, tile.dstX1, totalH - tile.dstY1}
@@ -695,19 +693,8 @@ bool VulkanRenderer::renderToScRgbFp16(const TileDraw & tile, ImageBuffer & outF
 	pl_tex dstTex = pl_tex_create(gpu, &tp);
 	if (!dstTex) return false;
 
-	pl_frame srcFrame{};
-	srcFrame.num_planes = 1;
-	srcFrame.planes[0].texture = static_cast<pl_tex>(tile.texture->tex);
-	srcFrame.planes[0].components = 4;
-	for (int c = 0; c < 4; ++c)
-		srcFrame.planes[0].component_mapping[c] = tile.texture->componentMap[c];
-	srcFrame.repr.sys = PL_COLOR_SYSTEM_RGB;
-	srcFrame.repr.levels = PL_COLOR_LEVELS_FULL;
-	srcFrame.repr.alpha = tile.texture->hasAlpha ? PL_ALPHA_INDEPENDENT : PL_ALPHA_NONE;
-	srcFrame.repr.bits.sample_depth = tile.texture->srcBits;
-	srcFrame.repr.bits.color_depth = tile.texture->srcBits;
+	pl_frame srcFrame = makeTileSrcFrame(tile);
 	srcFrame.crop = {0.0f, 0.0f, static_cast<float>(srcW), static_cast<float>(srcH)};
-	configureTileSrcColor(srcFrame, tile);
 
 	const bool isScRgb = (targetSpace == SurfaceColorSpace::ScRgbLinear);
 	pl_frame dstFrame{};
