@@ -285,6 +285,11 @@ uint64_t VulkanRenderer::computeIccSignature(const QByteArray & icc) noexcept
 	return prof.signature;
 }
 
+const char * VulkanRenderer::libplaceboVersion() noexcept
+{
+	return PL_VERSION;
+}
+
 bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const std::string & cacheFilePath)
 {
 	if (m_impl->renderer) return true;
@@ -394,6 +399,62 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 
 	std::println(stderr, "clona: Vulkan + libplacebo renderer initialized");
 	return true;
+}
+
+bool VulkanRenderer::initHeadless(const std::string & cacheFilePath)
+{
+	if (m_impl->renderer) return true;
+	if (m_impl->initFailed) return false;
+
+	m_impl->cachePath = cacheFilePath;
+
+	pl_log_params logParams = pl_log_default_params;
+	logParams.log_cb = pl_log_color;
+	logParams.log_level = PL_LOG_WARN;
+	m_impl->log = pl_log_create(PL_API_VER, &logParams);
+
+	pl_vk_inst_params instParams = pl_vk_inst_default_params;
+	m_impl->inst = pl_vk_inst_create(m_impl->log, &instParams);
+	if (!m_impl->inst)
+	{
+		std::println(stderr, "clona: failed to create headless Vulkan instance");
+		m_impl->destroy();
+		m_impl->initFailed = true;
+		return false;
+	}
+
+	pl_vulkan_params vkParams = pl_vulkan_default_params;
+	vkParams.instance = m_impl->inst->instance;
+	vkParams.get_proc_addr = m_impl->inst->get_proc_addr;
+	vkParams.allow_software = true;
+	m_impl->vk = pl_vulkan_create(m_impl->log, &vkParams);
+	if (!m_impl->vk)
+	{
+		std::println(stderr, "clona: failed to create headless libplacebo Vulkan device");
+		m_impl->destroy();
+		m_impl->initFailed = true;
+		return false;
+	}
+
+	if (!cacheFilePath.empty())
+	{
+		pl_cache_params cacheParams = pl_cache_default_params;
+		cacheParams.log = m_impl->log;
+		m_impl->cache = pl_cache_create(&cacheParams);
+		if (m_impl->cache)
+		{
+			if (FILE * f = std::fopen(cacheFilePath.c_str(), "rb"))
+			{
+				pl_cache_load_file(m_impl->cache, f);
+				std::fclose(f);
+			}
+			pl_gpu_set_cache(m_impl->vk->gpu, m_impl->cache);
+		}
+	}
+
+	m_impl->renderer = pl_renderer_create(m_impl->log, m_impl->vk->gpu);
+	m_impl->isScRgbFloat = true;
+	return m_impl->renderer != nullptr;
 }
 
 bool VulkanRenderer::uploadTexture(const ImageBuffer & img, GpuTexture & inOut)
@@ -606,6 +667,89 @@ bool VulkanRenderer::renderFrame(int reqW, int reqH, Downscaler downscaler, bool
 		return true;
 	}
 	return false;
+}
+
+bool VulkanRenderer::renderToScRgbFp16(const TileDraw & tile, ImageBuffer & outFp16, float displayHeadroom,
+                                       bool gamutOverlay, int dstW, int dstH, Downscaler downscaler,
+                                       SurfaceColorSpace targetSpace)
+{
+	if (!m_impl->renderer || !m_impl->vk || !tile.texture || !*tile.texture) return false;
+
+	const int srcW = tile.texture->width;
+	const int srcH = tile.texture->height;
+	const int w = (dstW > 0) ? dstW : srcW;
+	const int h = (dstH > 0) ? dstH : srcH;
+	if (srcW <= 0 || srcH <= 0 || w <= 0 || h <= 0) return false;
+
+	pl_gpu gpu = m_impl->vk->gpu;
+	pl_fmt fp16Fmt = pl_find_fmt(gpu, PL_FMT_FLOAT, 4, 16, 16,
+	                             static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_HOST_READABLE));
+	if (!fp16Fmt) return false;
+
+	pl_tex_params tp{};
+	tp.w = w;
+	tp.h = h;
+	tp.format = fp16Fmt;
+	tp.renderable = true;
+	tp.host_readable = true;
+	pl_tex dstTex = pl_tex_create(gpu, &tp);
+	if (!dstTex) return false;
+
+	pl_frame srcFrame{};
+	srcFrame.num_planes = 1;
+	srcFrame.planes[0].texture = static_cast<pl_tex>(tile.texture->tex);
+	srcFrame.planes[0].components = 4;
+	for (int c = 0; c < 4; ++c)
+		srcFrame.planes[0].component_mapping[c] = tile.texture->componentMap[c];
+	srcFrame.repr.sys = PL_COLOR_SYSTEM_RGB;
+	srcFrame.repr.levels = PL_COLOR_LEVELS_FULL;
+	srcFrame.repr.alpha = tile.texture->hasAlpha ? PL_ALPHA_INDEPENDENT : PL_ALPHA_NONE;
+	srcFrame.repr.bits.sample_depth = tile.texture->srcBits;
+	srcFrame.repr.bits.color_depth = tile.texture->srcBits;
+	srcFrame.crop = {0.0f, 0.0f, static_cast<float>(srcW), static_cast<float>(srcH)};
+	configureTileSrcColor(srcFrame, tile);
+
+	const bool isScRgb = (targetSpace == SurfaceColorSpace::ScRgbLinear);
+	pl_frame dstFrame{};
+	dstFrame.num_planes = 1;
+	dstFrame.planes[0].texture = dstTex;
+	dstFrame.planes[0].components = 4;
+	dstFrame.planes[0].component_mapping[0] = 0;
+	dstFrame.planes[0].component_mapping[1] = 1;
+	dstFrame.planes[0].component_mapping[2] = 2;
+	dstFrame.planes[0].component_mapping[3] = 3;
+	dstFrame.repr.sys = PL_COLOR_SYSTEM_RGB;
+	dstFrame.repr.levels = PL_COLOR_LEVELS_FULL;
+	dstFrame.repr.alpha = PL_ALPHA_NONE;
+	dstFrame.repr.bits.sample_depth = 16;
+	dstFrame.repr.bits.color_depth = 16;
+	dstFrame.color = isScRgb ? kScRgbLinear : kDisplayP3Gamma22;
+	if (isScRgb)
+	{
+		dstFrame.color.hdr.prim = *pl_raw_primaries_get(PL_COLOR_PRIM_BT_2020);
+	}
+	dstFrame.color.hdr.min_luma = 0.0f;
+	dstFrame.color.hdr.max_luma = PL_COLOR_SDR_WHITE * std::max(displayHeadroom, 1.0f);
+	dstFrame.crop = {0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)};
+
+	pl_render_params params = makeStillRenderParams(downscaler, gamutOverlay);
+	params.upscaler = tile.nearestUpscale ? &pl_filter_nearest : &pl_filter_ewa_lanczossharp;
+
+	const bool rendered = pl_render_image(m_impl->renderer, &srcFrame, &dstFrame, &params);
+
+	bool downloaded = false;
+	if (rendered)
+	{
+		outFp16.allocate(w, h, PixelFormat::Rgba16F, tile.texture->hasAlpha);
+		pl_tex_transfer_params xfer{};
+		xfer.tex = dstTex;
+		xfer.row_pitch = static_cast<size_t>(outFp16.strideBytes);
+		xfer.ptr = outFp16.rawData();
+		downloaded = pl_tex_download(gpu, &xfer);
+	}
+
+	pl_tex_destroy(gpu, &dstTex);
+	return rendered && downloaded;
 }
 
 } // namespace clona

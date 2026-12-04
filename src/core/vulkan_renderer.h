@@ -79,6 +79,8 @@ public:
 
 	/// Initializes Vulkan, libplacebo, and optional disk shader/LUT cache on @p wlDisplay / @p wlSurface.
 	bool init(wl_display * wlDisplay, wl_surface * wlSurface, const std::string & cacheFilePath);
+	/// Initializes Vulkan + libplacebo without a Wayland surface (offscreen / unit-test mode, allows software Vulkan).
+	bool initHeadless(const std::string & cacheFilePath = {});
 	/// Registers a platform-agnostic listener for external display color/HDR change events.
 	void setDisplayColorEventCallback(DisplayColorBackend::EventCallback cb);
 	[[nodiscard]] bool isReady() const noexcept;
@@ -86,6 +88,9 @@ public:
 
 	/// Computes a fast 64-bit signature for an ICC profile (used by libplacebo to cache GPU 3D LUTs).
 	[[nodiscard]] static uint64_t computeIccSignature(const QByteArray & icc) noexcept;
+
+	/// Returns the compiled libplacebo version string (e.g. "v7.387.0").
+	[[nodiscard]] static const char * libplaceboVersion() noexcept;
 
 	/// Uploads a native ImageBuffer directly into a Vulkan texture (reusing @p inOut if compatible).
 	bool uploadTexture(const ImageBuffer & img, GpuTexture & inOut);
@@ -96,6 +101,14 @@ public:
 	/// Presents one frame at physical pixel dimensions (@p reqW x @p reqH) with @p tiles.
 	bool renderFrame(int reqW, int reqH, Downscaler downscaler, bool gamutOverlay, const HighlightRect & highlight,
 	                 std::span<const TileDraw> tiles, FrameMetrics & outMetrics);
+
+	/// Renders @p tile into an offscreen 16-bit floating-point buffer using the exact production libplacebo
+	/// color-management & resampling pipeline (including Gamut Overlay, downscaling, and ScRgbLinear vs
+	/// DisplayP3Gamma22 output target). When @p dstW / @p dstH are 0, renders 1:1.
+	bool renderToScRgbFp16(const TileDraw & tile, ImageBuffer & outFp16, float displayHeadroom = 1.0f,
+	                       bool gamutOverlay = false, int dstW = 0, int dstH = 0,
+	                       Downscaler downscaler = Downscaler::Hermite,
+	                       SurfaceColorSpace targetSpace = SurfaceColorSpace::ScRgbLinear);
 
 	/// Cleanly flushes GPU work, saves pl_cache to disk, and destroys all Vulkan objects.
 	void shutdown() noexcept;
