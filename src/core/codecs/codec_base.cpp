@@ -192,32 +192,6 @@ void FormatCodec::reportUnappliedCicp(int primaries, int transfer, std::vector<s
 	}
 }
 
-void FormatCodec::populateColorDescription(ColorInfo & color)
-{
-	if (!color.iccProfile.empty())
-	{
-		color.description = describeIccProfile(color.iccProfile);
-		color.primaries = detectPrimariesFromIcc(color.iccProfile);
-	}
-	if (color.description.empty())
-	{
-		switch (color.primaries)
-		{
-		case ColorPrimaries::DisplayP3:
-			color.description = color.isLinear ? "Display P3 (Linear)" : "Display P3";
-			break;
-		case ColorPrimaries::Bt2020:
-			color.description = color.isLinear ? "Rec.2020 (Linear)" : "Rec.2020";
-			break;
-		case ColorPrimaries::Bt709:
-		case ColorPrimaries::Unknown:
-		default:
-			color.description = color.isLinear ? "sRGB (Linear)" : "sRGB";
-			break;
-		}
-	}
-}
-
 PreparedMetadata FormatCodec::prepareMetadata(const EncodeMetadataOptions & opts, int outW, int outH,
                                               Orientation orientation, bool stripGContainer)
 {

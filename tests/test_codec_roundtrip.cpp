@@ -4,7 +4,6 @@
 #include "test_helpers.h"
 #include "vulkan_renderer.h"
 
-#include <QByteArray>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
@@ -44,15 +43,7 @@ ImageDocument makeSolidRedDoc(bool displayP3Icc, bool withAlpha = false, uint8_t
 			row[x * 4 + 3] = withAlpha ? alpha : 255;
 		}
 	}
-	if (displayP3Icc)
-	{
-		doc.color.iccProfile = createDisplayP3Icc();
-		doc.color.primaries = ColorPrimaries::DisplayP3;
-	}
-	else
-	{
-		doc.color.primaries = ColorPrimaries::Bt709;
-	}
+	if (displayP3Icc) doc.color = IccProfile{createDisplayP3Icc()};
 	return doc;
 }
 
@@ -92,16 +83,9 @@ void renderAndCheckRed(VulkanRenderer & r, const ImageDocument & doc, bool expec
 		QVERIFY(r.uploadTexture(doc.gainMap->image, gmTex.tex));
 	}
 
-	QByteArray iccQa(reinterpret_cast<const char *>(doc.color.iccProfile.data()),
-	                 static_cast<qsizetype>(doc.color.iccProfile.size()));
-	TileDraw tile{};
-	tile.texture = &primTex.tex;
+	TileDraw tile = tileWithColor(primTex.tex, doc.color);
 	tile.gainMapTex = (applyGainMap && doc.gainMap) ? &gmTex.tex : nullptr;
 	tile.gainMapParams = (applyGainMap && doc.gainMap) ? &doc.gainMap->params : nullptr;
-	tile.iccProfile = iccQa.isEmpty() ? nullptr : &iccQa;
-	tile.iccSignature = VulkanRenderer::computeIccSignature(iccQa);
-	tile.srcIsLinear = doc.color.isLinear;
-	tile.srcPrimaries = doc.color.primaries;
 
 	ImageBuffer scRgb;
 	const float headroom = applyGainMap ? 4.0f : 1.0f;
@@ -436,7 +420,7 @@ private slots:
 
 		const auto dec = ImageCodec::decode(path);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
-		QCOMPARE(dec->color.primaries, displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
+		QCOMPARE(estimatePrimaries(dec->color), displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
 		renderAndCheckRed(m_renderer, *dec, displayP3);
 	}
 
@@ -457,7 +441,7 @@ private slots:
 		const auto dec = ImageCodec::decode(path, 0, true);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QVERIFY(dec->gainMap.has_value());
-		QCOMPARE(dec->color.primaries, ColorPrimaries::DisplayP3);
+		QCOMPARE(estimatePrimaries(dec->color), ColorPrimaries::DisplayP3);
 		renderAndCheckRed(m_renderer, *dec, /*expectDisplayP3=*/true, /*applyGainMap=*/true);
 	}
 
@@ -488,7 +472,7 @@ private slots:
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(dec->primary.format, use16Bit ? PixelFormat::Rgba16 : PixelFormat::Rgba8);
 		QCOMPARE(dec->primary.hasAlpha, withAlpha);
-		QCOMPARE(dec->color.primaries, displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
+		QCOMPARE(estimatePrimaries(dec->color), displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
 		if (withAlpha)
 		{
 			QCOMPARE(dec->primary.constScanLine(kH / 2)[(kW / 2) * 4 + 3], static_cast<uint8_t>(128));
@@ -520,7 +504,7 @@ private slots:
 
 		const auto dec = ImageCodec::decode(path);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
-		QCOMPARE(dec->color.primaries, displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
+		QCOMPARE(estimatePrimaries(dec->color), displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
 		const uint8_t * px = dec->primary.constScanLine(kH / 2) + (kW / 2) * 4;
 		QCOMPARE(px[0], static_cast<uint8_t>(255));
 		QCOMPARE(px[1], static_cast<uint8_t>(0));
@@ -555,7 +539,7 @@ private slots:
 
 		const auto dec = ImageCodec::decode(path);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
-		QCOMPARE(dec->color.primaries, displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
+		QCOMPARE(estimatePrimaries(dec->color), displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
 		renderAndCheckRed(m_renderer, *dec, displayP3);
 	}
 
@@ -573,8 +557,7 @@ private slots:
 				qFloatToFloat16(row + x * 4, rowFlt, 4);
 			}
 		}
-		src.color.primaries = ColorPrimaries::DisplayP3;
-		src.color.isLinear = true;
+		src.color = ParametricColor{ColorPrimaries::DisplayP3, TransferFunction::Linear};
 
 		const QString path = m_tmpDir.filePath(QStringLiteral("hdr_fp16.jxl"));
 		ExportSettings cfg{};
@@ -586,15 +569,12 @@ private slots:
 		const auto dec = ImageCodec::decode(path);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(dec->primary.format, PixelFormat::Rgba16F);
-		QCOMPARE(dec->color.primaries, ColorPrimaries::DisplayP3);
-		QVERIFY(dec->color.isLinear);
+		QCOMPARE(estimatePrimaries(dec->color), ColorPrimaries::DisplayP3);
 
 		ScopedGpuTex tex{m_renderer, {}};
 		QVERIFY(m_renderer.uploadTexture(dec->primary, tex.tex));
-		TileDraw tile{};
-		tile.texture = &tex.tex;
-		tile.srcIsLinear = true;
-		tile.srcPrimaries = dec->color.primaries;
+		// The color the file was written with: the ICC profile libjxl gives on decoding clips the HDR range.
+		TileDraw tile = tileWithColor(tex.tex, src.color);
 		tile.hdrPeakScale = 4.0f;
 
 		ImageBuffer scRgb;
@@ -620,7 +600,7 @@ private slots:
 		const auto dec = ImageCodec::decode(path, 0, true);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QVERIFY(dec->gainMap.has_value());
-		QCOMPARE(dec->color.primaries, ColorPrimaries::DisplayP3);
+		QCOMPARE(estimatePrimaries(dec->color), ColorPrimaries::DisplayP3);
 		renderAndCheckRed(m_renderer, *dec, /*expectDisplayP3=*/true, /*applyGainMap=*/true);
 	}
 
@@ -646,7 +626,7 @@ private slots:
 
 		const auto dec = ImageCodec::decode(path);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
-		QCOMPARE(dec->color.primaries, displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
+		QCOMPARE(estimatePrimaries(dec->color), displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
 		QVERIFY(dec->ignored.empty());
 		renderAndCheckRed(m_renderer, *dec, displayP3);
 	}
@@ -667,7 +647,7 @@ private slots:
 		const auto dec = ImageCodec::decode(path, 0, true);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QVERIFY(dec->gainMap.has_value());
-		QCOMPARE(dec->color.primaries, ColorPrimaries::DisplayP3);
+		QCOMPARE(estimatePrimaries(dec->color), ColorPrimaries::DisplayP3);
 		renderAndCheckRed(m_renderer, *dec, /*expectDisplayP3=*/true, /*applyGainMap=*/true);
 	}
 
@@ -696,7 +676,7 @@ private slots:
 
 		const auto dec = ImageCodec::decode(path);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
-		QCOMPARE(dec->color.primaries, displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
+		QCOMPARE(estimatePrimaries(dec->color), displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
 		QVERIFY(dec->ignored.empty());
 		renderAndCheckRed(m_renderer, *dec, displayP3);
 	}
@@ -749,12 +729,13 @@ private slots:
 
 		const auto dec = ImageCodec::decode(path);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
-		QVERIFY(dec->color.iccProfile.empty());
+		const auto * parametric = std::get_if<ParametricColor>(&dec->color);
+		QVERIFY(parametric);
 		QStringList ignored;
 		for (const std::string & feature : dec->ignored)
 			ignored << QString::fromStdString(feature);
 		QCOMPARE(ignored, expected);
-		QCOMPARE(dec->color.isLinear, transfer == 8);
+		QCOMPARE(parametric->transfer == TransferFunction::Linear, transfer == 8);
 	}
 };
 

@@ -213,22 +213,27 @@ public:
 
 		if (dec->image->icc.data && dec->image->icc.size > 0)
 		{
-			doc.color.iccProfile.assign(dec->image->icc.data, dec->image->icc.data + dec->image->icc.size);
+			doc.color =
+			    IccProfile{std::vector<uint8_t>(dec->image->icc.data, dec->image->icc.data + dec->image->icc.size)};
 		}
 		else
 		{
+			ParametricColor parametric;
 			if (dec->image->colorPrimaries == AVIF_COLOR_PRIMARIES_SMPTE432)
 			{
-				doc.color.primaries = ColorPrimaries::DisplayP3;
+				parametric.primaries = ColorPrimaries::DisplayP3;
 			}
 			else if (dec->image->colorPrimaries == AVIF_COLOR_PRIMARIES_BT2020)
 			{
-				doc.color.primaries = ColorPrimaries::Bt2020;
+				parametric.primaries = ColorPrimaries::Bt2020;
 			}
-			doc.color.isLinear = (dec->image->transferCharacteristics == AVIF_TRANSFER_CHARACTERISTICS_LINEAR);
+			if (dec->image->transferCharacteristics == AVIF_TRANSFER_CHARACTERISTICS_LINEAR)
+			{
+				parametric.transfer = TransferFunction::Linear;
+			}
+			doc.color = parametric;
 			reportUnappliedCicp(dec->image->colorPrimaries, dec->image->transferCharacteristics, doc.ignored);
 		}
-		populateColorDescription(doc.color);
 
 		if (decodeGainMap && dec->image->gainMap && dec->image->gainMap->image)
 		{
@@ -262,15 +267,17 @@ public:
 
 		img->yuvRange = AVIF_RANGE_FULL;
 		img->matrixCoefficients = lossless ? AVIF_MATRIX_COEFFICIENTS_IDENTITY : AVIF_MATRIX_COEFFICIENTS_BT601;
-		img->colorPrimaries = (doc.color.primaries == ColorPrimaries::DisplayP3) ? AVIF_COLOR_PRIMARIES_SMPTE432
-		                      : (doc.color.primaries == ColorPrimaries::Bt2020)  ? AVIF_COLOR_PRIMARIES_BT2020
-		                                                                         : AVIF_COLOR_PRIMARIES_BT709;
-		img->transferCharacteristics =
-		    doc.color.isLinear ? AVIF_TRANSFER_CHARACTERISTICS_LINEAR : AVIF_TRANSFER_CHARACTERISTICS_SRGB;
+		// ColorPrimaries and TransferFunction are numbered by their CICP code points. An ICC profile describes the
+		// color by itself.
+		const auto * parametric = std::get_if<ParametricColor>(&doc.color);
+		img->colorPrimaries =
+		    parametric ? static_cast<avifColorPrimaries>(parametric->primaries) : AVIF_COLOR_PRIMARIES_UNSPECIFIED;
+		img->transferCharacteristics = parametric ? static_cast<avifTransferCharacteristics>(parametric->transfer)
+		                                          : AVIF_TRANSFER_CHARACTERISTICS_UNSPECIFIED;
 
-		if (!settings.stripIcc && !doc.color.iccProfile.empty())
+		if (const std::span<const uint8_t> icc = iccBytes(doc.color); !settings.stripIcc && !icc.empty())
 		{
-			(void)avifImageSetProfileICC(img.get(), doc.color.iccProfile.data(), doc.color.iccProfile.size());
+			(void)avifImageSetProfileICC(img.get(), icc.data(), icc.size());
 		}
 		if (const auto exifBlob = meta.encodeExifBlob(); !exifBlob.empty())
 		{

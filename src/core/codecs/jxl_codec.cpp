@@ -134,26 +134,33 @@ std::expected<ImageDocument, std::string> decodeJxlBytes(std::span<const uint8_t
 		else if (status == JXL_DEC_COLOR_ENCODING)
 		{
 			size_t iccSize = 0;
+			std::vector<uint8_t> icc;
 			if (JxlDecoderGetICCProfileSize(dec.get(), JXL_COLOR_PROFILE_TARGET_DATA, &iccSize) == JXL_DEC_SUCCESS &&
 			    iccSize > 0)
 			{
-				doc.color.iccProfile.resize(iccSize);
-				if (JxlDecoderGetColorAsICCProfile(dec.get(), JXL_COLOR_PROFILE_TARGET_DATA,
-				                                   doc.color.iccProfile.data(), iccSize) != JXL_DEC_SUCCESS)
+				icc.resize(iccSize);
+				if (JxlDecoderGetColorAsICCProfile(dec.get(), JXL_COLOR_PROFILE_TARGET_DATA, icc.data(), iccSize) !=
+				    JXL_DEC_SUCCESS)
 				{
-					doc.color.iccProfile.clear();
+					icc.clear();
 				}
 			}
 			JxlColorEncoding enc{};
-			if (JxlDecoderGetColorAsEncodedProfile(dec.get(), JXL_COLOR_PROFILE_TARGET_DATA, &enc) == JXL_DEC_SUCCESS)
+			if (!icc.empty())
 			{
+				doc.color = IccProfile{std::move(icc)};
+			}
+			else if (JxlDecoderGetColorAsEncodedProfile(dec.get(), JXL_COLOR_PROFILE_TARGET_DATA, &enc) ==
+			         JXL_DEC_SUCCESS)
+			{
+				ParametricColor parametric;
 				if (enc.primaries == JXL_PRIMARIES_P3)
-					doc.color.primaries = ColorPrimaries::DisplayP3;
+					parametric.primaries = ColorPrimaries::DisplayP3;
 				else if (enc.primaries == JXL_PRIMARIES_2100)
-					doc.color.primaries = ColorPrimaries::Bt2020;
-				else
-					doc.color.primaries = ColorPrimaries::Bt709;
-				doc.color.isLinear = (enc.transfer_function == JXL_TRANSFER_FUNCTION_LINEAR);
+					parametric.primaries = ColorPrimaries::Bt2020;
+				if (enc.transfer_function == JXL_TRANSFER_FUNCTION_LINEAR)
+					parametric.transfer = TransferFunction::Linear;
+				doc.color = parametric;
 			}
 		}
 		else if (status == JXL_DEC_BOX)
@@ -213,7 +220,6 @@ std::expected<ImageDocument, std::string> decodeJxlBytes(std::span<const uint8_t
 	}
 
 	if (doc.primary.isEmpty()) return std::unexpected("JXL contained no image frame.");
-	FormatCodec::populateColorDescription(doc.color);
 
 	if (decodeGainMap && !jhgm.data.empty())
 	{
@@ -432,10 +438,9 @@ public:
 			return std::unexpected("JxlEncoderSetBasicInfo failed.");
 		}
 
-		if (!settings.stripIcc && !doc.color.iccProfile.empty())
+		if (const std::span<const uint8_t> icc = iccBytes(doc.color); !settings.stripIcc && !icc.empty())
 		{
-			if (JxlEncoderSetICCProfile(enc.get(), doc.color.iccProfile.data(), doc.color.iccProfile.size()) !=
-			    JXL_ENC_SUCCESS)
+			if (JxlEncoderSetICCProfile(enc.get(), icc.data(), icc.size()) != JXL_ENC_SUCCESS)
 			{
 				return std::unexpected("JxlEncoderSetICCProfile failed.");
 			}
@@ -444,11 +449,32 @@ public:
 		{
 			JxlColorEncoding colorEnc{};
 			JxlColorEncodingSetToSRGB(&colorEnc, JXL_FALSE);
-			if (doc.color.primaries == ColorPrimaries::DisplayP3)
-				colorEnc.primaries = JXL_PRIMARIES_P3;
-			else if (doc.color.primaries == ColorPrimaries::Bt2020)
-				colorEnc.primaries = JXL_PRIMARIES_2100;
-			if (doc.color.isLinear) colorEnc.transfer_function = JXL_TRANSFER_FUNCTION_LINEAR;
+			if (const auto * parametric = std::get_if<ParametricColor>(&doc.color))
+			{
+				switch (parametric->primaries)
+				{
+				case ColorPrimaries::Bt709:
+					break;
+				case ColorPrimaries::DisplayP3:
+					colorEnc.primaries = JXL_PRIMARIES_P3;
+					break;
+				case ColorPrimaries::Bt2020:
+					colorEnc.primaries = JXL_PRIMARIES_2100;
+					break;
+				default:
+					return std::unexpected("The JPEG XL encoder does not support the color primaries.");
+				}
+				switch (parametric->transfer)
+				{
+				case TransferFunction::Srgb:
+					break;
+				case TransferFunction::Linear:
+					colorEnc.transfer_function = JXL_TRANSFER_FUNCTION_LINEAR;
+					break;
+				default:
+					return std::unexpected("The JPEG XL encoder does not support the transfer function.");
+				}
+			}
 			if (JxlEncoderSetColorEncoding(enc.get(), &colorEnc) != JXL_ENC_SUCCESS)
 			{
 				return std::unexpected("JxlEncoderSetColorEncoding failed.");

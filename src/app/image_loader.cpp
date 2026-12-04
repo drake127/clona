@@ -1,5 +1,6 @@
 #include "image_loader.h"
 #include "image_codec.h"
+#include "vulkan_renderer.h"
 
 #include <QCollator>
 #include <QDir>
@@ -52,17 +53,12 @@ std::expected<DecodedImage, std::string> ImageLoader::loadForGpu(const QString &
 	{
 		std::println(stderr, "clona: {}: ignoring {}", path.toStdString(), feature);
 	}
-	QString csName = QString::fromStdString(doc.color.description);
-	if (csName.isEmpty()) csName = QStringLiteral("sRGB (assumed)");
-
-	QByteArray icc;
-	if (!doc.color.iccProfile.empty())
-	{
-		icc = QByteArray(reinterpret_cast<const char *>(doc.color.iccProfile.data()),
-		                 static_cast<qsizetype>(doc.color.iccProfile.size()));
-	}
-	return DecodedImage{std::move(doc.primary), std::move(doc.gainMap), std::move(icc), std::move(csName),
-	                    doc.color.isLinear,     doc.color.primaries,    1.0f,           doc.geometry};
+	// Derived here on the worker thread: lcms2 parses the ICC profile for its description and primaries.
+	const ColorPrimaries gainMapPrimaries = doc.gainMap ? estimatePrimaries(doc.color) : ColorPrimaries::Bt709;
+	const uint64_t iccSignature = VulkanRenderer::computeIccSignature(iccBytes(doc.color));
+	QString csName = QString::fromStdString(describeColor(doc.color));
+	return DecodedImage{std::move(doc.primary), std::move(doc.gainMap), std::move(doc.color), iccSignature,
+	                    std::move(csName),      gainMapPrimaries,       doc.geometry};
 }
 
 // -----------------------------------------------------------------------------

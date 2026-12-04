@@ -4,8 +4,6 @@
 #include "image_buffer.h"
 #include "types.h"
 
-#include <QByteArray>
-
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -37,10 +35,10 @@ struct TileDraw
 	const GpuTexture * texture = nullptr;
 	const GpuTexture * gainMapTex = nullptr;       ///< Optional 8-bit Gray8/Rgba8 Gain Map texture.
 	const GainMapParams * gainMapParams = nullptr; ///< Non-null when GPU Gain Map reconstruction is active.
-	const QByteArray * iccProfile = nullptr;
-	uint64_t iccSignature = 0;
-	bool srcIsLinear = false;
-	ColorPrimaries srcPrimaries = ColorPrimaries::Bt709;
+	const ColorInfo * color = nullptr;             ///< Color of the texture; null means sRGB.
+	uint64_t iccSignature = 0;                     ///< computeIccSignature() of an ICC profile in @c color.
+	/// Primaries the gain map is applied in (ISO 21496-1 defines them by the base or alternate image).
+	ColorPrimaries gainMapPrimaries = ColorPrimaries::Bt709;
 	float hdrPeakScale = 1.0f; ///< Peak luminance relative to SDR white (1.0 = SDR, >1.0 = HDR).
 	/// Subpixel crop in stored image pixels (x0 > x1 mirrors), rotated by @c clockwiseTurns onto the dst rect.
 	/// All zero means the whole texture.
@@ -94,7 +92,7 @@ public:
 	[[nodiscard]] std::string initError() const;
 
 	/// Computes a fast 64-bit signature for an ICC profile (used by libplacebo to cache GPU 3D LUTs).
-	[[nodiscard]] static uint64_t computeIccSignature(const QByteArray & icc) noexcept;
+	[[nodiscard]] static uint64_t computeIccSignature(std::span<const uint8_t> icc) noexcept;
 
 	/// Returns the compiled libplacebo version string (e.g. "v7.387.0").
 	[[nodiscard]] static const char * libplaceboVersion() noexcept;

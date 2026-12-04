@@ -5,7 +5,6 @@
 #include "view_layout.h"
 #include "vulkan_renderer.h"
 
-#include <QByteArray>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
@@ -225,7 +224,6 @@ private slots:
 		QVERIFY(m_renderer.uploadTexture(img, tex.tex));
 		TileDraw tile{};
 		tile.texture = &tex.tex;
-		tile.srcPrimaries = ColorPrimaries::Bt709;
 
 		ImageBuffer down;
 		QVERIFY(m_renderer.renderToScRgbFp16(tile, down, 1.0f, false, kW / 2, kH / 2, downscaler));
@@ -288,13 +286,7 @@ private slots:
 
 		TexGuard tex{m_renderer, {}};
 		QVERIFY(m_renderer.uploadTexture(docRes->primary, tex.tex));
-		QByteArray iccQa(reinterpret_cast<const char *>(docRes->color.iccProfile.data()),
-		                 static_cast<qsizetype>(docRes->color.iccProfile.size()));
-		TileDraw tile{};
-		tile.texture = &tex.tex;
-		tile.iccProfile = iccQa.isEmpty() ? nullptr : &iccQa;
-		tile.iccSignature = VulkanRenderer::computeIccSignature(iccQa);
-		tile.srcPrimaries = docRes->color.primaries;
+		const TileDraw tile = tileWithColor(tex.tex, docRes->color);
 
 		ImageBuffer out;
 		QVERIFY(m_renderer.renderToScRgbFp16(tile, out));
@@ -397,15 +389,13 @@ private slots:
 		const auto docRes = ImageCodec::decode(path);
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(docRes->primary.format, PixelFormat::Rgba16F);
-		QCOMPARE(docRes->color.primaries, ColorPrimaries::DisplayP3);
-		QVERIFY(docRes->color.isLinear);
+		QCOMPARE(estimatePrimaries(docRes->color), ColorPrimaries::DisplayP3);
 
 		TexGuard tex{m_renderer, {}};
 		QVERIFY(m_renderer.uploadTexture(docRes->primary, tex.tex));
-		TileDraw tile{};
-		tile.texture = &tex.tex;
-		tile.srcIsLinear = docRes->color.isLinear;
-		tile.srcPrimaries = docRes->color.primaries;
+		// The color the file was written with: the ICC profile libjxl gives on decoding clips the HDR range.
+		const ColorInfo linearP3 = ParametricColor{ColorPrimaries::DisplayP3, TransferFunction::Linear};
+		TileDraw tile = tileWithColor(tex.tex, linearP3);
 		tile.hdrPeakScale = 4.0f;
 
 		// HDR display (4.0x headroom): exact passthrough of >1.0 peaks and unbounded P3 red.
@@ -458,14 +448,13 @@ private slots:
 
 		const auto docRes = ImageCodec::decode(path);
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
-		QVERIFY2(docRes->color.iccProfile.empty(), "Expected CICP-only AVIF without ICC profile");
-		QCOMPARE(static_cast<int>(docRes->color.primaries), expectedPrim);
+		const auto * parametric = std::get_if<ParametricColor>(&docRes->color);
+		QVERIFY2(parametric, "Expected CICP-only AVIF without ICC profile");
+		QCOMPARE(static_cast<int>(parametric->primaries), expectedPrim);
 
 		TexGuard tex{m_renderer, {}};
 		QVERIFY(m_renderer.uploadTexture(docRes->primary, tex.tex));
-		TileDraw tile{};
-		tile.texture = &tex.tex;
-		tile.srcPrimaries = docRes->color.primaries;
+		const TileDraw tile = tileWithColor(tex.tex, docRes->color);
 
 		ImageBuffer out;
 		QVERIFY(m_renderer.renderToScRgbFp16(tile, out));
@@ -498,7 +487,6 @@ private slots:
 		QVERIFY(m_renderer.uploadTexture(srgbImg, srgbTex.tex));
 		TileDraw srgbTile{};
 		srgbTile.texture = &srgbTex.tex;
-		srgbTile.srcPrimaries = ColorPrimaries::Bt709;
 
 		ImageBuffer p3Out;
 		QVERIFY(m_renderer.renderToScRgbFp16(srgbTile, p3Out, 1.0f, false, 0, 0, Downscaler::Hermite,
@@ -526,13 +514,8 @@ private slots:
 		         "sRGB pure red was not gamut-mapped cleanly into Display P3 Gamma 2.2");
 
 		// 2. Display P3 ICC pure red (1, 0, 0) -> Display P3 Gamma 2.2 must stay (1.0, 0.0, 0.0).
-		const std::vector<uint8_t> p3Icc = createDisplayP3Icc();
-		QByteArray p3Qa(reinterpret_cast<const char *>(p3Icc.data()), static_cast<qsizetype>(p3Icc.size()));
-		TileDraw p3Tile{};
-		p3Tile.texture = &srgbTex.tex;
-		p3Tile.iccProfile = &p3Qa;
-		p3Tile.iccSignature = VulkanRenderer::computeIccSignature(p3Qa);
-		p3Tile.srcPrimaries = ColorPrimaries::DisplayP3;
+		const ColorInfo p3Icc = IccProfile{createDisplayP3Icc()};
+		const TileDraw p3Tile = tileWithColor(srgbTex.tex, p3Icc);
 
 		ImageBuffer p3Direct;
 		QVERIFY(m_renderer.renderToScRgbFp16(p3Tile, p3Direct, 1.0f, false, 0, 0, Downscaler::Hermite,

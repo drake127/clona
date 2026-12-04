@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace clona
@@ -30,13 +31,29 @@ enum class PixelFormat
 	Rgba32F, ///< 4-channel 32-bit float RGBA.
 };
 
-/// Well-known RGB primaries for CICP / linear HDR frames without an embedded ICC profile.
-enum class ColorPrimaries
+/// Color primaries the renderer can display, numbered by their ITU-T H.273 (CICP) code points.
+enum class ColorPrimaries : uint8_t
 {
-	Unknown,
-	Bt709,     ///< sRGB / Rec.709 primaries (D65).
-	DisplayP3, ///< DCI-P3 primaries with D65 white point.
-	Bt2020,    ///< Rec.2020 wide-gamut primaries (D65).
+	Bt709 = 1,      ///< sRGB / Rec.709 (D65).
+	Bt470M = 4,     ///< BT.470 System M (C).
+	Bt601_625 = 5,  ///< BT.601 625-line, EBU (D65).
+	Bt601_525 = 6,  ///< BT.601 525-line, SMPTE C (D65).
+	Bt2020 = 9,     ///< Rec.2020 / Rec.2100 (D65).
+	Dci = 11,       ///< DCI-P3 (DCI white).
+	DisplayP3 = 12, ///< DCI-P3 primaries with D65 white point.
+	Ebu3213 = 22,   ///< EBU Tech. 3213-E (D65).
+};
+
+/// Transfer functions the renderer can display, numbered by their ITU-T H.273 (CICP) code points.
+enum class TransferFunction : uint8_t
+{
+	Bt709 = 1,   ///< Rec.709 camera curve, shown with the BT.1886 display curve.
+	Gamma22 = 4, ///< Pure power 2.2.
+	Gamma28 = 5, ///< Pure power 2.8.
+	Linear = 8,  ///< Linear light, 1.0 = SDR white.
+	Srgb = 13,   ///< IEC 61966-2-1 sRGB.
+	Pq = 16,     ///< SMPTE ST 2084 (Rec.2100 PQ).
+	Hlg = 18,    ///< ARIB STD-B67 (Rec.2100 HLG).
 };
 
 /// Contiguous, reference-counted pixel buffer for images and gain maps (zero-copy across cache & UI,
@@ -149,13 +166,37 @@ struct ImageBuffer
 };
 
 /// Colorimetric metadata associated with an ImageBuffer.
-struct ColorInfo
+/// Color described by parameters (CICP and similar), the only form that can describe HDR.
+struct ParametricColor
 {
-	std::vector<uint8_t> iccProfile;
 	ColorPrimaries primaries = ColorPrimaries::Bt709;
-	bool isLinear = false;
-	std::string description;
+	TransferFunction transfer = TransferFunction::Srgb;
+	bool operator==(const ParametricColor &) const = default;
 };
+
+/// Color described by an embedded ICC profile (SDR only: ICC is relative to media white).
+struct IccProfile
+{
+	std::vector<uint8_t> bytes;
+	bool operator==(const IccProfile &) const = default;
+};
+
+/// Color of the decoded pixels as the file states it, after the precedence rules of its format.
+/// Holds only what the renderer can display; anything else is reported in ImageDocument::ignored.
+using ColorInfo = std::variant<ParametricColor, IccProfile>;
+
+/// Primaries of @p color: the parametric ones, or those detectPrimariesFromIcc() estimates for an ICC profile.
+[[nodiscard]] ColorPrimaries estimatePrimaries(const ColorInfo & color);
+
+/// The ICC profile of @p color, empty when it is described by parameters.
+[[nodiscard]] inline std::span<const uint8_t> iccBytes(const ColorInfo & color) noexcept
+{
+	const auto * icc = std::get_if<IccProfile>(&color);
+	return icc ? std::span<const uint8_t>(icc->bytes) : std::span<const uint8_t>{};
+}
+
+/// Human-readable name of @p color (the ICC profile description, or the parametric primaries).
+[[nodiscard]] std::string describeColor(const ColorInfo & color);
 
 /// ISO/IEC 21496-1 / Ultra HDR Gain Map parameters (log2 domain, supports 1- or 3-channel maps).
 struct GainMapParams

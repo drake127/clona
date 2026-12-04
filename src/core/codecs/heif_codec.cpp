@@ -227,10 +227,10 @@ public:
 		const size_t iccSize = heif_image_handle_get_raw_color_profile_size(handle);
 		if (iccSize > 0)
 		{
-			doc.color.iccProfile.resize(iccSize);
-			if (heif_image_handle_get_raw_color_profile(handle, doc.color.iccProfile.data()).code != heif_error_Ok)
+			std::vector<uint8_t> icc(iccSize);
+			if (heif_image_handle_get_raw_color_profile(handle, icc.data()).code == heif_error_Ok)
 			{
-				doc.color.iccProfile.clear();
+				doc.color = IccProfile{std::move(icc)};
 			}
 		}
 		else
@@ -238,20 +238,24 @@ public:
 			heif_color_profile_nclx * nclx = nullptr;
 			if (heif_image_handle_get_nclx_color_profile(handle, &nclx).code == heif_error_Ok && nclx)
 			{
+				ParametricColor parametric;
 				if (nclx->color_primaries == heif_color_primaries_ITU_R_BT_2020_2_and_2100_0)
 				{
-					doc.color.primaries = ColorPrimaries::Bt2020;
+					parametric.primaries = ColorPrimaries::Bt2020;
 				}
 				else if (nclx->color_primaries == 12)
 				{
-					doc.color.primaries = ColorPrimaries::DisplayP3;
+					parametric.primaries = ColorPrimaries::DisplayP3;
 				}
-				doc.color.isLinear = (nclx->transfer_characteristics == heif_transfer_characteristic_linear);
+				if (nclx->transfer_characteristics == heif_transfer_characteristic_linear)
+				{
+					parametric.transfer = TransferFunction::Linear;
+				}
+				doc.color = parametric;
 				reportUnappliedCicp(nclx->color_primaries, nclx->transfer_characteristics, doc.ignored);
 				heif_nclx_color_profile_free(nclx);
 			}
 		}
-		populateColorDescription(doc.color);
 
 		if (decodeGainMap)
 		{
@@ -377,9 +381,9 @@ public:
 			}
 		}
 
-		if (!settings.stripIcc && !doc.color.iccProfile.empty())
+		if (const std::span<const uint8_t> icc = iccBytes(doc.color); !settings.stripIcc && !icc.empty())
 		{
-			heif_image_set_raw_color_profile(hImg, "prof", doc.color.iccProfile.data(), doc.color.iccProfile.size());
+			heif_image_set_raw_color_profile(hImg, "prof", icc.data(), icc.size());
 		}
 
 		// libheif writes 'irot'/'imir' for the orientation; the pixels are encoded as stored.

@@ -327,10 +327,8 @@ private slots:
 
 		GpuTexture tex;
 		QVERIFY(m_renderer.uploadTexture(src, tex));
-		TileDraw tile{};
-		tile.texture = &tex;
-		tile.srcIsLinear = true;
-		tile.srcPrimaries = ColorPrimaries::Bt709;
+		const ColorInfo linearSrgb = ParametricColor{ColorPrimaries::Bt709, TransferFunction::Linear};
+		TileDraw tile = tileWithColor(tex, linearSrgb);
 		tile.hdrPeakScale = 3.0f;
 
 		ImageBuffer out;
@@ -469,13 +467,7 @@ private slots:
 
 		GpuTexture tex;
 		QVERIFY(m_renderer.uploadTexture(docRes->primary, tex));
-		QByteArray iccQa(reinterpret_cast<const char *>(docRes->color.iccProfile.data()),
-		                 static_cast<qsizetype>(docRes->color.iccProfile.size()));
-		TileDraw tile{};
-		tile.texture = &tex;
-		tile.iccProfile = iccQa.isEmpty() ? nullptr : &iccQa;
-		tile.iccSignature = VulkanRenderer::computeIccSignature(iccQa);
-		tile.srcPrimaries = docRes->color.primaries;
+		const TileDraw tile = tileWithColor(tex, docRes->color);
 
 		ImageBuffer scRgb;
 		QVERIFY(m_renderer.renderToScRgbFp16(tile, scRgb));

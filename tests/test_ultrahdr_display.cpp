@@ -615,15 +615,9 @@ private slots:
 		QVERIFY(m_renderer.uploadTexture(doc.primary, baseTex.tex));
 		QVERIFY(m_renderer.uploadTexture(doc.gainMap->image, gmTex.tex));
 
-		QByteArray iccQa(reinterpret_cast<const char *>(doc.color.iccProfile.data()),
-		                 static_cast<qsizetype>(doc.color.iccProfile.size()));
-		TileDraw tile{};
-		tile.texture = &baseTex.tex;
+		TileDraw tile = tileWithColor(baseTex.tex, doc.color);
 		tile.gainMapTex = &gmTex.tex;
 		tile.gainMapParams = &doc.gainMap->params;
-		tile.iccProfile = iccQa.isEmpty() ? nullptr : &iccQa;
-		tile.iccSignature = VulkanRenderer::computeIccSignature(iccQa);
-		tile.srcPrimaries = doc.color.primaries;
 
 		// 3a. HDR display (headroom = 4.0x = +2.0 EV): full HDR dynamic range passthrough!
 		ImageBuffer hdrOut;

@@ -73,6 +73,17 @@ inline std::vector<uint8_t> createDisplayP3Icc()
 	return out;
 }
 
+/// The tile of @p texture with @p color, described as ImageLoader::loadForGpu() and PhotoItem do it.
+inline TileDraw tileWithColor(const GpuTexture & texture, const ColorInfo & color)
+{
+	TileDraw tile{};
+	tile.texture = &texture;
+	tile.color = &color;
+	tile.iccSignature = VulkanRenderer::computeIccSignature(iccBytes(color));
+	tile.gainMapPrimaries = estimatePrimaries(color);
+	return tile;
+}
+
 inline std::array<float, 4> readFp16Pixel(const ImageBuffer & buf, int x, int y)
 {
 	const auto * px = reinterpret_cast<const qfloat16 *>(buf.constScanLine(y) + static_cast<size_t>(x) * 8);

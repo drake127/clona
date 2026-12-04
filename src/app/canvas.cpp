@@ -830,7 +830,7 @@ void Canvas::onImageDecoded(const QString & path, int maxDim, std::expected<Deco
 		item.imgWidth = 0;
 		item.imgHeight = 0;
 		item.pendingImage = {};
-		item.iccProfile.clear();
+		item.color = {};
 		item.iccSignature = 0;
 		item.sourceCS = QStringLiteral("Load error");
 	}

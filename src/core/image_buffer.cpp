@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 namespace clona
@@ -313,6 +314,74 @@ ColorPrimaries detectPrimariesFromIcc(std::span<const uint8_t> icc)
 	if (minVal < -0.30f) return ColorPrimaries::Bt2020;
 	if (minVal < -0.05f) return ColorPrimaries::DisplayP3;
 	return ColorPrimaries::Bt709;
+}
+
+namespace
+{
+
+std::string primariesName(ColorPrimaries primaries)
+{
+	switch (primaries)
+	{
+	case ColorPrimaries::Bt709:
+		return "sRGB";
+	case ColorPrimaries::Bt470M:
+		return "BT.470 System M";
+	case ColorPrimaries::Bt601_625:
+		return "BT.601 (625 lines)";
+	case ColorPrimaries::Bt601_525:
+		return "BT.601 (525 lines)";
+	case ColorPrimaries::Bt2020:
+		return "Rec.2020";
+	case ColorPrimaries::Dci:
+		return "DCI-P3";
+	case ColorPrimaries::DisplayP3:
+		return "Display P3";
+	case ColorPrimaries::Ebu3213:
+		return "EBU 3213";
+	}
+	return "sRGB";
+}
+
+std::string_view transferSuffix(TransferFunction transfer)
+{
+	switch (transfer)
+	{
+	case TransferFunction::Srgb:
+		return "";
+	case TransferFunction::Bt709:
+		return " (BT.709)";
+	case TransferFunction::Gamma22:
+		return " (Gamma 2.2)";
+	case TransferFunction::Gamma28:
+		return " (Gamma 2.8)";
+	case TransferFunction::Linear:
+		return " (Linear)";
+	case TransferFunction::Pq:
+		return " (PQ)";
+	case TransferFunction::Hlg:
+		return " (HLG)";
+	}
+	return "";
+}
+
+} // namespace
+
+ColorPrimaries estimatePrimaries(const ColorInfo & color)
+{
+	const auto * parametric = std::get_if<ParametricColor>(&color);
+	return parametric ? parametric->primaries : detectPrimariesFromIcc(iccBytes(color));
+}
+
+std::string describeColor(const ColorInfo & color)
+{
+	if (const auto * icc = std::get_if<IccProfile>(&color))
+	{
+		if (std::string desc = describeIccProfile(icc->bytes); !desc.empty()) return desc;
+		return primariesName(detectPrimariesFromIcc(icc->bytes));
+	}
+	const auto & parametric = std::get<ParametricColor>(color);
+	return primariesName(parametric.primaries) + std::string(transferSuffix(parametric.transfer));
 }
 
 } // namespace clona

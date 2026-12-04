@@ -141,13 +141,12 @@ std::expected<ImageDocument, std::string> decodeJpegRawBytes(std::span<const uin
 	doc.primary.allocate(static_cast<int>(cinfo.output_width), static_cast<int>(cinfo.output_height),
 	                     outGray ? PixelFormat::Gray8 : PixelFormat::Rgba8, false);
 	// APP2 markers are saved while reading the header and freed by jpeg_finish_decompress().
-	doc.color.iccProfile = extractJpegIcc(&cinfo);
+	if (std::vector<uint8_t> icc = extractJpegIcc(&cinfo); !icc.empty()) doc.color = IccProfile{std::move(icc)};
 
 	if (!jpegReadPixels(cinfo, doc.primary.rawData(), doc.primary.strideBytes))
 	{
 		return std::unexpected(std::string("libjpeg decode error: ") + jerr.msg);
 	}
-	FormatCodec::populateColorDescription(doc.color);
 	return doc;
 }
 
@@ -405,7 +404,7 @@ public:
 	                                        const ExportSettings & settings,
 	                                        const PreparedMetadata & meta) const override
 	{
-		const std::span<const uint8_t> icc = settings.stripIcc ? std::span<const uint8_t>{} : doc.color.iccProfile;
+		const std::span<const uint8_t> icc = settings.stripIcc ? std::span<const uint8_t>{} : iccBytes(doc.color);
 		auto primRes = encodeJpegToMemory(doc.primary, icc, settings.jpegQuality, settings.jpegProgressive);
 		if (!primRes) return std::unexpected(primRes.error());
 

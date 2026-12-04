@@ -5,7 +5,6 @@
 #include "view_layout.h"
 #include "vulkan_renderer.h"
 
-#include <QByteArray>
 #include <QString>
 #include <QVector2D>
 
@@ -23,9 +22,9 @@ struct PhotoItem
 {
 	QString filePath;
 	int maxDimBucket = 0; ///< 0 = full resolution, >0 = preview resolution bucket.
-	bool isLinear = false;
-	ColorPrimaries primaries = ColorPrimaries::Bt709;
-	float hdrPeakScale = 1.0f;
+	ColorInfo color;
+	uint64_t iccSignature = 0;
+	ColorPrimaries gainMapPrimaries = ColorPrimaries::Bt709;
 	int imgWidth = 0;  ///< Width as displayed (after crop and orientation).
 	int imgHeight = 0; ///< Height as displayed (after crop and orientation).
 	int storedWidth = 0;
@@ -34,8 +33,6 @@ struct PhotoItem
 	ImageBuffer pendingImage;   ///< Cleared immediately once uploaded to Vulkan VRAM.
 	ImageBuffer pendingGainMap; ///< Optional tiny 8-bit Gain Map uploaded to VRAM.
 	std::optional<GainMapParams> gainMapParams;
-	QByteArray iccProfile;
-	uint64_t iccSignature = 0;
 	QString sourceCS;
 	GpuTexture gpuTex;
 	GpuTexture gainMapTex;
@@ -46,9 +43,9 @@ struct PhotoItem
 	void applyDecoded(const DecodedImage & decoded)
 	{
 		loading = false;
-		isLinear = decoded.isLinear;
-		primaries = decoded.primaries;
-		hdrPeakScale = decoded.hdrPeakScale;
+		color = decoded.color;
+		iccSignature = decoded.iccSignature;
+		gainMapPrimaries = decoded.gainMapPrimaries;
 		storedWidth = decoded.image.width;
 		storedHeight = decoded.image.height;
 		geometry = decoded.geometry;
@@ -67,8 +64,6 @@ struct PhotoItem
 			gainMapParams.reset();
 			gainMapTexDirty = false;
 		}
-		iccProfile = decoded.iccProfile;
-		iccSignature = VulkanRenderer::computeIccSignature(iccProfile);
 		sourceCS = decoded.sourceColorSpace;
 		texDirty = true;
 	}
@@ -138,11 +133,9 @@ struct PhotoItem
 		    .texture = &gpuTex,
 		    .gainMapTex = useGm ? &gainMapTex : nullptr,
 		    .gainMapParams = useGm ? &*gainMapParams : nullptr,
-		    .iccProfile = &iccProfile,
+		    .color = &color,
 		    .iccSignature = iccSignature,
-		    .srcIsLinear = isLinear,
-		    .srcPrimaries = primaries,
-		    .hdrPeakScale = hdrPeakScale,
+		    .gainMapPrimaries = gainMapPrimaries,
 		    .srcX0 = stored.crop.x0,
 		    .srcY0 = stored.crop.y0,
 		    .srcX1 = stored.crop.x1,

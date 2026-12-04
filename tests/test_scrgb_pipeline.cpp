@@ -523,34 +523,18 @@ private slots:
 
 		if (colorSpace == TestColorSpace::NoIcc && format != TestFileFormat::Jxl)
 		{
-			QVERIFY(doc.color.iccProfile.empty());
-			QCOMPARE(doc.color.primaries, ColorPrimaries::Bt709);
-			QVERIFY(!doc.color.isLinear);
+			QCOMPARE(doc.color, ColorInfo{ParametricColor{}});
 		}
 		else if (colorSpace != TestColorSpace::NoIcc)
 		{
-			QVERIFY(!doc.color.iccProfile.empty());
+			QVERIFY(std::holds_alternative<IccProfile>(doc.color));
 		}
 
 		// 2. Upload to Vulkan and render 1:1 into FP16 linear scRGB via the production pipeline.
 		GpuTexture gpuTex;
 		QVERIFY2(m_renderer.uploadTexture(doc.primary, gpuTex), "VulkanRenderer::uploadTexture failed");
 
-		QByteArray iccQa;
-		uint64_t iccSig = 0;
-		if (!doc.color.iccProfile.empty())
-		{
-			iccQa = QByteArray(reinterpret_cast<const char *>(doc.color.iccProfile.data()),
-			                   static_cast<qsizetype>(doc.color.iccProfile.size()));
-			iccSig = VulkanRenderer::computeIccSignature(iccQa);
-		}
-
-		TileDraw tile{};
-		tile.texture = &gpuTex;
-		tile.iccProfile = iccQa.isEmpty() ? nullptr : &iccQa;
-		tile.iccSignature = iccSig;
-		tile.srcIsLinear = doc.color.isLinear;
-		tile.srcPrimaries = doc.color.primaries;
+		const TileDraw tile = tileWithColor(gpuTex, doc.color);
 
 		ImageBuffer scRgbFp16;
 		const bool ok = m_renderer.renderToScRgbFp16(tile, scRgbFp16);

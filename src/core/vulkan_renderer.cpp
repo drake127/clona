@@ -152,47 +152,72 @@ pl_render_params makeStillRenderParams(Downscaler downscaler, bool gamutOverlay)
 	return params;
 }
 
-/// Configures source frame colorimetry (embedded ICC profile, linear primaries + HDR peak, or SDR primaries).
+pl_color_primaries toPlacebo(ColorPrimaries primaries) noexcept
+{
+	switch (primaries)
+	{
+	case ColorPrimaries::Bt709:
+		return PL_COLOR_PRIM_BT_709;
+	case ColorPrimaries::Bt470M:
+		return PL_COLOR_PRIM_BT_470M;
+	case ColorPrimaries::Bt601_625:
+		return PL_COLOR_PRIM_BT_601_625;
+	case ColorPrimaries::Bt601_525:
+		return PL_COLOR_PRIM_BT_601_525;
+	case ColorPrimaries::Bt2020:
+		return PL_COLOR_PRIM_BT_2020;
+	case ColorPrimaries::Dci:
+		return PL_COLOR_PRIM_DCI_P3;
+	case ColorPrimaries::DisplayP3:
+		return PL_COLOR_PRIM_DISPLAY_P3;
+	case ColorPrimaries::Ebu3213:
+		return PL_COLOR_PRIM_EBU_3213;
+	}
+	return PL_COLOR_PRIM_BT_709;
+}
+
+pl_color_transfer toPlacebo(TransferFunction transfer) noexcept
+{
+	switch (transfer)
+	{
+	case TransferFunction::Bt709:
+		return PL_COLOR_TRC_BT_1886;
+	case TransferFunction::Gamma22:
+		return PL_COLOR_TRC_GAMMA22;
+	case TransferFunction::Gamma28:
+		return PL_COLOR_TRC_GAMMA28;
+	case TransferFunction::Linear:
+		return PL_COLOR_TRC_LINEAR;
+	case TransferFunction::Srgb:
+		return PL_COLOR_TRC_SRGB;
+	case TransferFunction::Pq:
+		return PL_COLOR_TRC_PQ;
+	case TransferFunction::Hlg:
+		return PL_COLOR_TRC_HLG;
+	}
+	return PL_COLOR_TRC_SRGB;
+}
+
+/// Describes the color of the tile's texture to libplacebo: its ICC profile, or its parametric description.
 void configureTileSrcColor(pl_frame & srcFrame, const TileDraw & tile) noexcept
 {
-	if (tile.iccProfile && !tile.iccProfile->isEmpty())
+	srcFrame.color = pl_color_space_srgb;
+	if (!tile.color) return;
+	if (const auto * icc = std::get_if<IccProfile>(tile.color))
 	{
-		srcFrame.color = pl_color_space_srgb;
-		srcFrame.profile.data = tile.iccProfile->constData();
-		srcFrame.profile.len = static_cast<size_t>(tile.iccProfile->size());
+		srcFrame.profile.data = icc->bytes.data();
+		srcFrame.profile.len = icc->bytes.size();
 		srcFrame.profile.signature = tile.iccSignature;
+		return;
 	}
-	else if (tile.srcIsLinear)
+	const auto & parametric = std::get<ParametricColor>(*tile.color);
+	srcFrame.color.primaries = toPlacebo(parametric.primaries);
+	srcFrame.color.transfer = toPlacebo(parametric.transfer);
+	if (parametric.transfer == TransferFunction::Linear && tile.hdrPeakScale > 1.01f)
 	{
-		switch (tile.srcPrimaries)
-		{
-		case ColorPrimaries::DisplayP3:
-			srcFrame.color.primaries = PL_COLOR_PRIM_DISPLAY_P3;
-			break;
-		case ColorPrimaries::Bt2020:
-			srcFrame.color.primaries = PL_COLOR_PRIM_BT_2020;
-			break;
-		case ColorPrimaries::Bt709:
-		case ColorPrimaries::Unknown:
-		default:
-			srcFrame.color.primaries = PL_COLOR_PRIM_BT_709;
-			break;
-		}
-		srcFrame.color.transfer = PL_COLOR_TRC_LINEAR;
-		if (tile.hdrPeakScale > 1.01f)
-		{
-			// Report true HDR signal peak so libplacebo tone-maps smoothly to SDR displays
-			// and passes full dynamic range through on HDR displays.
-			srcFrame.color.hdr.max_luma = PL_COLOR_SDR_WHITE * tile.hdrPeakScale;
-		}
-	}
-	else
-	{
-		srcFrame.color = pl_color_space_srgb;
-		if (tile.srcPrimaries == ColorPrimaries::DisplayP3)
-			srcFrame.color.primaries = PL_COLOR_PRIM_DISPLAY_P3;
-		else if (tile.srcPrimaries == ColorPrimaries::Bt2020)
-			srcFrame.color.primaries = PL_COLOR_PRIM_BT_2020;
+		// Report true HDR signal peak so libplacebo tone-maps smoothly to SDR displays
+		// and passes full dynamic range through on HDR displays.
+		srcFrame.color.hdr.max_luma = PL_COLOR_SDR_WHITE * tile.hdrPeakScale;
 	}
 }
 
@@ -438,7 +463,7 @@ struct VulkanRenderer::Impl
 		if (!ensureHdrWorkTex(hdrBaseTex, dstW, dstH) || !ensureHdrWorkTex(hdrOutTex, dstW, dstH)) return false;
 
 		const pl_color_primaries linPrim =
-		    (tile.srcPrimaries == ColorPrimaries::Bt2020) ? PL_COLOR_PRIM_BT_2020 : PL_COLOR_PRIM_DISPLAY_P3;
+		    (tile.gainMapPrimaries == ColorPrimaries::Bt2020) ? PL_COLOR_PRIM_BT_2020 : PL_COLOR_PRIM_DISPLAY_P3;
 
 		pl_color_repr workRepr{};
 		workRepr.sys = PL_COLOR_SYSTEM_RGB;
@@ -672,10 +697,10 @@ void VulkanRenderer::shutdown() noexcept
 	if (m_impl) m_impl->destroy();
 }
 
-uint64_t VulkanRenderer::computeIccSignature(const QByteArray & icc) noexcept
+uint64_t VulkanRenderer::computeIccSignature(std::span<const uint8_t> icc) noexcept
 {
-	if (icc.isEmpty()) return 0;
-	pl_icc_profile prof{icc.constData(), static_cast<size_t>(icc.size()), 0};
+	if (icc.empty()) return 0;
+	pl_icc_profile prof{icc.data(), icc.size(), 0};
 	pl_icc_profile_compute_signature(&prof);
 	return prof.signature;
 }

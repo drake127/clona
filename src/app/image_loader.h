@@ -2,11 +2,11 @@
 
 #include "image_buffer.h"
 
-#include <QByteArray>
 #include <QString>
 #include <QStringList>
 
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -24,11 +24,10 @@ struct DecodedImage
 {
 	ImageBuffer image;                  ///< Native GPU-uploadable primary SDR/HDR buffer.
 	std::optional<GainMapData> gainMap; ///< Optional Gain Map uploaded to GPU for real-time HDR shader.
-	QByteArray iccProfile;              ///< Embedded ICC profile bytes (empty -> use primaries/linear).
+	ColorInfo color;                    ///< Color of @c image as the file states it.
+	uint64_t iccSignature = 0;          ///< VulkanRenderer::computeIccSignature() of an ICC profile in @c color.
 	QString sourceColorSpace;           ///< Human-readable name of the input color space for status display.
-	bool isLinear = false;              ///< True when pixels are in linear light.
-	ColorPrimaries primaries = ColorPrimaries::Bt709; ///< Primaries hint when @c iccProfile is empty.
-	float hdrPeakScale = 1.0f;                        ///< Peak luminance relative to SDR white (1.0 = SDR).
+	ColorPrimaries gainMapPrimaries = ColorPrimaries::Bt709; ///< Primaries the gain map is applied in.
 	ImageGeometry geometry; ///< How @c image (and the gain map) is cropped and oriented for display.
 };
 

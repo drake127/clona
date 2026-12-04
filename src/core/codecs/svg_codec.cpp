@@ -67,7 +67,6 @@ public:
 				}
 			}
 		}
-		doc.color.description = "sRGB (SVG)";
 		return doc;
 	}
 };

@@ -71,12 +71,11 @@ public:
 		{
 			if (chunk.chunk.bytes && chunk.chunk.size > 0)
 			{
-				doc.color.iccProfile.assign(chunk.chunk.bytes, chunk.chunk.bytes + chunk.chunk.size);
+				doc.color = IccProfile{std::vector<uint8_t>(chunk.chunk.bytes, chunk.chunk.bytes + chunk.chunk.size)};
 			}
 			WebPDemuxReleaseChunkIterator(&chunk);
 		}
 		doc.geometry.orientation = webpOrientation(demux.get());
-		populateColorDescription(doc.color);
 
 		if (maxDimension > 0) doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
 		return doc;
@@ -106,13 +105,13 @@ public:
 		std::vector<uint8_t> finalBytes(webpOut, webpOut + webpSize);
 		WebPFree(webpOut);
 
-		if (!settings.stripIcc && !doc.color.iccProfile.empty())
+		if (const std::span<const uint8_t> icc = iccBytes(doc.color); !settings.stripIcc && !icc.empty())
 		{
 			WebPData imgData{finalBytes.data(), finalBytes.size()};
 			std::unique_ptr<WebPMux, decltype(&WebPMuxDelete)> mux(WebPMuxCreate(&imgData, 1), WebPMuxDelete);
 			if (mux)
 			{
-				WebPData iccData{doc.color.iccProfile.data(), doc.color.iccProfile.size()};
+				WebPData iccData{icc.data(), icc.size()};
 				WebPMuxSetChunk(mux.get(), "ICCP", &iccData, 1);
 				WebPData assembled{};
 				if (WebPMuxAssemble(mux.get(), &assembled) == WEBP_MUX_OK)

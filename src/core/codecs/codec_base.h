@@ -90,8 +90,6 @@ public:
 	/// Strips alpha from 16-bit 4-channel (Rgba16 or Rgba16F) -> tight 3-channel buffer (6 bytes/px).
 	[[nodiscard]] static std::vector<uint8_t> stripAlphaToRgb16(const ImageBuffer & rgba16);
 
-	static void populateColorDescription(ColorInfo & color);
-
 	/// Records in @p ignored what Clona does not apply yet of a CICP color description (ITU-T H.273 code points)
 	/// that a file gives instead of an ICC profile. Only sRGB, Display P3 and BT.2020 primaries and the sRGB and
 	/// linear transfer functions are applied; anything else is shown as sRGB.

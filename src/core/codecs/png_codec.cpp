@@ -277,11 +277,10 @@ public:
 		png_uint_32 iccLen = 0;
 		if (png_get_iCCP(png, info, &iccName, &compType, &iccPtr, &iccLen) == PNG_INFO_iCCP && iccPtr && iccLen > 0)
 		{
-			doc.color.iccProfile.assign(iccPtr, iccPtr + iccLen);
+			doc.color = IccProfile{std::vector<uint8_t>(iccPtr, iccPtr + iccLen)};
 		}
 		reportUnappliedColorChunks(png, info, doc.ignored);
 
-		populateColorDescription(doc.color);
 		if (maxDimension > 0) doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
 		return doc;
 	}
@@ -295,8 +294,7 @@ public:
 		const ImageBuffer src = use16 ? doc.primary.convertToRgba16() : doc.primary.convertToRgba8();
 		// Scratch row for 16-bit byte swapping / alpha stripping, allocated before the setjmp step.
 		std::vector<uint8_t> rowBuf(static_cast<size_t>(src.width) * (hasAlpha ? 4 : 3) * (use16 ? 2 : 1));
-		const std::span<const uint8_t> icc =
-		    settings.stripIcc ? std::span<const uint8_t>{} : std::span<const uint8_t>(doc.color.iccProfile);
+		const std::span<const uint8_t> icc = settings.stripIcc ? std::span<const uint8_t>{} : iccBytes(doc.color);
 
 		{
 			FILE * fp = std::fopen(dstPath.toStdString().c_str(), "wb");
