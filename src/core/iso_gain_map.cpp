@@ -483,7 +483,7 @@ std::vector<uint8_t> serializeJhgmBox(std::span<const uint8_t> isoMetadata, std:
 	    static_cast<uint8_t>((isoMetadata.size() >> 8) & 0xFF),
 	    static_cast<uint8_t>(isoMetadata.size() & 0xFF),
 	};
-	constexpr std::array<uint8_t, 5> colorEncoding{}; // has_color_encoding = false, alt_icc_size = 0
+	constexpr std::array<uint8_t, 5> colorEncoding{}; // color_encoding_size = 0, alt_icc_size = 0
 
 	std::vector<uint8_t> out;
 	out.reserve(header.size() + isoMetadata.size() + colorEncoding.size() + gainMapCodestream.size());
@@ -496,34 +496,31 @@ std::vector<uint8_t> serializeJhgmBox(std::span<const uint8_t> isoMetadata, std:
 
 std::optional<ParsedJhgmBox> parseJhgmBox(std::span<const uint8_t> boxBytes)
 {
-	if (boxBytes.size() < 8) return std::nullopt;
-	if (boxBytes[0] != 0) return std::nullopt; // jhgm_version must be 0
+	// Layout (libjxl lib/extras/gain_map.cc): u8 jhgm_version, u16 BE metadata size, ISO 21496-1 metadata,
+	// u8 color_encoding_size, bit-packed JxlColorEncoding, u32 BE alt_icc_size, compressed alt ICC,
+	// naked JXL gain map codestream (rest of the box). Sizes are untrusted: compare as `n > size - pos`.
+	if (boxBytes.size() < 3 || boxBytes[0] != 0) return std::nullopt; // jhgm_version must be 0
+	size_t pos = 1;
 
 	const uint16_t metaSize = static_cast<uint16_t>((static_cast<uint16_t>(boxBytes[1]) << 8) | boxBytes[2]);
-	const size_t afterMeta = 3 + static_cast<size_t>(metaSize);
-	if (afterMeta + 5 > boxBytes.size()) return std::nullopt;
+	pos += 2;
+	if (metaSize > boxBytes.size() - pos) return std::nullopt;
+	const auto isoMeta = boxBytes.subspan(pos, metaSize);
+	pos += metaSize;
 
-	const auto isoMeta = boxBytes.subspan(3, metaSize);
-	const uint8_t hasColorEnc = boxBytes[afterMeta];
+	if (pos >= boxBytes.size()) return std::nullopt;
+	const size_t colorEncodingSize = boxBytes[pos++];
+	if (colorEncodingSize > boxBytes.size() - pos) return std::nullopt;
+	pos += colorEncodingSize;
 
-	if (hasColorEnc == 0)
-	{
-		const size_t iccLenPos = afterMeta + 1;
-		const uint32_t altIccSize = readU32Endian(boxBytes.data() + iccLenPos, true);
-		const size_t gmPos = iccLenPos + 4 + static_cast<size_t>(altIccSize);
-		if (gmPos + 2 > boxBytes.size()) return std::nullopt;
-		return ParsedJhgmBox{isoMeta, boxBytes.subspan(gmPos)};
-	}
+	if (boxBytes.size() - pos < 4) return std::nullopt;
+	const uint32_t altIccSize = readU32Endian(boxBytes.data() + pos, true);
+	pos += 4;
+	if (altIccSize > boxBytes.size() - pos) return std::nullopt;
+	pos += altIccSize;
 
-	// Fallback if an external encoder included a bit-packed JxlColorEncoding: scan for naked JXL signature 0xFF 0x0A.
-	for (size_t pos = afterMeta + 1; pos + 2 <= boxBytes.size(); ++pos)
-	{
-		if (boxBytes[pos] == 0xFF && boxBytes[pos + 1] == 0x0A)
-		{
-			return ParsedJhgmBox{isoMeta, boxBytes.subspan(pos)};
-		}
-	}
-	return std::nullopt;
+	if (boxBytes.size() - pos < 2) return std::nullopt; // Gain map codestream (at least its signature).
+	return ParsedJhgmBox{isoMeta, boxBytes.subspan(pos)};
 }
 
 } // namespace clona
