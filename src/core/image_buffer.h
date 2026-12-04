@@ -141,6 +141,9 @@ struct ImageBuffer
 	/// High-quality box/bilinear downscale to fit within @p maxDimension (preserving aspect ratio).
 	[[nodiscard]] ImageBuffer downscaleToMaxDim(int maxDimension) const;
 
+	/// Copies the pixels inside @p rect (clamped to the image) without resampling.
+	[[nodiscard]] ImageBuffer copyRect(const PixelRect & rect) const;
+
 	/// Format conversion helpers.
 	[[nodiscard]] ImageBuffer convertToRgba8() const;
 	[[nodiscard]] ImageBuffer convertToRgba16() const;

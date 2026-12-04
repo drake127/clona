@@ -221,6 +221,62 @@ private slots:
 		QCOMPARE(sampledRed(stored, s, whole, 2, 0), 20);
 	}
 
+	void testComposeOrientations()
+	{
+		const ImageBuffer pattern = make2x3Rgba8Pattern();
+		for (int first = 1; first <= 8; ++first)
+		{
+			for (int second = 1; second <= 8; ++second)
+			{
+				const ImageBuffer twice = pattern.applyExifOrientation(first).applyExifOrientation(second);
+				const Orientation composed =
+				    composeOrientations(*orientationFromExif(first), *orientationFromExif(second));
+				const ImageBuffer once = pattern.applyExifOrientation(static_cast<int>(composed));
+				QCOMPARE(once.width, twice.width);
+				QCOMPARE(once.height, twice.height);
+				for (int y = 0; y < once.height; ++y)
+				{
+					for (int x = 0; x < once.width; ++x)
+					{
+						QVERIFY2(pxRed(once, x, y) == pxRed(twice, x, y),
+						         qPrintable(QStringLiteral("%1 then %2").arg(first).arg(second)));
+					}
+				}
+			}
+		}
+	}
+
+	void testCropDisplayedAfterRotation()
+	{
+		// Rotated 90° clockwise, the 2x3 pattern displays as 3x2; keep its right two display columns.
+		const ImageBuffer stored = make2x3Rgba8Pattern();
+		ImageGeometry geometry{Orientation::Rotate90, std::nullopt};
+		cropDisplayed(geometry, stored.width, stored.height, PixelRect{1, 0, 2, 2});
+		QCOMPARE(geometry.displayWidth(stored.width, stored.height), 2);
+		QCOMPARE(geometry.displayHeight(stored.width, stored.height), 2);
+
+		const ImageBuffer oriented = stored.applyExifOrientation(6);
+		const RectF whole{0.0f, 0.0f, 2.0f, 2.0f};
+		const StoredSampling s = mapDisplayRectToStored(geometry, stored.width, stored.height, whole);
+		for (int y = 0; y < 2; ++y)
+		{
+			for (int x = 0; x < 2; ++x)
+			{
+				QCOMPARE(sampledRed(stored, s, whole, x, y), static_cast<int>(pxRed(oriented, x + 1, y)));
+			}
+		}
+	}
+
+	void testScaleCrop()
+	{
+		ImageGeometry geometry{Orientation::Normal, PixelRect{8, 4, 100, 50}};
+		scaleCrop(geometry, 400, 200, 200, 100);
+		QCOMPARE(geometry.crop->x, 4);
+		QCOMPARE(geometry.crop->y, 2);
+		QCOMPARE(geometry.crop->width, 50);
+		QCOMPARE(geometry.crop->height, 25);
+	}
+
 	void testOrientationFromExif()
 	{
 		QVERIFY(!orientationFromExif(0).has_value());

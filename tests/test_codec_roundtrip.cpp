@@ -8,8 +8,13 @@
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
+#include <libheif/heif.h>
+#include <libheif/heif_properties.h>
+
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -181,6 +186,7 @@ private slots:
 		const std::pair<const char *, ExportFormat> formats[] = {
 		    {"JPEG", ExportFormat::Jpeg},
 		    {"JXL", ExportFormat::Jxl},
+		    {"HEIC", ExportFormat::Heic},
 		};
 		for (const auto & [name, fmt] : formats)
 		{
@@ -208,15 +214,22 @@ private slots:
 		    m_tmpDir.filePath(QStringLiteral("geometry_%1.%2").arg(QTest::currentDataTag(), extensionForFormat(fmt)));
 		ExportSettings cfg{};
 		cfg.jpegQuality = 100;
+		cfg.heicLossless = true;
 		const auto enc = ImageCodec::encode(path, src, fmt, cfg);
+		if (!enc.has_value() && enc.error().find("No HEVC encoder") != std::string::npos)
+		{
+			QSKIP("libheif has no HEVC encoder plugin (e.g. x265) available.");
+		}
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
 
 		const auto dec = ImageCodec::decode(path);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(static_cast<int>(dec->geometry.orientation), orientation);
-		QVERIFY(!dec->geometry.crop.has_value());
-		QCOMPARE(dec->primary.width, src.primary.width);
-		QCOMPARE(dec->primary.height, src.primary.height);
+		// Some formats pad the stored pixels and crop them back (HEVC aligns HEIC to its block size), so
+		// compare what is presented: the orientation, the cropped size and the pixels inside the crop.
+		const PixelRect shown = dec->geometry.crop.value_or(PixelRect{0, 0, dec->primary.width, dec->primary.height});
+		QCOMPARE(shown.width, src.primary.width);
+		QCOMPARE(shown.height, src.primary.height);
 
 		const ImageBuffer got = dec->primary.convertToRgba8();
 		for (const auto [x, y] : {std::pair{8, 4}, std::pair{24, 4}, std::pair{8, 12}, std::pair{24, 12}})
@@ -224,7 +237,7 @@ private slots:
 			for (int c = 0; c < 3; ++c)
 			{
 				const int expected = src.primary.constScanLine(y)[x * 4 + c];
-				const int actual = got.constScanLine(y)[x * 4 + c];
+				const int actual = got.constScanLine(shown.y + y)[(shown.x + x) * 4 + c];
 				QVERIFY2(std::abs(actual - expected) <= 16,
 				         qPrintable(QStringLiteral("(%1,%2) channel %3: got %4, expected %5")
 				                        .arg(x)
@@ -234,6 +247,74 @@ private slots:
 				                        .arg(expected)));
 			}
 		}
+	}
+
+	void testHeifGeometryMatchesLibheif_data()
+	{
+		QTest::addColumn<int>("orientation");
+		for (int o = 1; o <= 8; ++o)
+			QTest::newRow(qPrintable(QStringLiteral("orient_%1").arg(o))) << o;
+	}
+
+	/// libheif writes the orientation as 'irot'/'imir' and pads the image to the HEVC block size with a
+	/// 'clap'. The stored pixels presented with the decoded geometry must equal libheif's own transformed
+	/// decode, and exporting to a format without crop support writes just the presented region.
+	void testHeifGeometryMatchesLibheif()
+	{
+		QFETCH(int, orientation);
+
+		ImageDocument src;
+		src.primary = makeQuadrantRgba8(32, 16);
+		src.geometry.orientation = *orientationFromExif(orientation);
+		const QString path = m_tmpDir.filePath(QStringLiteral("libheif_%1.heic").arg(orientation));
+		ExportSettings cfg{};
+		cfg.heicLossless = true;
+		const auto enc = ImageCodec::encode(path, src, ExportFormat::Heic, cfg);
+		if (!enc.has_value() && enc.error().find("No HEVC encoder") != std::string::npos)
+		{
+			QSKIP("libheif has no HEVC encoder plugin (e.g. x265) available.");
+		}
+		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
+
+		const auto dec = ImageCodec::decode(path);
+		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
+		QVERIFY2(dec->geometry.crop.has_value(), "Expected the encoder's padding 'clap'");
+		const ImageBuffer presented = presentOnCpu(dec->primary.convertToRgba8(), dec->geometry);
+
+		// Reference: libheif applying the transformations itself.
+		std::unique_ptr<heif_context, decltype(&heif_context_free)> ctx(heif_context_alloc(), heif_context_free);
+		QVERIFY(heif_context_read_from_file(ctx.get(), path.toLocal8Bit().constData(), nullptr).code == heif_error_Ok);
+		heif_image_handle * handle = nullptr;
+		QVERIFY(heif_context_get_primary_image_handle(ctx.get(), &handle).code == heif_error_Ok);
+		std::unique_ptr<heif_image_handle, decltype(&heif_image_handle_release)> handleGuard(handle,
+		                                                                                     heif_image_handle_release);
+		heif_image * img = nullptr;
+		QVERIFY(heif_decode_image(handle, &img, heif_colorspace_RGB, heif_chroma_interleaved_RGBA, nullptr).code ==
+		        heif_error_Ok);
+		std::unique_ptr<heif_image, decltype(&heif_image_release)> imgGuard(img, heif_image_release);
+		int stride = 0;
+		const uint8_t * plane = heif_image_get_plane_readonly(img, heif_channel_interleaved, &stride);
+		QCOMPARE(presented.width, heif_image_get_width(img, heif_channel_interleaved));
+		QCOMPARE(presented.height, heif_image_get_height(img, heif_channel_interleaved));
+		for (int y = 0; y < presented.height; ++y)
+		{
+			QVERIFY2(std::memcmp(presented.constScanLine(y), plane + static_cast<size_t>(y) * stride,
+			                     static_cast<size_t>(presented.width) * 4) == 0,
+			         qPrintable(QStringLiteral("Row %1 differs from libheif's transformed decode").arg(y)));
+		}
+
+		// JPEG cannot store a crop: exporting writes the presented region and keeps the orientation.
+		const QString jpegPath = m_tmpDir.filePath(QStringLiteral("libheif_%1.jpg").arg(orientation));
+		ExportSettings jpegCfg{};
+		jpegCfg.jpegQuality = 100;
+		const auto reenc = ImageCodec::encode(jpegPath, *dec, ExportFormat::Jpeg, jpegCfg);
+		QVERIFY2(reenc.has_value(), reenc.has_value() ? "" : reenc.error().c_str());
+		const auto jpeg = ImageCodec::decode(jpegPath);
+		QVERIFY2(jpeg.has_value(), jpeg.has_value() ? "" : jpeg.error().c_str());
+		QCOMPARE(jpeg->primary.width, dec->geometry.crop->width);
+		QCOMPARE(jpeg->primary.height, dec->geometry.crop->height);
+		QVERIFY(!jpeg->geometry.crop.has_value());
+		QCOMPARE(static_cast<int>(jpeg->geometry.orientation), orientation);
 	}
 
 	void testJpegColorSpaceRoundTrip_data()

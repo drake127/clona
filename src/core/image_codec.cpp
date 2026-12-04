@@ -124,6 +124,22 @@ std::expected<void, std::string> ImageCodec::encode(const QString & dstPath, con
                                                     const EncodeMetadataOptions & metaOpts)
 {
 	if (doc.primary.isEmpty()) return std::unexpected("Cannot encode empty image.");
+	// Not every format can store a crop, so every encoder gets just the presented region of the stored
+	// pixels (rows are copied, nothing is resampled); the orientation is still written as metadata.
+	if (doc.geometry.crop)
+	{
+		ImageDocument cropped = doc;
+		cropped.primary = doc.primary.copyRect(*doc.geometry.crop);
+		if (cropped.gainMap && !cropped.gainMap->image.isEmpty())
+		{
+			ImageGeometry gainGeometry = doc.geometry;
+			scaleCrop(gainGeometry, doc.primary.width, doc.primary.height, doc.gainMap->image.width,
+			          doc.gainMap->image.height);
+			cropped.gainMap->image = doc.gainMap->image.copyRect(*gainGeometry.crop);
+		}
+		cropped.geometry.crop.reset();
+		return encode(dstPath, cropped, format, settings, metaOpts);
+	}
 	const FormatCodec * codec = codecForExportFormat(format);
 	if (!codec) return std::unexpected("Unsupported export format.");
 

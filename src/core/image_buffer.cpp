@@ -198,6 +198,23 @@ ImageBuffer ImageBuffer::applyExifOrientation(int orientation) const
 	}
 }
 
+ImageBuffer ImageBuffer::copyRect(const PixelRect & rect) const
+{
+	const int x0 = std::clamp(rect.x, 0, width);
+	const int y0 = std::clamp(rect.y, 0, height);
+	const int x1 = std::clamp(rect.x + rect.width, x0, width);
+	const int y1 = std::clamp(rect.y + rect.height, y0, height);
+	ImageBuffer dst;
+	if (x1 == x0 || y1 == y0) return dst;
+	dst.allocate(x1 - x0, y1 - y0, format, hasAlpha);
+	const size_t offset = static_cast<size_t>(x0) * static_cast<size_t>(bpp());
+	for (int y = y0; y < y1; ++y)
+	{
+		std::memcpy(dst.scanLine(y - y0), constScanLine(y) + offset, dst.strideBytes);
+	}
+	return dst;
+}
+
 ImageBuffer ImageBuffer::downscaleToMaxDim(int maxDimension) const
 {
 	if (isEmpty() || maxDimension <= 0) return *this;

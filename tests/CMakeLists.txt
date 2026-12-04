@@ -85,5 +85,6 @@ target_link_libraries(test_codec_roundtrip PRIVATE
     clona_core
     Qt6::Test
     PkgConfig::LCMS2
+    PkgConfig::LIBHEIF
 )
 add_test(NAME codec_roundtrip COMMAND test_codec_roundtrip)

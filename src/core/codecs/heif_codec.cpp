@@ -1,9 +1,12 @@
 #include "codec_base.h"
 
 #include <libheif/heif.h>
+#include <libheif/heif_properties.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <format>
 #include <memory>
 #include <vector>
 
@@ -12,6 +15,91 @@ namespace clona::codecs
 
 namespace
 {
+
+using DecodingOptionsPtr = std::unique_ptr<heif_decoding_options, decltype(&heif_decoding_options_free)>;
+
+/// Decoding options that keep the stored pixels: the transformative properties are read separately.
+DecodingOptionsPtr storedPixelsOptions()
+{
+	DecodingOptionsPtr options(heif_decoding_options_alloc(), heif_decoding_options_free);
+	if (options) options->ignore_transformations = 1;
+	return options;
+}
+
+/// Composes the transformative properties of item @p id ('irot', 'imir', 'clap', in file order) into a
+/// geometry for its stored pixels of @p storedWidth x @p storedHeight, or std::nullopt if it has none.
+std::optional<ImageGeometry> readTransformations(heif_context * ctx, heif_item_id id, int storedWidth, int storedHeight,
+                                                 std::vector<std::string> & ignored)
+{
+	const int count = heif_item_get_transformation_properties(ctx, id, nullptr, 0);
+	if (count <= 0) return std::nullopt;
+	std::vector<heif_property_id> props(static_cast<size_t>(count));
+	heif_item_get_transformation_properties(ctx, id, props.data(), count);
+
+	ImageGeometry geometry;
+	for (const heif_property_id prop : props)
+	{
+		switch (heif_item_get_property_type(ctx, id, prop))
+		{
+		case heif_item_property_type_transform_rotation:
+		{
+			// 'irot' turns anti-clockwise.
+			const int ccw = heif_item_get_property_transform_rotation_ccw(ctx, id, prop);
+			const Orientation turn = (ccw == 90)    ? Orientation::Rotate270
+			                         : (ccw == 180) ? Orientation::Rotate180
+			                         : (ccw == 270) ? Orientation::Rotate90
+			                                        : Orientation::Normal;
+			geometry.orientation = composeOrientations(geometry.orientation, turn);
+			break;
+		}
+		case heif_item_property_type_transform_mirror:
+		{
+			const heif_transform_mirror_direction dir = heif_item_get_property_transform_mirror(ctx, id, prop);
+			if (dir == heif_transform_mirror_direction_invalid)
+			{
+				ignored.push_back("invalid 'imir' mirror");
+				break;
+			}
+			const Orientation flip = (dir == heif_transform_mirror_direction_vertical) ? Orientation::MirrorVertical
+			                                                                           : Orientation::MirrorHorizontal;
+			geometry.orientation = composeOrientations(geometry.orientation, flip);
+			break;
+		}
+		case heif_item_property_type_transform_crop:
+		{
+			// The crop applies to the image as transformed so far.
+			const int w = geometry.displayWidth(storedWidth, storedHeight);
+			const int h = geometry.displayHeight(storedWidth, storedHeight);
+			int left = 0, top = 0, right = 0, bottom = 0;
+			heif_item_get_property_transform_crop_borders(ctx, id, prop, w, h, &left, &top, &right, &bottom);
+			cropDisplayed(geometry, storedWidth, storedHeight,
+			              PixelRect{left, top, w - left - right, h - top - bottom});
+			break;
+		}
+		default:
+			break;
+		}
+	}
+	// A 'clap' covering the whole image (or one libheif cannot apply, which yields zero borders) crops nothing.
+	if (geometry.crop && geometry.crop->x == 0 && geometry.crop->y == 0 && geometry.crop->width == storedWidth &&
+	    geometry.crop->height == storedHeight)
+	{
+		geometry.crop.reset();
+	}
+	return geometry;
+}
+
+/// Whether two images present their stored pixels alike, comparing crops relative to their sizes.
+bool presentsAlike(const ImageGeometry & a, int aw, int ah, const ImageGeometry & b, int bw, int bh)
+{
+	if (a.orientation != b.orientation || a.crop.has_value() != b.crop.has_value()) return false;
+	if (!a.crop) return true;
+	const auto close = [](double u, double v) { return std::abs(u - v) <= 0.01; };
+	return close(double(a.crop->x) / aw, double(b.crop->x) / bw) &&
+	       close(double(a.crop->y) / ah, double(b.crop->y) / bh) &&
+	       close(double(a.crop->width) / aw, double(b.crop->width) / bw) &&
+	       close(double(a.crop->height) / ah, double(b.crop->height) / bh);
+}
 
 class HeifCodec final : public FormatCodec
 {
@@ -88,9 +176,12 @@ public:
 		const int bpp = heif_image_handle_get_luma_bits_per_pixel(handle);
 		const bool use16 = (bpp > 8);
 
+		const DecodingOptionsPtr decOpts = storedPixelsOptions();
+		if (!decOpts) return std::unexpected("Failed to allocate heif_decoding_options.");
+
 		heif_image * hImg = nullptr;
 		const heif_chroma chroma = use16 ? heif_chroma_interleaved_RRGGBBAA_LE : heif_chroma_interleaved_RGBA;
-		if (heif_decode_image(handle, &hImg, heif_colorspace_RGB, chroma, nullptr).code != heif_error_Ok || !hImg)
+		if (heif_decode_image(handle, &hImg, heif_colorspace_RGB, chroma, decOpts.get()).code != heif_error_Ok || !hImg)
 		{
 			return std::unexpected("heif_decode_image failed.");
 		}
@@ -103,6 +194,15 @@ public:
 		if (!plane || w <= 0 || h <= 0) return std::unexpected("HEIF decoded plane is empty.");
 
 		ImageDocument doc;
+		if (auto geometry = readTransformations(ctx.get(), heif_image_handle_get_item_id(handle), w, h, doc.ignored))
+		{
+			doc.geometry = *geometry;
+		}
+		uint32_t aspectH = 1, aspectV = 1;
+		if (heif_image_handle_get_pixel_aspect_ratio(handle, &aspectH, &aspectV) != 0 && aspectH != aspectV)
+		{
+			doc.ignored.push_back(std::format("pixel aspect ratio {}:{}", aspectH, aspectV));
+		}
 		doc.primary.allocate(w, h, use16 ? PixelFormat::Rgba16 : PixelFormat::Rgba8, hasAlpha);
 		if (use16)
 		{
@@ -174,7 +274,7 @@ public:
 						{
 							heif_image * gmHImg = nullptr;
 							if (heif_decode_image(auxH, &gmHImg, heif_colorspace_monochrome, heif_chroma_monochrome,
-							                      nullptr)
+							                      decOpts.get())
 							            .code == heif_error_Ok &&
 							    gmHImg)
 							{
@@ -183,7 +283,15 @@ public:
 								    heif_image_get_plane_readonly(gmHImg, heif_channel_Y, &gmStride);
 								const int gw = heif_image_get_width(gmHImg, heif_channel_Y);
 								const int gh = heif_image_get_height(gmHImg, heif_channel_Y);
-								if (gmPlane && gw > 0 && gh > 0)
+								// A gain map without transformations of its own is stored like the image.
+								const auto gmGeometry = readTransformations(
+								    ctx.get(), heif_image_handle_get_item_id(auxH), gw, gh, doc.ignored);
+								if (gmGeometry && !presentsAlike(*gmGeometry, gw, gh, doc.geometry, w, h))
+								{
+									doc.ignored.push_back(
+									    "gain map stored in another orientation or crop than the image");
+								}
+								else if (gmPlane && gw > 0 && gh > 0)
 								{
 									GainMapData gm;
 									gm.params.gainMapMax = {2.0f, 2.0f, 2.0f};
@@ -205,7 +313,11 @@ public:
 			}
 		}
 
-		if (maxDimension > 0) doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
+		if (maxDimension > 0)
+		{
+			doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
+			scaleCrop(doc.geometry, w, h, doc.primary.width, doc.primary.height);
+		}
 		return doc;
 	}
 	std::expected<void, std::string> encode(const QString & dstPath, const ImageDocument & doc,
@@ -268,8 +380,14 @@ public:
 			heif_image_set_raw_color_profile(hImg, "prof", doc.color.iccProfile.data(), doc.color.iccProfile.size());
 		}
 
+		// libheif writes 'irot'/'imir' for the orientation; the pixels are encoded as stored.
+		std::unique_ptr<heif_encoding_options, decltype(&heif_encoding_options_free)> encOpts(
+		    heif_encoding_options_alloc(), heif_encoding_options_free);
+		if (!encOpts) return std::unexpected("Failed to allocate heif_encoding_options.");
+		encOpts->image_orientation = static_cast<heif_orientation>(doc.geometry.orientation);
+
 		heif_image_handle * outHandle = nullptr;
-		const heif_error encErr = heif_context_encode_image(ctx.get(), hImg, encoder, nullptr, &outHandle);
+		const heif_error encErr = heif_context_encode_image(ctx.get(), hImg, encoder, encOpts.get(), &outHandle);
 		if (encErr.code != heif_error_Ok)
 		{
 			return std::unexpected(std::string("heif_context_encode_image failed: ") +

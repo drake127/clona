@@ -1,6 +1,7 @@
 #include "image_geometry.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace clona
@@ -34,6 +35,23 @@ OrientationSteps orientationSteps(Orientation orientation) noexcept
 		return {false, 3};
 	}
 	return {false, 0};
+}
+
+Orientation composeOrientations(Orientation first, Orientation second) noexcept
+{
+	// Each orientation is Rotate(turns) after an optional mirror. A mirror reverses the direction of
+	// turns applied before it, so second(first) = Rotate(t2 +/- t1) after mirror(m1 xor m2).
+	const OrientationSteps a = orientationSteps(first);
+	const OrientationSteps b = orientationSteps(second);
+	const bool mirror = a.mirror != b.mirror;
+	const int turns = (((b.clockwiseTurns + (b.mirror ? -a.clockwiseTurns : a.clockwiseTurns)) % 4) + 4) % 4;
+	for (int value = 1; value <= 8; ++value)
+	{
+		const auto candidate = static_cast<Orientation>(value);
+		const OrientationSteps c = orientationSteps(candidate);
+		if (c.mirror == mirror && c.clockwiseTurns == turns) return candidate;
+	}
+	return Orientation::Normal;
 }
 
 namespace
@@ -103,6 +121,32 @@ StoredSampling mapDisplayRectToStored(const ImageGeometry & geometry, int stored
 	           offsetY + std::max(ay, by)};
 	if (steps.mirror) std::swap(crop.x0, crop.x1);
 	return {crop, steps.clockwiseTurns};
+}
+
+void cropDisplayed(ImageGeometry & geometry, int storedWidth, int storedHeight, PixelRect displayRect) noexcept
+{
+	const RectF display{static_cast<float>(displayRect.x), static_cast<float>(displayRect.y),
+	                    static_cast<float>(displayRect.x + displayRect.width),
+	                    static_cast<float>(displayRect.y + displayRect.height)};
+	const RectF stored = mapDisplayRectToStored(geometry, storedWidth, storedHeight, display).crop;
+	const int x0 = static_cast<int>(std::lround(std::min(stored.x0, stored.x1)));
+	const int x1 = static_cast<int>(std::lround(std::max(stored.x0, stored.x1)));
+	const int y0 = static_cast<int>(std::lround(std::min(stored.y0, stored.y1)));
+	const int y1 = static_cast<int>(std::lround(std::max(stored.y0, stored.y1)));
+	geometry.crop = PixelRect{x0, y0, x1 - x0, y1 - y0};
+}
+
+void scaleCrop(ImageGeometry & geometry, int fromWidth, int fromHeight, int toWidth, int toHeight) noexcept
+{
+	if (!geometry.crop || fromWidth <= 0 || fromHeight <= 0) return;
+	const double sx = static_cast<double>(toWidth) / fromWidth;
+	const double sy = static_cast<double>(toHeight) / fromHeight;
+	const PixelRect c = *geometry.crop;
+	const int x0 = static_cast<int>(std::lround(c.x * sx));
+	const int y0 = static_cast<int>(std::lround(c.y * sy));
+	const int x1 = static_cast<int>(std::lround((c.x + c.width) * sx));
+	const int y1 = static_cast<int>(std::lround((c.y + c.height) * sy));
+	geometry.crop = PixelRect{x0, y0, std::max(x1 - x0, 1), std::max(y1 - y0, 1)};
 }
 
 } // namespace clona

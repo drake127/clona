@@ -11,8 +11,10 @@
 
 #include <lcms2.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <span>
 #include <vector>
@@ -135,6 +137,29 @@ inline ImageBuffer makeQuadrantGray8(int w, int h)
 		}
 	}
 	return img;
+}
+
+/// Presents Rgba8 @p stored pixels with @p geometry on the CPU, sampling each display pixel through
+/// mapDisplayRectToStored(), as a reference for decoders and the renderer.
+inline ImageBuffer presentOnCpu(const ImageBuffer & stored, const ImageGeometry & geometry)
+{
+	const int w = geometry.displayWidth(stored.width, stored.height);
+	const int h = geometry.displayHeight(stored.width, stored.height);
+	ImageBuffer out;
+	out.allocate(w, h, PixelFormat::Rgba8, stored.hasAlpha);
+	for (int y = 0; y < h; ++y)
+	{
+		for (int x = 0; x < w; ++x)
+		{
+			const RectF pixel{static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + 1),
+			                  static_cast<float>(y + 1)};
+			const RectF s = mapDisplayRectToStored(geometry, stored.width, stored.height, pixel).crop;
+			const int sx = static_cast<int>(std::min(s.x0, s.x1));
+			const int sy = static_cast<int>(std::min(s.y0, s.y1));
+			std::memcpy(out.scanLine(y) + x * 4, stored.constScanLine(sy) + sx * 4, 4);
+		}
+	}
+	return out;
 }
 
 } // namespace clona::test_helpers

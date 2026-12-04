@@ -32,6 +32,9 @@ struct OrientationSteps
 
 [[nodiscard]] OrientationSteps orientationSteps(Orientation orientation) noexcept;
 
+/// The orientation that presents pixels like applying @p first and then @p second.
+[[nodiscard]] Orientation composeOrientations(Orientation first, Orientation second) noexcept;
+
 /// Integer rectangle in stored pixel coordinates.
 struct PixelRect
 {
@@ -73,5 +76,13 @@ struct StoredSampling
 
 [[nodiscard]] StoredSampling mapDisplayRectToStored(const ImageGeometry & geometry, int storedWidth, int storedHeight,
                                                     RectF displayRect) noexcept;
+
+/// Crops the image as currently displayed by @p geometry to @p displayRect, given in display coordinates
+/// (for formats whose crop can follow a rotation, e.g. HEIF 'clap' after 'irot').
+void cropDisplayed(ImageGeometry & geometry, int storedWidth, int storedHeight, PixelRect displayRect) noexcept;
+
+/// Scales the crop of @p geometry when the stored pixels are resampled from @p fromWidth x @p fromHeight
+/// to @p toWidth x @p toHeight (e.g. decoding a thumbnail).
+void scaleCrop(ImageGeometry & geometry, int fromWidth, int fromHeight, int toWidth, int toHeight) noexcept;
 
 } // namespace clona
