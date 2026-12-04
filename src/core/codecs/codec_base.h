@@ -92,6 +92,11 @@ public:
 
 	static void populateColorDescription(ColorInfo & color);
 
+	/// Records in @p ignored what Clona does not apply yet of a CICP color description (ITU-T H.273 code points)
+	/// that a file gives instead of an ICC profile. Only sRGB, Display P3 and BT.2020 primaries and the sRGB and
+	/// linear transfer functions are applied; anything else is shown as sRGB.
+	static void reportUnappliedCicp(int primaries, int transfer, std::vector<std::string> & ignored);
+
 	/// Copies the source's metadata (unless stripped) and records @p orientation, which is always written
 	/// when it is not Normal because the pixels are encoded as stored.
 	[[nodiscard]] static PreparedMetadata prepareMetadata(const EncodeMetadataOptions & opts, int outW, int outH,

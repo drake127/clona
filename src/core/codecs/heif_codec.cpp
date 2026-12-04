@@ -246,6 +246,8 @@ public:
 				{
 					doc.color.primaries = ColorPrimaries::DisplayP3;
 				}
+				doc.color.isLinear = (nclx->transfer_characteristics == heif_transfer_characteristic_linear);
+				reportUnappliedCicp(nclx->color_primaries, nclx->transfer_characteristics, doc.ignored);
 				heif_nclx_color_profile_free(nclx);
 			}
 		}

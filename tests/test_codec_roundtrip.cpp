@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -131,6 +132,72 @@ void renderAndCheckRed(VulkanRenderer & r, const ImageDocument & doc, bool expec
 		                        .arg(px[1], 0, 'f', 3)
 		                        .arg(px[2], 0, 'f', 3)));
 	}
+}
+
+/// Writes a gray AVIF that describes its colors only by the CICP code points @p cp and @p tc.
+bool writeAvifWithCicp(const QString & path, int cp, int tc)
+{
+	std::unique_ptr<avifImage, decltype(&avifImageDestroy)> img(avifImageCreate(kW, kH, 8, AVIF_PIXEL_FORMAT_YUV444),
+	                                                            avifImageDestroy);
+	if (!img || avifImageAllocatePlanes(img.get(), AVIF_PLANES_YUV) != AVIF_RESULT_OK) return false;
+	for (int c = 0; c < 3; ++c)
+	{
+		for (int y = 0; y < kH; ++y)
+			std::memset(img->yuvPlanes[c] + static_cast<size_t>(y) * img->yuvRowBytes[c], 128, kW);
+	}
+	img->colorPrimaries = static_cast<avifColorPrimaries>(cp);
+	img->transferCharacteristics = static_cast<avifTransferCharacteristics>(tc);
+	std::unique_ptr<avifEncoder, decltype(&avifEncoderDestroy)> encoder(avifEncoderCreate(), avifEncoderDestroy);
+	avifRWData out = AVIF_DATA_EMPTY;
+	if (!encoder || avifEncoderWrite(encoder.get(), img.get(), &out) != AVIF_RESULT_OK) return false;
+	const bool written = writeBytesFile(path, std::span<const uint8_t>(out.data, out.size));
+	avifRWDataFree(&out);
+	return written;
+}
+
+/// Writes a gray HEIC with an 'nclx' color description of the code points @p cp and @p tc. Returns an error
+/// message, which is "No HEVC encoder" when libheif has none.
+std::string writeHeicWithNclx(const QString & path, int cp, int tc)
+{
+	std::unique_ptr<heif_context, decltype(&heif_context_free)> ctx(heif_context_alloc(), heif_context_free);
+	heif_encoder * encoder = nullptr;
+	if (heif_context_get_encoder_for_format(ctx.get(), heif_compression_HEVC, &encoder).code != heif_error_Ok)
+	{
+		return "No HEVC encoder";
+	}
+	std::unique_ptr<heif_encoder, decltype(&heif_encoder_release)> encoderGuard(encoder, heif_encoder_release);
+	heif_image * img = nullptr;
+	if (heif_image_create(kW, kH, heif_colorspace_RGB, heif_chroma_interleaved_RGB, &img).code != heif_error_Ok)
+	{
+		return "heif_image_create failed";
+	}
+	std::unique_ptr<heif_image, decltype(&heif_image_release)> imgGuard(img, heif_image_release);
+	if (heif_image_add_plane(img, heif_channel_interleaved, kW, kH, 8).code != heif_error_Ok)
+	{
+		return "heif_image_add_plane failed";
+	}
+	size_t stride = 0;
+	uint8_t * plane = heif_image_get_plane2(img, heif_channel_interleaved, &stride);
+	for (int y = 0; y < kH; ++y)
+		std::memset(plane + static_cast<size_t>(y) * stride, 128, static_cast<size_t>(kW) * 3);
+	heif_color_profile_nclx * nclx = heif_nclx_color_profile_alloc();
+	nclx->color_primaries = static_cast<heif_color_primaries>(cp);
+	nclx->transfer_characteristics = static_cast<heif_transfer_characteristics>(tc);
+	const heif_error set = heif_image_set_nclx_color_profile(img, nclx);
+	heif_nclx_color_profile_free(nclx);
+	if (set.code != heif_error_Ok) return "heif_image_set_nclx_color_profile failed";
+	// libheif writes the image's nclx only when given options.
+	std::unique_ptr<heif_encoding_options, decltype(&heif_encoding_options_free)> options(heif_encoding_options_alloc(),
+	                                                                                      heif_encoding_options_free);
+	if (heif_context_encode_image(ctx.get(), img, encoder, options.get(), nullptr).code != heif_error_Ok)
+	{
+		return "heif_context_encode_image failed";
+	}
+	if (heif_context_write_to_file(ctx.get(), path.toLocal8Bit().constData()).code != heif_error_Ok)
+	{
+		return "heif_context_write_to_file failed";
+	}
+	return {};
 }
 
 } // namespace
@@ -601,6 +668,7 @@ private slots:
 		const auto dec = ImageCodec::decode(path);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(dec->color.primaries, displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
+		QVERIFY(dec->ignored.empty());
 		renderAndCheckRed(m_renderer, *dec, displayP3);
 	}
 
@@ -650,7 +718,62 @@ private slots:
 		const auto dec = ImageCodec::decode(path);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(dec->color.primaries, displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
+		QVERIFY(dec->ignored.empty());
 		renderAndCheckRed(m_renderer, *dec, displayP3);
+	}
+
+	void testUnappliedCicpReported_data()
+	{
+		QTest::addColumn<bool>("heic");
+		QTest::addColumn<int>("primaries");
+		QTest::addColumn<int>("transfer");
+		QTest::addColumn<QStringList>("expected");
+		for (const bool heic : {false, true})
+		{
+			const char * fmt = heic ? "HEIC" : "AVIF";
+			QTest::newRow(qPrintable(QStringLiteral("%1_sRGB").arg(QLatin1StringView(fmt))))
+			    << heic << 1 << 13 << QStringList{};
+			QTest::newRow(qPrintable(QStringLiteral("%1_P3_linear").arg(QLatin1StringView(fmt))))
+			    << heic << 12 << 8 << QStringList{};
+			QTest::newRow(qPrintable(QStringLiteral("%1_BT2020_PQ").arg(QLatin1StringView(fmt))))
+			    << heic << 9 << 16 << QStringList{QStringLiteral("transfer function PQ (shown as sRGB)")};
+			QTest::newRow(qPrintable(QStringLiteral("%1_DCI_HLG").arg(QLatin1StringView(fmt))))
+			    << heic << 11 << 18
+			    << QStringList{QStringLiteral("color primaries DCI-P3 (shown as sRGB)"),
+			                   QStringLiteral("transfer function HLG (shown as sRGB)")};
+		}
+	}
+
+	/// A color description by CICP code points that Clona does not apply is reported, not dropped silently.
+	void testUnappliedCicpReported()
+	{
+		QFETCH(bool, heic);
+		QFETCH(int, primaries);
+		QFETCH(int, transfer);
+		QFETCH(QStringList, expected);
+
+		const QString path = m_tmpDir.filePath(
+		    QStringLiteral("cicp_%1.%2")
+		        .arg(QTest::currentDataTag(), heic ? QStringLiteral("heic") : QStringLiteral("avif")));
+		if (heic)
+		{
+			const std::string err = writeHeicWithNclx(path, primaries, transfer);
+			if (err == "No HEVC encoder") QSKIP("libheif has no HEVC encoder plugin (e.g. x265) available.");
+			QVERIFY2(err.empty(), err.c_str());
+		}
+		else
+		{
+			QVERIFY(writeAvifWithCicp(path, primaries, transfer));
+		}
+
+		const auto dec = ImageCodec::decode(path);
+		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
+		QVERIFY(dec->color.iccProfile.empty());
+		QStringList ignored;
+		for (const std::string & feature : dec->ignored)
+			ignored << QString::fromStdString(feature);
+		QCOMPARE(ignored, expected);
+		QCOMPARE(dec->color.isLinear, transfer == 8);
 	}
 };
 

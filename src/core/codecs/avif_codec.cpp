@@ -226,6 +226,7 @@ public:
 				doc.color.primaries = ColorPrimaries::Bt2020;
 			}
 			doc.color.isLinear = (dec->image->transferCharacteristics == AVIF_TRANSFER_CHARACTERISTICS_LINEAR);
+			reportUnappliedCicp(dec->image->colorPrimaries, dec->image->transferCharacteristics, doc.ignored);
 		}
 		populateColorDescription(doc.color);
 

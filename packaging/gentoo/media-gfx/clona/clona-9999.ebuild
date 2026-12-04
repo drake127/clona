@@ -26,7 +26,7 @@ COMMON_DEPEND="
 	media-libs/libjpeg-turbo:=
 	media-libs/libjxl:=
 	media-libs/libplacebo:=[lcms,vulkan]
-	media-libs/libpng:=
+	>=media-libs/libpng-1.6.45:=
 	media-libs/libwebp:=
 	media-libs/vulkan-loader
 "

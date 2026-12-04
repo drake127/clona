@@ -11,7 +11,10 @@ release date.
 - Native decoders for JPEG (libjpeg-turbo), PNG (libpng), WebP (libwebp), JPEG XL (libjxl),
   AVIF (libavif), and HEIC/HEIF (libheif), replacing Qt image plugins. They decode 10/12/16-bit and
   HDR images at full precision, and images without an ICC profile use the color description in the
-  file (CICP for AVIF and HEIF, the JPEG XL color encoding).
+  file (CICP for AVIF and HEIF, the JPEG XL color encoding). AVIF and HEIF are shown correctly so far
+  with sRGB, Display P3, or BT.2020 primaries and the sRGB or linear transfer function. Other color
+  descriptions, such as the HDR transfer functions PQ and HLG, and the PNG `cICP`, `gAMA`, and `cHRM`
+  chunks are shown as sRGB until a later release, and Clona reports them in its log.
 - Gain map HDR for JPEG XL (`jhgm`), AVIF (`tmap`), and HEIF (Apple HDR gain maps, with fixed
   parameters for now), in addition to Ultra HDR JPEG.
 - Clona shows an error dialog and exits when it cannot present color-managed output: outside a
@@ -24,8 +27,8 @@ release date.
   image again.
 - Gamut conversion of ICC-profiled images is colorimetric (clipping), without perceptual
   desaturation.
-- Packaging depends on libjpeg-turbo, libpng, libwebp, libjxl, libavif, libheif, and lcms2, and no
-  longer recommends KImageFormats or Qt image format plugins.
+- Packaging depends on libjpeg-turbo, libpng (1.6.45 or newer), libwebp, libjxl, libavif, libheif, and
+  lcms2, and no longer recommends KImageFormats or Qt image format plugins.
 - Orientation and crop are applied on the GPU while rendering instead of by rotating the decoded
   pixels on the CPU.
 - The desktop entry registers Clona only for the image types it can open.

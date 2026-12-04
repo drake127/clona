@@ -600,6 +600,61 @@ private slots:
 		QVERIFY(docRes->ignored.empty());
 	}
 
+	void testUnappliedPngColorReported_data()
+	{
+		QTest::addColumn<int>("gamma"); // gAMA ×100000, 0 for none
+		QTest::addColumn<int>("chrm");  // cHRM: 0 none, 1 sRGB's, 2 BT.2020's
+		QTest::addColumn<bool>("srgb"); // sRGB chunk, which takes precedence over gAMA and cHRM
+		QTest::addColumn<bool>("cicp"); // cICP BT.2020 PQ, which takes precedence over all
+		QTest::addColumn<QStringList>("expected");
+		QTest::newRow("gAMA_cHRM_of_sRGB") << 45455 << 1 << false << false << QStringList{};
+		QTest::newRow("gAMA_1.8") << 55556 << 0 << false << false
+		                          << QStringList{QStringLiteral("gAMA gamma 1.80 (shown as sRGB)")};
+		QTest::newRow("cHRM_BT2020") << 0 << 2 << false << false
+		                             << QStringList{QStringLiteral("cHRM chromaticities (shown as sRGB)")};
+		QTest::newRow("sRGB_precedence") << 55556 << 2 << true << false << QStringList{};
+		QTest::newRow("cICP") << 55556 << 2 << false << true
+		                      << QStringList{
+		                             QStringLiteral("cICP color description (primaries 9, transfer function 16)")};
+	}
+
+	/// Color chunks that Clona does not apply are reported, not dropped silently.
+	void testUnappliedPngColorReported()
+	{
+		QFETCH(int, gamma);
+		QFETCH(int, chrm);
+		QFETCH(bool, srgb);
+		QFETCH(bool, cicp);
+		QFETCH(QStringList, expected);
+
+		const QString path = m_tmpDir.filePath(QStringLiteral("color_%1.png").arg(QTest::currentDataTag()));
+		FILE * fp = std::fopen(path.toStdString().c_str(), "wb");
+		QVERIFY(fp != nullptr);
+		png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+		png_infop info = png_create_info_struct(png);
+		png_init_io(png, fp);
+		png_set_IHDR(png, info, 1, 1, 8, PNG_COLOR_TYPE_GRAY, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT,
+		             PNG_FILTER_TYPE_DEFAULT);
+		if (gamma != 0) png_set_gAMA_fixed(png, info, gamma);
+		if (chrm == 1) png_set_cHRM_fixed(png, info, 31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000);
+		if (chrm == 2) png_set_cHRM_fixed(png, info, 31270, 32900, 70800, 29200, 17000, 79700, 13100, 4600);
+		if (srgb) png_set_sRGB(png, info, PNG_sRGB_INTENT_RELATIVE);
+		if (cicp) png_set_cICP(png, info, 9, 16, 0, 1);
+		png_write_info(png, info);
+		uint8_t px = 128;
+		png_write_row(png, &px);
+		png_write_end(png, info);
+		png_destroy_write_struct(&png, &info);
+		std::fclose(fp);
+
+		const auto docRes = ImageCodec::decode(path);
+		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
+		QStringList ignored;
+		for (const std::string & feature : docRes->ignored)
+			ignored << QString::fromStdString(feature);
+		QCOMPARE(ignored, expected);
+	}
+
 	void testCorruptFilesRejectedCleanly_data()
 	{
 		QTest::addColumn<QString>("filename");

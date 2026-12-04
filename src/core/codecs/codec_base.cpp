@@ -3,6 +3,7 @@
 #include <QFile>
 
 #include <cstring>
+#include <format>
 
 namespace clona::codecs
 {
@@ -33,6 +34,51 @@ std::optional<float> readXmpFloat(const Exiv2::XmpData & xmp, const char * key)
 	{
 	}
 	return std::nullopt;
+}
+
+// ITU-T H.273 code points (tables 2 and 3) that Clona does not apply, by name; empty for those it applies.
+// Unspecified (2) is taken as sRGB.
+std::string unappliedCicpPrimaries(int code)
+{
+	switch (code)
+	{
+	case 1: // BT.709
+	case 2:
+	case 9:  // BT.2020
+	case 12: // Display P3
+		return {};
+	case 5:
+	case 6:
+		return "BT.601";
+	case 11:
+		return "DCI-P3";
+	default:
+		return std::to_string(code);
+	}
+}
+
+std::string unappliedCicpTransfer(int code)
+{
+	switch (code)
+	{
+	case 2:
+	case 8:  // linear
+	case 13: // sRGB
+		return {};
+	case 1:
+	case 6:
+	case 14:
+	case 15:
+		return "BT.709";
+	case 4:
+		return "gamma 2.2";
+	case 16:
+		return "PQ";
+	case 18:
+		return "HLG";
+	default:
+		return std::to_string(code);
+	}
 }
 
 } // namespace
@@ -132,6 +178,18 @@ std::vector<uint8_t> FormatCodec::stripAlphaToRgb16(const ImageBuffer & rgba16)
 		}
 	}
 	return out;
+}
+
+void FormatCodec::reportUnappliedCicp(int primaries, int transfer, std::vector<std::string> & ignored)
+{
+	if (const std::string name = unappliedCicpPrimaries(primaries); !name.empty())
+	{
+		ignored.push_back(std::format("color primaries {} (shown as sRGB)", name));
+	}
+	if (const std::string name = unappliedCicpTransfer(transfer); !name.empty())
+	{
+		ignored.push_back(std::format("transfer function {} (shown as sRGB)", name));
+	}
 }
 
 void FormatCodec::populateColorDescription(ColorInfo & color)

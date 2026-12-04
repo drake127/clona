@@ -4,10 +4,15 @@
 
 #include <png.h>
 
+#include <algorithm>
+#include <array>
 #include <csetjmp>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <format>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -97,6 +102,39 @@ std::span<const uint8_t> findPngChunk(std::span<const uint8_t> bytes, std::strin
 		pos += size_t{12} + length;
 	}
 	return {};
+}
+
+/// Records the color chunks Clona does not apply yet. cICP takes precedence over all others, and gAMA and cHRM
+/// apply only without iCCP and sRGB; values equal to sRGB's are shown correctly.
+void reportUnappliedColorChunks(png_structp png, png_infop info, std::vector<std::string> & ignored)
+{
+	png_byte primaries = 0;
+	png_byte transfer = 0;
+	png_byte matrix = 0;
+	png_byte fullRange = 0;
+	if (png_get_cICP(png, info, &primaries, &transfer, &matrix, &fullRange) != 0)
+	{
+		ignored.push_back(
+		    std::format("cICP color description (primaries {}, transfer function {})", primaries, transfer));
+		return;
+	}
+	if (png_get_valid(png, info, PNG_INFO_iCCP | PNG_INFO_sRGB) != 0) return;
+
+	png_fixed_point gamma = 0;
+	constexpr png_fixed_point kSrgbGamma = 45455; // 1/2.2, which the PNG specification pairs with sRGB
+	if (png_get_gAMA_fixed(png, info, &gamma) != 0 && gamma > 0 && std::abs(gamma - kSrgbGamma) > 100)
+	{
+		ignored.push_back(std::format("gAMA gamma {:.2f} (shown as sRGB)", 100000.0 / gamma));
+	}
+	std::array<png_fixed_point, 8> chrm{};
+	constexpr std::array<png_fixed_point, 8> kSrgbChrm = {31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000};
+	const auto near = [](png_fixed_point a, png_fixed_point b) { return std::abs(a - b) <= 100; };
+	const bool hasChrm = png_get_cHRM_fixed(png, info, &chrm[0], &chrm[1], &chrm[2], &chrm[3], &chrm[4], &chrm[5],
+	                                        &chrm[6], &chrm[7]) != 0;
+	if (hasChrm && !std::ranges::equal(chrm, kSrgbChrm, near))
+	{
+		ignored.push_back("cHRM chromaticities (shown as sRGB)");
+	}
 }
 
 /// Decodes all rows into caller-owned row pointers. Returns false on libpng error.
@@ -241,6 +279,7 @@ public:
 		{
 			doc.color.iccProfile.assign(iccPtr, iccPtr + iccLen);
 		}
+		reportUnappliedColorChunks(png, info, doc.ignored);
 
 		populateColorDescription(doc.color);
 		if (maxDimension > 0) doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
