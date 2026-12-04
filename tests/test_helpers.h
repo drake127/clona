@@ -96,4 +96,45 @@ inline bool writeBytesFile(const QString & path, std::span<const uint8_t> data)
 	       static_cast<qint64>(data.size());
 }
 
+/// Asymmetric image with 4 distinct quadrant colors, so that every orientation looks different:
+/// TL = Red (255,0,0), TR = Green (0,255,0), BL = Blue (0,0,255), BR = White (255,255,255).
+inline ImageBuffer makeQuadrantRgba8(int w, int h)
+{
+	ImageBuffer img;
+	img.allocate(w, h, PixelFormat::Rgba8, false);
+	for (int y = 0; y < h; ++y)
+	{
+		uint8_t * row = img.scanLine(y);
+		for (int x = 0; x < w; ++x)
+		{
+			const bool right = (x >= w / 2);
+			const bool bottom = (y >= h / 2);
+			const uint8_t r = (!bottom && !right) || (bottom && right) ? 255 : 0;
+			const uint8_t g = right ? 255 : 0;
+			const uint8_t b = bottom ? 255 : 0;
+			row[x * 4 + 0] = r;
+			row[x * 4 + 1] = g;
+			row[x * 4 + 2] = b;
+			row[x * 4 + 3] = 255;
+		}
+	}
+	return img;
+}
+
+/// Gray8 image whose 4 quadrants hold distinct values (0, 85, 170, 255 in reading order).
+inline ImageBuffer makeQuadrantGray8(int w, int h)
+{
+	ImageBuffer img;
+	img.allocate(w, h, PixelFormat::Gray8, false);
+	for (int y = 0; y < h; ++y)
+	{
+		uint8_t * row = img.scanLine(y);
+		for (int x = 0; x < w; ++x)
+		{
+			row[x] = static_cast<uint8_t>(85 * ((x >= w / 2 ? 1 : 0) + (y >= h / 2 ? 2 : 0)));
+		}
+	}
+	return img;
+}
+
 } // namespace clona::test_helpers

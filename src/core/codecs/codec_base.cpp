@@ -161,10 +161,20 @@ void FormatCodec::populateColorDescription(ColorInfo & color)
 }
 
 PreparedMetadata FormatCodec::prepareMetadata(const EncodeMetadataOptions & opts, int outW, int outH,
-                                              bool stripGContainer)
+                                              Orientation orientation, bool stripGContainer)
 {
 	PreparedMetadata out;
-	if (opts.stripExif || opts.sourcePath.isEmpty()) return out;
+	const auto writeOrientation = [&]
+	{
+		if (orientation == Orientation::Normal && out.exif.empty()) return;
+		out.exif["Exif.Image.Orientation"] = static_cast<uint16_t>(orientation);
+		out.valid = true;
+	};
+	if (opts.stripExif || opts.sourcePath.isEmpty())
+	{
+		writeOrientation();
+		return out;
+	}
 	try
 	{
 		auto src = Exiv2::ImageFactory::open(opts.sourcePath.toStdString());
@@ -177,7 +187,6 @@ PreparedMetadata FormatCodec::prepareMetadata(const EncodeMetadataOptions & opts
 
 		if (!out.exif.empty())
 		{
-			out.exif["Exif.Image.Orientation"] = static_cast<uint16_t>(1);
 			out.exif["Exif.Photo.PixelXDimension"] = static_cast<uint32_t>(outW);
 			out.exif["Exif.Photo.PixelYDimension"] = static_cast<uint32_t>(outH);
 			if (auto it = out.exif.findKey(Exiv2::ExifKey("Exif.Image.ImageWidth")); it != out.exif.end())
@@ -208,6 +217,7 @@ PreparedMetadata FormatCodec::prepareMetadata(const EncodeMetadataOptions & opts
 	catch (...)
 	{
 	}
+	writeOrientation();
 	return out;
 }
 

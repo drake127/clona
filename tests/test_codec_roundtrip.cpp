@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace
@@ -171,6 +172,61 @@ private slots:
 		const QString outPath = m_tmpDir.filePath(QStringLiteral("empty.jpg"));
 		const auto res = ImageCodec::encode(outPath, emptyDoc, ExportFormat::Jpeg, ExportSettings{});
 		QVERIFY(!res.has_value());
+	}
+
+	void testGeometryRoundTrip_data()
+	{
+		QTest::addColumn<int>("format");
+		QTest::addColumn<int>("orientation");
+		for (int o = 1; o <= 8; ++o)
+		{
+			QTest::newRow(qPrintable(QStringLiteral("JPEG_orient_%1").arg(o)))
+			    << static_cast<int>(ExportFormat::Jpeg) << o;
+		}
+	}
+
+	/// Encoding writes the geometry in the format's own way and decoding returns it unchanged,
+	/// together with the stored (not re-oriented) pixels.
+	void testGeometryRoundTrip()
+	{
+		QFETCH(int, format);
+		QFETCH(int, orientation);
+		const auto fmt = static_cast<ExportFormat>(format);
+
+		ImageDocument src;
+		src.primary = makeQuadrantRgba8(32, 16);
+		src.geometry.orientation = *orientationFromExif(orientation);
+
+		const QString path =
+		    m_tmpDir.filePath(QStringLiteral("geometry_%1.%2").arg(QTest::currentDataTag(), extensionForFormat(fmt)));
+		ExportSettings cfg{};
+		cfg.jpegQuality = 100;
+		const auto enc = ImageCodec::encode(path, src, fmt, cfg);
+		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
+
+		const auto dec = ImageCodec::decode(path);
+		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
+		QCOMPARE(static_cast<int>(dec->geometry.orientation), orientation);
+		QVERIFY(!dec->geometry.crop.has_value());
+		QCOMPARE(dec->primary.width, src.primary.width);
+		QCOMPARE(dec->primary.height, src.primary.height);
+
+		const ImageBuffer got = dec->primary.convertToRgba8();
+		for (const auto [x, y] : {std::pair{8, 4}, std::pair{24, 4}, std::pair{8, 12}, std::pair{24, 12}})
+		{
+			for (int c = 0; c < 3; ++c)
+			{
+				const int expected = src.primary.constScanLine(y)[x * 4 + c];
+				const int actual = got.constScanLine(y)[x * 4 + c];
+				QVERIFY2(std::abs(actual - expected) <= 16,
+				         qPrintable(QStringLiteral("(%1,%2) channel %3: got %4, expected %5")
+				                        .arg(x)
+				                        .arg(y)
+				                        .arg(c)
+				                        .arg(actual)
+				                        .arg(expected)));
+			}
+		}
 	}
 
 	void testJpegColorSpaceRoundTrip_data()

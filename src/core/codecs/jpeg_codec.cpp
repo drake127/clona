@@ -376,7 +376,7 @@ public:
 		if (!docRes) return std::unexpected(docRes.error());
 
 		const int primOrient = readJpegExifOrientationFast(bytes);
-		if (primOrient != 1) docRes->primary = docRes->primary.applyExifOrientation(primOrient);
+		docRes->geometry.orientation = orientationFromExif(primOrient).value_or(Orientation::Normal);
 		if (maxDimension > 0) docRes->primary = docRes->primary.downscaleToMaxDim(maxDimension);
 
 		if (decodeGainMap)
@@ -385,10 +385,16 @@ public:
 			{
 				if (auto gmDoc = decodeJpegRawBytes(extracted->jpegSpan, 0, !extracted->params.isMultichannel))
 				{
+					// A gain map without an orientation of its own is stored like the primary image.
 					const int gmOrient = readJpegExifOrientationFast(extracted->jpegSpan);
-					const int effOrient = (gmOrient != 1) ? gmOrient : primOrient;
-					if (effOrient != 1) gmDoc->primary = gmDoc->primary.applyExifOrientation(effOrient);
-					docRes->gainMap = GainMapData{extracted->params, std::move(gmDoc->primary), {}};
+					if (gmOrient != 1 && gmOrient != primOrient)
+					{
+						docRes->ignored.push_back("gain map stored in another orientation than the image");
+					}
+					else
+					{
+						docRes->gainMap = GainMapData{extracted->params, std::move(gmDoc->primary), {}};
+					}
 				}
 			}
 		}

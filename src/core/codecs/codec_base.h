@@ -92,8 +92,10 @@ public:
 
 	static void populateColorDescription(ColorInfo & color);
 
+	/// Copies the source's metadata (unless stripped) and records @p orientation, which is always written
+	/// when it is not Normal because the pixels are encoded as stored.
 	[[nodiscard]] static PreparedMetadata prepareMetadata(const EncodeMetadataOptions & opts, int outW, int outH,
-	                                                      bool stripGContainer);
+	                                                      Orientation orientation, bool stripGContainer);
 	static void writeExiv2MetadataToFile(const QString & path, const PreparedMetadata & meta);
 
 	/// Fast zero-Exiv2 EXIF Orientation (tag 0x0112) reader from JPEG APP1 segment.

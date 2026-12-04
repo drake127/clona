@@ -128,8 +128,8 @@ std::expected<void, std::string> ImageCodec::encode(const QString & dstPath, con
 	if (!codec) return std::unexpected("Unsupported export format.");
 
 	const bool stripGContainer = (format != ExportFormat::Jpeg);
-	const codecs::PreparedMetadata meta =
-	    FormatCodec::prepareMetadata(metaOpts, doc.primary.width, doc.primary.height, stripGContainer);
+	const codecs::PreparedMetadata meta = FormatCodec::prepareMetadata(metaOpts, doc.primary.width, doc.primary.height,
+	                                                                   doc.geometry.orientation, stripGContainer);
 	return codec->encode(dstPath, doc, settings, meta);
 }
 

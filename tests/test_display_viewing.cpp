@@ -73,47 +73,6 @@ std::vector<uint8_t> buildExifOrientationApp1(uint16_t orientation)
 	return buf;
 }
 
-/// Asymmetric image with 4 distinct quadrant colors, so that every orientation looks different:
-/// TL = Red (255,0,0), TR = Green (0,255,0), BL = Blue (0,0,255), BR = White (255,255,255).
-ImageBuffer makeQuadrantRgba8(int w, int h)
-{
-	ImageBuffer img;
-	img.allocate(w, h, PixelFormat::Rgba8, false);
-	for (int y = 0; y < h; ++y)
-	{
-		uint8_t * row = img.scanLine(y);
-		for (int x = 0; x < w; ++x)
-		{
-			const bool right = (x >= w / 2);
-			const bool bottom = (y >= h / 2);
-			const uint8_t r = (!bottom && !right) || (bottom && right) ? 255 : 0;
-			const uint8_t g = right ? 255 : 0;
-			const uint8_t b = bottom ? 255 : 0;
-			row[x * 4 + 0] = r;
-			row[x * 4 + 1] = g;
-			row[x * 4 + 2] = b;
-			row[x * 4 + 3] = 255;
-		}
-	}
-	return img;
-}
-
-/// Gray8 image whose 4 quadrants hold distinct values (0, 85, 170, 255 in reading order).
-ImageBuffer makeQuadrantGray8(int w, int h)
-{
-	ImageBuffer img;
-	img.allocate(w, h, PixelFormat::Gray8, false);
-	for (int y = 0; y < h; ++y)
-	{
-		uint8_t * row = img.scanLine(y);
-		for (int x = 0; x < w; ++x)
-		{
-			row[x] = static_cast<uint8_t>(85 * ((x >= w / 2 ? 1 : 0) + (y >= h / 2 ? 2 : 0)));
-		}
-	}
-	return img;
-}
-
 /// Inverse of EXIF orientation: transforms canonical (displayed) pixels into raw stored pixels
 /// so that applying EXIF orientation @p orient recovers the canonical image.
 ImageBuffer inverseExifOrientation(const ImageBuffer & canonical, int orient)
@@ -173,6 +132,35 @@ private:
 	VulkanRenderer m_renderer;
 	QTemporaryDir m_tmpDir;
 
+	/// Renders stored pixels (and an optional gain map in the same stored coordinates) presented with
+	/// @p geometry, 1:1 with nearest upscaling, into a linear scRGB buffer.
+	bool renderStored(const ImageBuffer & base, const ImageBuffer * gain, const GainMapParams * gainParams,
+	                  const ImageGeometry & geometry, ImageBuffer & out)
+	{
+		ScopedGpuTex baseTex{m_renderer, {}};
+		ScopedGpuTex gainTex{m_renderer, {}};
+		if (!m_renderer.uploadTexture(base, baseTex.tex)) return false;
+		if (gain && !m_renderer.uploadTexture(*gain, gainTex.tex)) return false;
+
+		const RectF whole{0.0f, 0.0f, static_cast<float>(geometry.displayWidth(base.width, base.height)),
+		                  static_cast<float>(geometry.displayHeight(base.width, base.height))};
+		const StoredSampling stored = mapDisplayRectToStored(geometry, base.width, base.height, whole);
+		TileDraw tile{};
+		tile.texture = &baseTex.tex;
+		if (gain)
+		{
+			tile.gainMapTex = &gainTex.tex;
+			tile.gainMapParams = gainParams;
+		}
+		tile.srcX0 = stored.crop.x0;
+		tile.srcY0 = stored.crop.y0;
+		tile.srcX1 = stored.crop.x1;
+		tile.srcY1 = stored.crop.y1;
+		tile.clockwiseTurns = stored.clockwiseTurns;
+		tile.nearestUpscale = true;
+		return m_renderer.renderToScRgbFp16(tile, out, 4.0f);
+	}
+
 private slots:
 	void initTestCase()
 	{
@@ -214,19 +202,22 @@ private slots:
 		QCOMPARE(probeRes->width, kW);
 		QCOMPARE(probeRes->height, kH);
 
-		// 2. Decode must orient pixels back to the canonical 4-quadrant layout.
+		// 2. Decode returns the stored pixels untouched and the orientation as geometry.
 		const auto docRes = ImageCodec::decode(path);
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
-		QCOMPARE(docRes->primary.width, kW);
-		QCOMPARE(docRes->primary.height, kH);
+		QCOMPARE(docRes->primary.width, stored.width);
+		QCOMPARE(docRes->primary.height, stored.height);
+		QCOMPARE(static_cast<int>(docRes->geometry.orientation), orientation);
 
-		auto checkQuadrant = [&](int x, int y, uint8_t er, uint8_t eg, uint8_t eb, const char * label)
+		// 3. Presented on the GPU, the image shows the canonical 4-quadrant layout.
+		ImageBuffer shown;
+		QVERIFY(renderStored(docRes->primary, nullptr, nullptr, docRes->geometry, shown));
+		QCOMPARE(shown.width, kW);
+		QCOMPARE(shown.height, kH);
+		auto checkQuadrant = [&](int x, int y, float er, float eg, float eb, const char * label)
 		{
-			const uint8_t * px = docRes->primary.constScanLine(y) + x * 4;
-			const int dr = std::abs(static_cast<int>(px[0]) - er);
-			const int dg = std::abs(static_cast<int>(px[1]) - eg);
-			const int db = std::abs(static_cast<int>(px[2]) - eb);
-			if (dr > 10 || dg > 10 || db > 10)
+			const auto px = readFp16Pixel(shown, x, y);
+			if (std::abs(px[0] - er) > 0.1f || std::abs(px[1] - eg) > 0.1f || std::abs(px[2] - eb) > 0.1f)
 			{
 				QFAIL(qPrintable(QStringLiteral("Orient %1 %2 mismatch: got (%3,%4,%5) expected (%6,%7,%8)")
 				                     .arg(orientation)
@@ -239,10 +230,10 @@ private slots:
 				                     .arg(eb)));
 			}
 		};
-		checkQuadrant(kW / 4, kH / 4, 255, 0, 0, "TopLeft");
-		checkQuadrant(3 * kW / 4, kH / 4, 0, 255, 0, "TopRight");
-		checkQuadrant(kW / 4, 3 * kH / 4, 0, 0, 255, "BottomLeft");
-		checkQuadrant(3 * kW / 4, 3 * kH / 4, 255, 255, 255, "BottomRight");
+		checkQuadrant(kW / 4, kH / 4, 1.0f, 0.0f, 0.0f, "TopLeft");
+		checkQuadrant(3 * kW / 4, kH / 4, 0.0f, 1.0f, 0.0f, "TopRight");
+		checkQuadrant(kW / 4, 3 * kH / 4, 0.0f, 0.0f, 1.0f, "BottomLeft");
+		checkQuadrant(3 * kW / 4, 3 * kH / 4, 1.0f, 1.0f, 1.0f, "BottomRight");
 	}
 
 	void testGeometryOnGpu_data()
@@ -269,39 +260,15 @@ private slots:
 		gp.gainMapMax = {2.0f, 2.0f, 2.0f};
 		gp.hdrCapacityMax = 2.0f;
 
-		const auto render =
-		    [&](const ImageBuffer & base, const ImageBuffer & gain, const ImageGeometry & geometry, ImageBuffer & out)
-		{
-			ScopedGpuTex baseTex{m_renderer, {}};
-			ScopedGpuTex gainTex{m_renderer, {}};
-			if (!m_renderer.uploadTexture(base, baseTex.tex)) return false;
-			if (withGainMap && !m_renderer.uploadTexture(gain, gainTex.tex)) return false;
-
-			const RectF whole{0.0f, 0.0f, static_cast<float>(geometry.displayWidth(base.width, base.height)),
-			                  static_cast<float>(geometry.displayHeight(base.width, base.height))};
-			const StoredSampling stored = mapDisplayRectToStored(geometry, base.width, base.height, whole);
-			TileDraw tile{};
-			tile.texture = &baseTex.tex;
-			if (withGainMap)
-			{
-				tile.gainMapTex = &gainTex.tex;
-				tile.gainMapParams = &gp;
-			}
-			tile.srcX0 = stored.crop.x0;
-			tile.srcY0 = stored.crop.y0;
-			tile.srcX1 = stored.crop.x1;
-			tile.srcY1 = stored.crop.y1;
-			tile.clockwiseTurns = stored.clockwiseTurns;
-			tile.nearestUpscale = true;
-			return m_renderer.renderToScRgbFp16(tile, out, 4.0f);
-		};
+		const ImageBuffer storedGain = inverseExifOrientation(canonicalGain, orientation);
+		const ImageBuffer * expectedGain = withGainMap ? &canonicalGain : nullptr;
+		const ImageBuffer * actualGain = withGainMap ? &storedGain : nullptr;
 
 		ImageBuffer expected;
-		QVERIFY(render(canonical, canonicalGain, ImageGeometry{}, expected));
+		QVERIFY(renderStored(canonical, expectedGain, &gp, ImageGeometry{}, expected));
 		ImageBuffer actual;
 		const ImageGeometry geometry{*orientationFromExif(orientation), std::nullopt};
-		QVERIFY(render(inverseExifOrientation(canonical, orientation),
-		               inverseExifOrientation(canonicalGain, orientation), geometry, actual));
+		QVERIFY(renderStored(inverseExifOrientation(canonical, orientation), actualGain, &gp, geometry, actual));
 
 		QCOMPARE(actual.width, expected.width);
 		QCOMPARE(actual.height, expected.height);

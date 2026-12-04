@@ -13,6 +13,7 @@
 #include <list>
 #include <mutex>
 #include <new>
+#include <print>
 #include <unordered_map>
 #include <vector>
 
@@ -47,6 +48,10 @@ std::expected<DecodedImage, std::string> ImageLoader::loadForGpu(const QString &
 	if (!docRes) return std::unexpected(docRes.error());
 
 	ImageDocument & doc = *docRes;
+	for (const std::string & feature : doc.ignored)
+	{
+		std::println(stderr, "clona: {}: ignoring {}", path.toStdString(), feature);
+	}
 	QString csName = QString::fromStdString(doc.color.description);
 	if (csName.isEmpty()) csName = QStringLiteral("sRGB (assumed)");
 
