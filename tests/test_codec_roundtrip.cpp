@@ -4,13 +4,122 @@
 #include "test_helpers.h"
 #include "vulkan_renderer.h"
 
+#include <QByteArray>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
+
+#include <cmath>
+#include <cstdint>
+#include <vector>
 
 namespace
 {
 
 using namespace clona;
+using namespace clona::test_helpers;
+
+constexpr int kW = 32;
+constexpr int kH = 16;
+
+ImageDocument makeSolidRedDoc(bool displayP3Icc, bool withAlpha = false, uint8_t alpha = 255)
+{
+	ImageDocument doc;
+	doc.primary.allocate(kW, kH, PixelFormat::Rgba8, withAlpha);
+	for (int y = 0; y < kH; ++y)
+	{
+		uint8_t * row = doc.primary.scanLine(y);
+		for (int x = 0; x < kW; ++x)
+		{
+			row[x * 4 + 0] = 255;
+			row[x * 4 + 1] = 0;
+			row[x * 4 + 2] = 0;
+			row[x * 4 + 3] = withAlpha ? alpha : 255;
+		}
+	}
+	if (displayP3Icc)
+	{
+		doc.color.iccProfile = createDisplayP3Icc();
+		doc.color.primaries = ColorPrimaries::DisplayP3;
+	}
+	else
+	{
+		doc.color.primaries = ColorPrimaries::Bt709;
+	}
+	return doc;
+}
+
+ImageDocument makeUltraHdrRedDoc()
+{
+	ImageDocument doc = makeSolidRedDoc(/*displayP3Icc=*/true, false);
+	GainMapData gm;
+	gm.image.allocate(kW, kH, PixelFormat::Gray8, false);
+	for (int y = 0; y < kH; ++y)
+	{
+		uint8_t * row = gm.image.scanLine(y);
+		for (int x = 0; x < kW; ++x)
+		{
+			row[x] = 255;
+		}
+	}
+	gm.params.gainMapMin = {0.0f, 0.0f, 0.0f};
+	gm.params.gainMapMax = {2.0f, 2.0f, 2.0f};
+	gm.params.gamma = {1.0f, 1.0f, 1.0f};
+	gm.params.offsetSdr = {0.0f, 0.0f, 0.0f};
+	gm.params.offsetHdr = {0.0f, 0.0f, 0.0f};
+	gm.params.hdrCapacityMin = 0.0f;
+	gm.params.hdrCapacityMax = 2.0f;
+	gm.params.useBaseColorSpace = true;
+	doc.gainMap = std::move(gm);
+	return doc;
+}
+
+void renderAndCheckRed(VulkanRenderer & r, const ImageDocument & doc, bool expectDisplayP3, bool applyGainMap = false)
+{
+	ScopedGpuTex primTex{r, {}};
+	QVERIFY(r.uploadTexture(doc.primary, primTex.tex));
+
+	ScopedGpuTex gmTex{r, {}};
+	if (applyGainMap && doc.gainMap)
+	{
+		QVERIFY(r.uploadTexture(doc.gainMap->image, gmTex.tex));
+	}
+
+	QByteArray iccQa(reinterpret_cast<const char *>(doc.color.iccProfile.data()),
+	                 static_cast<qsizetype>(doc.color.iccProfile.size()));
+	TileDraw tile{};
+	tile.texture = &primTex.tex;
+	tile.gainMapTex = (applyGainMap && doc.gainMap) ? &gmTex.tex : nullptr;
+	tile.gainMapParams = (applyGainMap && doc.gainMap) ? &doc.gainMap->params : nullptr;
+	tile.iccProfile = iccQa.isEmpty() ? nullptr : &iccQa;
+	tile.iccSignature = VulkanRenderer::computeIccSignature(iccQa);
+	tile.srcIsLinear = doc.color.isLinear;
+	tile.srcPrimaries = doc.color.primaries;
+
+	ImageBuffer scRgb;
+	const float headroom = applyGainMap ? 4.0f : 1.0f;
+	QVERIFY(r.renderToScRgbFp16(tile, scRgb, headroom));
+
+	const auto px = readFp16Pixel(scRgb, kW / 2, kH / 2);
+	const float gain = applyGainMap ? 4.0f : 1.0f;
+	if (expectDisplayP3)
+	{
+		QVERIFY2(std::abs(px[0] - 1.22494f * gain) < 0.06f * gain && px[1] < -0.02f * gain,
+		         qPrintable(QStringLiteral("Expected Display P3 scRGB red (R~%1, G<0), got (%2, %3, %4)")
+		                        .arg(1.22494f * gain, 0, 'f', 3)
+		                        .arg(px[0], 0, 'f', 3)
+		                        .arg(px[1], 0, 'f', 3)
+		                        .arg(px[2], 0, 'f', 3)));
+	}
+	else
+	{
+		QVERIFY2(std::abs(px[0] - 1.0f * gain) < 0.03f * gain && std::abs(px[1]) < 0.02f * gain &&
+		             std::abs(px[2]) < 0.02f * gain,
+		         qPrintable(QStringLiteral("Expected sRGB scRGB red (1, 0, 0), got (%1, %2, %3)")
+		                        .arg(px[0], 0, 'f', 3)
+		                        .arg(px[1], 0, 'f', 3)
+		                        .arg(px[2], 0, 'f', 3)));
+	}
+}
 
 } // namespace
 
@@ -57,6 +166,55 @@ private slots:
 		const QString outPath = m_tmpDir.filePath(QStringLiteral("empty.jpg"));
 		const auto res = ImageCodec::encode(outPath, emptyDoc, ExportFormat::Jpeg, ExportSettings{});
 		QVERIFY(!res.has_value());
+	}
+
+	void testJpegColorSpaceRoundTrip_data()
+	{
+		QTest::addColumn<bool>("displayP3");
+		QTest::newRow("JPEG_sRGB") << false;
+		QTest::newRow("JPEG_DisplayP3") << true;
+	}
+
+	void testJpegColorSpaceRoundTrip()
+	{
+		QFETCH(bool, displayP3);
+		QVERIFY(ImageCodec::isFormatWritable(ExportFormat::Jpeg));
+		QVERIFY(ImageCodec::formatPreservesGainMap(ExportFormat::Jpeg));
+
+		const ImageDocument src = makeSolidRedDoc(displayP3);
+		const QString path = m_tmpDir.filePath(QStringLiteral("%1.jpg").arg(QTest::currentDataTag()));
+		ExportSettings cfg{};
+		cfg.jpegQuality = 100;
+		cfg.jpegProgressive = false;
+
+		const auto enc = ImageCodec::encode(path, src, ExportFormat::Jpeg, cfg);
+		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
+
+		const auto dec = ImageCodec::decode(path);
+		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
+		QCOMPARE(dec->color.primaries, displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
+		renderAndCheckRed(m_renderer, *dec, displayP3);
+	}
+
+	void testJpegUltraHdrGainMapRoundTrip()
+	{
+		const ImageDocument src = makeUltraHdrRedDoc();
+		const QString path = m_tmpDir.filePath(QStringLiteral("uhdr_roundtrip.jpg"));
+		ExportSettings cfg{};
+		cfg.jpegQuality = 100;
+
+		const auto enc = ImageCodec::encode(path, src, ExportFormat::Jpeg, cfg);
+		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
+
+		const auto probe = ImageCodec::probe(path);
+		QVERIFY2(probe.has_value(), probe.has_value() ? "" : probe.error().c_str());
+		QVERIFY(probe->gainMap.has_value());
+
+		const auto dec = ImageCodec::decode(path, 0, true);
+		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
+		QVERIFY(dec->gainMap.has_value());
+		QCOMPARE(dec->color.primaries, ColorPrimaries::DisplayP3);
+		renderAndCheckRed(m_renderer, *dec, /*expectDisplayP3=*/true, /*applyGainMap=*/true);
 	}
 };
 
