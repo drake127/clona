@@ -28,10 +28,6 @@ makedepends=(
 	'vulkan-headers'
 	'wayland-protocols'
 )
-optdepends=(
-	'kimageformats: JPEG XL, AVIF, HEIF and other image formats'
-	'qt6-imageformats: TIFF, WebP and other image formats'
-)
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
 sha256sums=('SKIP')
 

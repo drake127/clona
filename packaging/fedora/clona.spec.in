@@ -30,9 +30,6 @@ BuildRequires:  qt6-qtsvg-devel
 BuildRequires:  vulkan-headers
 BuildRequires:  vulkan-loader-devel
 
-Recommends:     kf6-kimageformats
-Recommends:     qt6-qtimageformats
-
 %description
 Lightweight C++23 wide-gamut image browser and viewer for Wayland built on
 Vulkan, libplacebo, Qt 6, and Exiv2. Presents an unbounded FP16 linear scRGB

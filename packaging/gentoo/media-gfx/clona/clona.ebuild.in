@@ -3,7 +3,7 @@
 
 EAPI=8
 
-inherit cmake optfeature xdg
+inherit cmake xdg
 
 DESCRIPTION="Wayland Vulkan/libplacebo FP16 linear scRGB wide-gamut image viewer"
 HOMEPAGE="https://github.com/drake127/clona"
@@ -12,7 +12,7 @@ SRC_URI="https://github.com/drake127/clona/archive/refs/tags/v${PV}.tar.gz -> ${
 LICENSE="Artistic-2"
 SLOT="0"
 KEYWORDS="~amd64"
-IUSE="+kimageformats"
+IUSE=""
 
 # Requires a C++23 compiler (<expected>, <print>, std::ranges) — e.g. >=sys-devel/gcc-14 or Clang.
 COMMON_DEPEND="
@@ -37,10 +37,7 @@ DEPEND="
 	dev-util/vulkan-headers
 "
 
-RDEPEND="
-	${COMMON_DEPEND}
-	kimageformats? ( kde-frameworks/kimageformats:6 )
-"
+RDEPEND="${COMMON_DEPEND}"
 
 BDEPEND="
 	dev-libs/wayland
@@ -51,6 +48,4 @@ DOCS=( README.md )
 
 pkg_postinst() {
 	xdg_pkg_postinst
-	optfeature "additional image formats (TIFF, WebP, ...)" dev-qt/qtimageformats:6
-	optfeature "JPEG XL, AVIF, and HEIF support" "kde-frameworks/kimageformats:6[avif,heif,jpegxl]"
 }
