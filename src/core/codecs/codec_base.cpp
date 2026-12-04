@@ -181,6 +181,20 @@ std::vector<uint8_t> FormatCodec::stripAlphaToRgb16(const ImageBuffer & rgba16)
 	return out;
 }
 
+void FormatCodec::recordUnknownHdrPeak(ImageDocument & doc)
+{
+	const auto * color = std::get_if<ParametricColor>(&doc.color);
+	if (!color || color->hdr.masteringMaxNits > 0.0f || color->hdr.maxCllNits > 0.0f) return;
+	if (color->transfer == TransferFunction::Pq)
+	{
+		doc.guesses.push_back("peak luminance of the PQ image (tone-mapped as 10000 nits)");
+	}
+	else if (color->transfer == TransferFunction::Linear && doc.primary.isFloat())
+	{
+		doc.guesses.push_back("peak luminance of the linear image (values above SDR white are clipped to the display)");
+	}
+}
+
 ParametricColor FormatCodec::colorFromCicp(int primaries, int transfer, std::vector<std::string> & ignored)
 {
 	constexpr int kUnspecified = 2;

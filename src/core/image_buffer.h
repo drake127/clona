@@ -166,11 +166,22 @@ struct ImageBuffer
 };
 
 /// Colorimetric metadata associated with an ImageBuffer.
+/// Static HDR metadata in nits (SMPTE ST 2086 mastering display, CTA-861.3 content light level); 0 is unknown.
+struct HdrMetadata
+{
+	float masteringMinNits = 0.0f;
+	float masteringMaxNits = 0.0f;
+	float maxCllNits = 0.0f;  ///< Brightest pixel.
+	float maxFallNits = 0.0f; ///< Brightest frame average.
+	bool operator==(const HdrMetadata &) const = default;
+};
+
 /// Color described by parameters (CICP and similar), the only form that can describe HDR.
 struct ParametricColor
 {
 	ColorPrimaries primaries = ColorPrimaries::Bt709;
 	TransferFunction transfer = TransferFunction::Srgb;
+	HdrMetadata hdr;
 	bool operator==(const ParametricColor &) const = default;
 };
 
@@ -235,6 +246,9 @@ struct ImageDocument
 	/// Features of the file that are deliberately not applied, e.g. a gain map stored in another
 	/// orientation than its image. Logged when the image is loaded so that nothing is lost silently.
 	std::vector<std::string> ignored;
+	/// Values the file does not give and Clona has to guess, e.g. the peak luminance of a PQ image.
+	/// Logged as errors when the image is loaded.
+	std::vector<std::string> guesses;
 };
 
 /// Returns the human-readable ICC profile description via lcms2 (or empty string if invalid).

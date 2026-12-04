@@ -103,7 +103,8 @@ inline bool writeBytesFile(const QString & path, std::span<const uint8_t> data)
 /// Writes 16-bit RGB pixels as a lossless AVIF that describes its colors only by the CICP code points @p primaries
 /// and @p transfer.
 inline bool writeAvifCicp(const QString & path, int w, int h, int bitDepth, avifColorPrimaries primaries,
-                          avifTransferCharacteristics transfer, const std::vector<uint16_t> & rgb16)
+                          avifTransferCharacteristics transfer, const std::vector<uint16_t> & rgb16,
+                          uint16_t maxCllNits = 0)
 {
 	std::unique_ptr<avifImage, decltype(&avifImageDestroy)> img(
 	    avifImageCreate(static_cast<uint32_t>(w), static_cast<uint32_t>(h), static_cast<uint32_t>(bitDepth),
@@ -114,6 +115,7 @@ inline bool writeAvifCicp(const QString & path, int w, int h, int bitDepth, avif
 	img->transferCharacteristics = transfer;
 	img->matrixCoefficients = AVIF_MATRIX_COEFFICIENTS_IDENTITY;
 	img->yuvRange = AVIF_RANGE_FULL;
+	img->clli.maxCLL = maxCllNits;
 
 	avifRGBImage rgb{};
 	avifRGBImageSetDefaults(&rgb, img.get());

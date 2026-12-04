@@ -92,6 +92,10 @@ public:
 
 	/// The color a file describes by CICP code points (ITU-T H.273) instead of an ICC profile. Code points Clona
 	/// cannot display are recorded in @p ignored and shown as sRGB, as are unspecified ones (without a record).
+	/// Records in @p doc.guesses when its HDR range has no known peak luminance: a PQ image without metadata, which
+	/// libplacebo tone-maps as 10000 nits, or linear floating-point values, which are clipped to the display.
+	static void recordUnknownHdrPeak(ImageDocument & doc);
+
 	[[nodiscard]] static ParametricColor colorFromCicp(int primaries, int transfer, std::vector<std::string> & ignored);
 
 	/// Copies the source's metadata (unless stripped) and records @p orientation, which is always written

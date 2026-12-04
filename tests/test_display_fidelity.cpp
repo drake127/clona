@@ -13,6 +13,7 @@
 #include <jxl/encode.h>
 #include <jxl/encode_cxx.h>
 #include <lcms2.h>
+#include <libplacebo/config.h>
 #include <png.h>
 
 #include <csetjmp>
@@ -476,7 +477,7 @@ private slots:
 		const auto docRes = ImageCodec::decode(path);
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(docRes->primary.format, PixelFormat::Rgba16F);
-		const ColorInfo linearP3 = ParametricColor{ColorPrimaries::DisplayP3, TransferFunction::Linear};
+		const ColorInfo linearP3 = ParametricColor{ColorPrimaries::DisplayP3, TransferFunction::Linear, {}};
 		QCOMPARE(docRes->color, linearP3);
 
 		TexGuard tex{m_renderer, {}};
@@ -547,6 +548,51 @@ private slots:
 		const auto px = readFp16Pixel(out, kW / 2, kH / 2);
 		QVERIFY2(std::abs(px[0] - expectedRedR) < 0.015f && std::abs(px[1] - expectedRedG) < 0.015f,
 		         "CICP-only AVIF red did not map to exact unbounded linear scRGB");
+	}
+
+	void testPqPeakLuminance_data()
+	{
+		QTest::addColumn<int>("maxCll");
+		QTest::addColumn<QStringList>("expectedGuesses");
+		QTest::newRow("clli_1000") << 1000 << QStringList{};
+		QTest::newRow("no_metadata") << 0
+		                             << QStringList{QStringLiteral(
+		                                    "peak luminance of the PQ image (tone-mapped as 10000 nits)")};
+	}
+
+	/// Verifies the peak luminance of a PQ image comes from its metadata, and that a missing one is reported.
+	void testPqPeakLuminance()
+	{
+		QFETCH(int, maxCll);
+		QFETCH(QStringList, expectedGuesses);
+
+		// BT.2100 PQ code value of SDR white (203 nits): 0.58069.
+		constexpr int kPS = 8;
+		const std::vector<uint16_t> white(static_cast<size_t>(kPS) * kPS * 3, 38055);
+		const QString path = m_tmpDir.filePath(QStringLiteral("pq_%1.avif").arg(QTest::currentDataTag()));
+		QVERIFY(writeAvifCicp(path, kPS, kPS, 10, AVIF_COLOR_PRIMARIES_BT2020, AVIF_TRANSFER_CHARACTERISTICS_PQ, white,
+		                      static_cast<uint16_t>(maxCll)));
+
+		const auto docRes = ImageCodec::decode(path);
+		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
+		QStringList guesses;
+		for (const std::string & guess : docRes->guesses)
+			guesses << QString::fromStdString(guess);
+		QCOMPARE(guesses, expectedGuesses);
+		if (maxCll == 0) return;
+
+		// The display shows the whole range of the image, so nothing is tone-mapped and SDR white stays 1.0.
+		TexGuard tex{m_renderer, {}};
+		QVERIFY(m_renderer.uploadTexture(docRes->primary, tex.tex));
+		const TileDraw tile = tileWithColor(tex.tex, docRes->color);
+		ImageBuffer out;
+		QVERIFY(m_renderer.renderToScRgbFp16(tile, out, static_cast<float>(maxCll) / 203.0f));
+		const auto px = readFp16Pixel(out, kPS / 2, kPS / 2);
+#if PL_API_VER < 364
+		QEXPECT_FAIL("clli_1000", "libplacebo before 7.387 takes the peak only from the mastering display", Abort);
+#endif
+		QVERIFY2(std::abs(px[0] - 1.0f) < 0.02f && std::abs(px[1] - 1.0f) < 0.02f,
+		         qPrintable(QStringLiteral("PQ SDR white rendered as %1").arg(px[0])));
 	}
 
 	/// Verifies the fallback Display P3 (Gamma 2.2) swapchain target path in VulkanRenderer.

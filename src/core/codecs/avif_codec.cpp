@@ -218,7 +218,12 @@ public:
 		}
 		else
 		{
-			doc.color = colorFromCicp(dec->image->colorPrimaries, dec->image->transferCharacteristics, doc.ignored);
+			ParametricColor color =
+			    colorFromCicp(dec->image->colorPrimaries, dec->image->transferCharacteristics, doc.ignored);
+			color.hdr.maxCllNits = dec->image->clli.maxCLL;
+			color.hdr.maxFallNits = dec->image->clli.maxPALL;
+			doc.color = color;
+			recordUnknownHdrPeak(doc);
 		}
 
 		if (decodeGainMap && dec->image->gainMap && dec->image->gainMap->image)

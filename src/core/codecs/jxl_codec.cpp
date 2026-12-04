@@ -192,7 +192,10 @@ std::expected<ImageDocument, std::string> decodeJxlBytes(std::span<const uint8_t
 			    JxlDecoderGetColorAsEncodedProfile(dec.get(), JXL_COLOR_PROFILE_TARGET_DATA, &enc) == JXL_DEC_SUCCESS;
 			if (const std::optional<ParametricColor> parametric = encoded ? parametricColor(enc) : std::nullopt)
 			{
-				doc.color = *parametric;
+				ParametricColor color = *parametric;
+				// For PQ the bound on the brightest pixel; what it means for linear values is not defined.
+				if (color.transfer == TransferFunction::Pq) color.hdr.maxCllNits = info.intensity_target;
+				doc.color = color;
 			}
 			else
 			{
@@ -273,6 +276,7 @@ std::expected<ImageDocument, std::string> decodeJxlBytes(std::span<const uint8_t
 	}
 
 	if (doc.primary.isEmpty()) return std::unexpected("JXL contained no image frame.");
+	FormatCodec::recordUnknownHdrPeak(doc);
 
 	if (decodeGainMap && !jhgm.data.empty())
 	{

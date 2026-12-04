@@ -213,6 +213,10 @@ void configureTileSrcColor(pl_frame & srcFrame, const TileDraw & tile) noexcept
 	const auto & parametric = std::get<ParametricColor>(*tile.color);
 	srcFrame.color.primaries = toPlacebo(parametric.primaries);
 	srcFrame.color.transfer = toPlacebo(parametric.transfer);
+	srcFrame.color.hdr.min_luma = parametric.hdr.masteringMinNits;
+	srcFrame.color.hdr.max_luma = parametric.hdr.masteringMaxNits;
+	srcFrame.color.hdr.max_cll = parametric.hdr.maxCllNits;
+	srcFrame.color.hdr.max_fall = parametric.hdr.maxFallNits;
 	if (parametric.transfer == TransferFunction::Linear && tile.hdrPeakScale > 1.01f)
 	{
 		// Report true HDR signal peak so libplacebo tone-maps smoothly to SDR displays
@@ -1023,7 +1027,7 @@ bool VulkanRenderer::renderToScRgbFp16(const TileDraw & tile, ImageBuffer & outF
 	dstFrame.repr.alpha = PL_ALPHA_NONE;
 	dstFrame.repr.bits.sample_depth = 16;
 	dstFrame.repr.bits.color_depth = 16;
-	const DisplayLuminance lum{.minNits = 0.0f,
+	const DisplayLuminance lum{.minNits = PL_COLOR_HDR_BLACK,
 	                           .maxNits = PL_COLOR_SDR_WHITE * std::max(displayHeadroom, 1.0f),
 	                           .referenceNits = PL_COLOR_SDR_WHITE};
 	dstFrame.color = outputColorSpace(targetSpace, lum);

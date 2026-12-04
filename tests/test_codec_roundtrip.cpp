@@ -557,7 +557,7 @@ private slots:
 				qFloatToFloat16(row + x * 4, rowFlt, 4);
 			}
 		}
-		src.color = ParametricColor{ColorPrimaries::DisplayP3, TransferFunction::Linear};
+		src.color = ParametricColor{ColorPrimaries::DisplayP3, TransferFunction::Linear, {}};
 
 		const QString path = m_tmpDir.filePath(QStringLiteral("hdr_fp16.jxl"));
 		ExportSettings cfg{};

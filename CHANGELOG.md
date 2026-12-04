@@ -12,6 +12,11 @@ release date.
   libplacebo supports: the HDR transfer functions PQ and HLG, BT.709, BT.601, gamma 2.2 and 2.8,
   and the BT.601, BT.470 M, DCI-P3, and EBU 3213 primaries. Other descriptions are still shown as
   sRGB and reported in the log.
+- The peak luminance of HDR images is taken from their metadata (the content light level of AVIF
+  and HEIF, the mastering display of HEIF, the intensity target of PQ JPEG XL images), so they are
+  tone-mapped to the display's range. Where Clona has to guess it, and for the assumed parameters
+  of Apple HDR gain maps, it logs an error. libplacebo older than 7.387 ignores the content light
+  level, so with it an image that has no mastering display is tone-mapped as 10000 nits.
 
 ### Fixed
 - With HDR enabled in the compositor, images were too dark when Clona used the Display P3 output

@@ -327,7 +327,7 @@ private slots:
 
 		GpuTexture tex;
 		QVERIFY(m_renderer.uploadTexture(src, tex));
-		const ColorInfo linearSrgb = ParametricColor{ColorPrimaries::Bt709, TransferFunction::Linear};
+		const ColorInfo linearSrgb = ParametricColor{ColorPrimaries::Bt709, TransferFunction::Linear, {}};
 		TileDraw tile = tileWithColor(tex, linearSrgb);
 		tile.hdrPeakScale = 3.0f;
 

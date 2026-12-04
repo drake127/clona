@@ -238,8 +238,24 @@ public:
 			heif_color_profile_nclx * nclx = nullptr;
 			if (heif_image_handle_get_nclx_color_profile(handle, &nclx).code == heif_error_Ok && nclx)
 			{
-				doc.color = colorFromCicp(nclx->color_primaries, nclx->transfer_characteristics, doc.ignored);
+				ParametricColor color =
+				    colorFromCicp(nclx->color_primaries, nclx->transfer_characteristics, doc.ignored);
 				heif_nclx_color_profile_free(nclx);
+				if (heif_content_light_level clli{}; heif_image_handle_get_content_light_level(handle, &clli))
+				{
+					color.hdr.maxCllNits = clli.max_content_light_level;
+					color.hdr.maxFallNits = clli.max_pic_average_light_level;
+				}
+				heif_mastering_display_colour_volume mdcv{};
+				heif_decoded_mastering_display_colour_volume decoded{};
+				if (heif_image_handle_get_mastering_display_colour_volume(handle, &mdcv) &&
+				    heif_mastering_display_colour_volume_decode(&mdcv, &decoded).code == heif_error_Ok)
+				{
+					color.hdr.masteringMinNits = static_cast<float>(decoded.min_display_mastering_luminance);
+					color.hdr.masteringMaxNits = static_cast<float>(decoded.max_display_mastering_luminance);
+				}
+				doc.color = color;
+				recordUnknownHdrPeak(doc);
 			}
 		}
 
@@ -288,6 +304,7 @@ public:
 									GainMapData gm;
 									gm.params.gainMapMax = {2.0f, 2.0f, 2.0f};
 									gm.params.hdrCapacityMax = 2.0f;
+									doc.guesses.push_back("Apple gain map parameters (assumed headroom of 2 stops)");
 									gm.image.allocate(gw, gh, PixelFormat::Gray8, false);
 									for (int y = 0; y < gh; ++y)
 									{

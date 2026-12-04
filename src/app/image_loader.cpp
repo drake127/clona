@@ -53,6 +53,14 @@ std::expected<DecodedImage, std::string> ImageLoader::loadForGpu(const QString &
 	{
 		std::println(stderr, "clona: {}: ignoring {}", path.toStdString(), feature);
 	}
+	if (doc.gainMap && std::holds_alternative<IccProfile>(doc.color))
+	{
+		doc.guesses.push_back("color space of the gain map (primaries estimated from the ICC profile)");
+	}
+	for (const std::string & guess : doc.guesses)
+	{
+		std::println(stderr, "clona: error: {}: guessing the {}", path.toStdString(), guess);
+	}
 	// Derived here on the worker thread: lcms2 parses the ICC profile for its description and primaries.
 	const ColorPrimaries gainMapPrimaries = doc.gainMap ? estimatePrimaries(doc.color) : ColorPrimaries::Bt709;
 	const uint64_t iccSignature = VulkanRenderer::computeIccSignature(iccBytes(doc.color));
