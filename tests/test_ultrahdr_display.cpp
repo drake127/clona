@@ -621,7 +621,7 @@ private slots:
 
 		// 3a. HDR display (headroom = 4.0x = +2.0 EV): full HDR dynamic range passthrough!
 		ImageBuffer hdrOut;
-		QVERIFY2(m_renderer.renderToScRgbFp16(tile, hdrOut, 4.0f), "GPU Gain Map HDR render failed");
+		QVERIFY2(renderTile(m_renderer, tile, hdrOut, displayWithHeadroom(4.0f)), "GPU Gain Map HDR render failed");
 
 		const auto expected = computeExpectedHdrScRgb(displayP3, gp, multichannel);
 		const float tol = (isJxl || isAvif) ? 0.04f : 0.12f; // JPEG YCbCr 8-bit error scales by 4x under +2 EV gain
@@ -668,12 +668,12 @@ private slots:
 
 		// 3b. SDR display (headroom = 1.0x): ISO 21496-1 weight 0 shows the SDR base rendition itself.
 		ImageBuffer sdrOut;
-		QVERIFY2(m_renderer.renderToScRgbFp16(tile, sdrOut, 1.0f), "GPU Gain Map SDR render failed");
+		QVERIFY2(renderTile(m_renderer, tile, sdrOut, displayWithHeadroom(1.0f)), "GPU Gain Map SDR render failed");
 		TileDraw baseTile = tile;
 		baseTile.gainMapTex = nullptr;
 		baseTile.gainMapParams = nullptr;
 		ImageBuffer baseOut;
-		QVERIFY(m_renderer.renderToScRgbFp16(baseTile, baseOut, 1.0f));
+		QVERIFY(renderTile(m_renderer, baseTile, baseOut, displayWithHeadroom(1.0f)));
 		for (int p = 0; p < kNumPatches; ++p)
 		{
 			const auto sdr = readFp16Pixel(sdrOut, p * kPatchSize + kPatchSize / 2, kPatchSize / 2);
@@ -692,10 +692,120 @@ private slots:
 		// 3c. Display with half the headroom of the image (2.0x of 4.0x): weight 0.5 brings white to the display's
 		// peak, not tone-mapped from the full range.
 		ImageBuffer midOut;
-		QVERIFY(m_renderer.renderToScRgbFp16(tile, midOut, 2.0f));
+		QVERIFY(renderTile(m_renderer, tile, midOut, displayWithHeadroom(2.0f)));
 		const auto midWhite = readFp16Pixel(midOut, 2 * kPatchSize + kPatchSize / 2, kPatchSize / 2);
 		QVERIFY2(std::abs(midWhite[0] - 2.0f) < tol,
 		         qPrintable(QStringLiteral("White at 2.0x headroom rendered as %1").arg(midWhite[0])));
+	}
+
+	void testGainMapOnDisplay_data()
+	{
+		QTest::addColumn<float>("headroom");
+		QTest::addColumn<float>("expectedWeight");
+
+		// The gain map reaches 2.67 stops (6.4x, like Pixel photos). A reference HDR monitor of 1000 nits with
+		// a 203-nit reference white has 2.30 stops of headroom: too little for the whole gain map.
+		constexpr float kCapacity = 2.67f;
+		QTest::newRow("sdr") << 1.0f << 0.0f;
+		QTest::newRow("hdr_capped") << 1000.0f / 203.0f << std::log2(1000.0f / 203.0f) / kCapacity;
+		QTest::newRow("hdr_uncapped") << 10.0f << 1.0f;
+	}
+
+	/// Verifies the gain map is applied for the display with the weight ISO 21496-1 gives its headroom, per channel
+	/// in the gain map's primaries, while the scene keeps the base rendition whatever the display.
+	void testGainMapOnDisplay()
+	{
+		QFETCH(float, headroom);
+		QFETCH(float, expectedWeight);
+
+		// Two patches of a Display P3 base (mid-gray and pure red) under a uniform full-strength RGB gain map.
+		constexpr int kPS = 8;
+		constexpr std::array<std::array<float, 3>, 2> kBase = {{{0.5f, 0.5f, 0.5f}, {1.0f, 0.0f, 0.0f}}};
+		ImageBuffer base;
+		base.allocate(kPS * 2, kPS, PixelFormat::Rgba16, false);
+		for (int y = 0; y < kPS; ++y)
+		{
+			auto * row = reinterpret_cast<uint16_t *>(base.scanLine(y));
+			for (int x = 0; x < kPS * 2; ++x)
+			{
+				for (int c = 0; c < 3; ++c)
+					row[x * 4 + c] = static_cast<uint16_t>(std::lround(kBase[x / kPS][c] * 65535.0f));
+				row[x * 4 + 3] = 65535;
+			}
+		}
+		ImageBuffer gainMap;
+		gainMap.allocate(kPS, kPS / 2, PixelFormat::Rgba8, false);
+		for (int y = 0; y < kPS / 2; ++y)
+			std::memset(gainMap.scanLine(y), 255, static_cast<size_t>(kPS) * 4);
+
+		GainMapParams gp;
+		gp.gainMapMax = {2.67f, 1.5f, 2.0f};
+		gp.offsetSdr = {0.0f, 0.0f, 0.0f};
+		gp.offsetHdr = {0.0f, 0.0f, 0.0f};
+		gp.hdrCapacityMax = 2.67f;
+		gp.isMultichannel = true;
+
+		ScopedGpuTex baseTex{m_renderer, {}};
+		ScopedGpuTex gmTex{m_renderer, {}};
+		QVERIFY(m_renderer.uploadTexture(base, baseTex.tex));
+		QVERIFY(m_renderer.uploadTexture(gainMap, gmTex.tex));
+		const ColorInfo p3 = ParametricColor{ColorPrimaries::DisplayP3, TransferFunction::Srgb, {}};
+		TileDraw tile = tileWithColor(baseTex.tex, p3);
+		tile.gainMapTex = &gmTex.tex;
+		tile.gainMapParams = &gp;
+
+		ImageBuffer scene;
+		QVERIFY(renderTile(m_renderer, tile, scene));
+		ImageBuffer shown;
+		QVERIFY(renderTile(m_renderer, tile, shown, displayWithHeadroom(headroom)));
+
+		if (expectedWeight == 0.0f)
+		{
+			// Weight 0 leaves the scene as it is.
+			for (int y = 0; y < kPS; ++y)
+				QVERIFY(std::memcmp(shown.constScanLine(y), scene.constScanLine(y), static_cast<size_t>(kPS) * 2 * 8) ==
+				        0);
+			return;
+		}
+
+		UniqueProfile linP3 = createLinearProfile(ColorPrimaries::DisplayP3);
+		UniqueProfile linScRgb = createLinearProfile(ColorPrimaries::Bt709);
+		UniqueTransform p3ToScRgb(cmsCreateTransform(linP3.get(), TYPE_RGB_FLT, linScRgb.get(), TYPE_RGB_FLT,
+		                                             INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_NOOPTIMIZE));
+		const auto srgbEotf = [](float v)
+		{ return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+		for (int p = 0; p < 2; ++p)
+		{
+			float baseP3[3]{};
+			float shownP3[3]{};
+			for (int c = 0; c < 3; ++c)
+			{
+				baseP3[c] = srgbEotf(kBase[p][c]);
+				shownP3[c] = baseP3[c] * std::exp2(expectedWeight * gp.gainMapMax[c]);
+			}
+			std::array<float, 3> expectedScene{};
+			std::array<float, 3> expectedShown{};
+			cmsDoTransform(p3ToScRgb.get(), baseP3, expectedScene.data(), 1);
+			cmsDoTransform(p3ToScRgb.get(), shownP3, expectedShown.data(), 1);
+
+			const auto scenePx = readFp16Pixel(scene, p * kPS + kPS / 2, kPS / 2);
+			const auto shownPx = readFp16Pixel(shown, p * kPS + kPS / 2, kPS / 2);
+			for (int c = 0; c < 3; ++c)
+			{
+				QVERIFY2(std::abs(scenePx[c] - expectedScene[c]) < 0.01f,
+				         qPrintable(QStringLiteral("Patch %1 ch=%2 in the scene: %3 instead of the base %4")
+				                        .arg(p)
+				                        .arg(c)
+				                        .arg(scenePx[c])
+				                        .arg(expectedScene[c])));
+				QVERIFY2(std::abs(shownPx[c] - expectedShown[c]) < 0.01f + 0.005f * std::abs(expectedShown[c]),
+				         qPrintable(QStringLiteral("Patch %1 ch=%2 on the display: %3 instead of %4")
+				                        .arg(p)
+				                        .arg(c)
+				                        .arg(shownPx[c])
+				                        .arg(expectedShown[c])));
+			}
+		}
 	}
 };
 

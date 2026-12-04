@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <print>
 #include <string>
 #include <vector>
@@ -33,8 +34,7 @@ namespace
 
 constexpr float kClearGrayLinear = 0.0063f;      // ~0.10 in Gamma 2.2 (linear light)
 constexpr float kActiveTileGrayLinear = 0.0177f; // ~0.16 in Gamma 2.2 (linear light)
-constexpr float kClearGrayGamma22 = 0.10f;
-constexpr float kActiveTileGrayGamma22 = 0.16f;
+constexpr float kPqPeakNits = 10000.0f;
 
 /// Unbounded linear scRGB (BT.709/sRGB primaries + linear transfer): covers P3, AdobeRGB, ProPhoto, HDR > 1.0.
 constexpr pl_color_space kScRgbLinear{
@@ -217,12 +217,6 @@ void configureTileSrcColor(pl_frame & srcFrame, const TileDraw & tile) noexcept
 	srcFrame.color.hdr.max_luma = parametric.hdr.masteringMaxNits;
 	srcFrame.color.hdr.max_cll = parametric.hdr.maxCllNits;
 	srcFrame.color.hdr.max_fall = parametric.hdr.maxFallNits;
-	if (parametric.transfer == TransferFunction::Linear && tile.hdrPeakScale > 1.01f)
-	{
-		// Report true HDR signal peak so libplacebo tone-maps smoothly to SDR displays
-		// and passes full dynamic range through on HDR displays.
-		srcFrame.color.hdr.max_luma = PL_COLOR_SDR_WHITE * tile.hdrPeakScale;
-	}
 }
 
 /// The target color space of the output Clona describes to the compositor as @p space, on a display with @p lum.
@@ -238,7 +232,8 @@ pl_color_space outputColorSpace(SurfaceColorSpace space, const DisplayLuminance 
 		// Display P3 / wide-gamut sources (e.g. linear Ultra HDR) down into sRGB!
 		color.hdr.prim = *pl_raw_primaries_get(PL_COLOR_PRIM_BT_2020);
 	}
-	color.hdr.min_luma = lum.minNits;
+	// Clona shows black as the darkest code value and leaves the display's black level to the compositor.
+	color.hdr.min_luma = PL_COLOR_HDR_BLACK;
 	// Only the linear target can go above SDR white. With Gamma 2.2 libplacebo encodes max_luma as 1.0, while the
 	// compositor shows 1.0 as reference white, so any headroom there would only darken SDR images.
 	color.hdr.max_luma = PL_COLOR_SDR_WHITE * (isScRgb ? lum.headroomRatio() : 1.0f);
@@ -307,6 +302,80 @@ pl_frame makeTileSrcFrame(const TileDraw & tile) noexcept
 	return srcFrame;
 }
 
+/// The color of the scene that Clona composes before adapting it to the display: linear scRGB that keeps all
+/// colors of the BT.2020 container (negative outside sRGB), with an ideal black and a peak of @p peakNits.
+pl_color_space sceneColor(float peakNits) noexcept
+{
+	pl_color_space color = kScRgbLinear;
+	color.hdr.prim = *pl_raw_primaries_get(PL_COLOR_PRIM_BT_2020);
+	color.hdr.min_luma = PL_COLOR_HDR_BLACK;
+	color.hdr.max_luma = peakNits;
+	return color;
+}
+
+/// A frame of the whole RGBA texture @p tex with @p color, without alpha.
+pl_frame textureFrame(pl_tex tex, const pl_color_space & color) noexcept
+{
+	pl_frame frame{};
+	frame.num_planes = 1;
+	frame.planes[0].texture = tex;
+	frame.planes[0].components = 4;
+	for (int c = 0; c < 4; ++c)
+		frame.planes[0].component_mapping[c] = c;
+	frame.repr.sys = PL_COLOR_SYSTEM_RGB;
+	frame.repr.levels = PL_COLOR_LEVELS_FULL;
+	frame.repr.alpha = PL_ALPHA_NONE;
+	frame.repr.bits.sample_depth = 16;
+	frame.repr.bits.color_depth = 16;
+	frame.color = color;
+	frame.crop = {0.0f, 0.0f, static_cast<float>(tex->params.w), static_cast<float>(tex->params.h)};
+	return frame;
+}
+
+/// The whole pixels the destination rect of @p tile touches in a @p w x @p h frame (empty when outside).
+pl_rect2d tilePixelRect(const TileDraw & tile, int w, int h) noexcept
+{
+	const auto clampTo = [](float v, int limit) { return std::clamp(static_cast<int>(v), 0, limit); };
+	return {clampTo(std::floor(std::min(tile.dstX0, tile.dstX1)), w),
+	        clampTo(std::floor(std::min(tile.dstY0, tile.dstY1)), h),
+	        clampTo(std::ceil(std::max(tile.dstX0, tile.dstX1)), w),
+	        clampTo(std::ceil(std::max(tile.dstY0, tile.dstY1)), h)};
+}
+
+/// The weight ISO 21496-1 gives a gain map between its base (0) and alternate rendition (1) on a display with
+/// @p displayLog2 stops of headroom: the rendition for that headroom, clamped to the headrooms of the two. The XMP
+/// hdrgm capacities are ordered as min and max, the ISO headrooms as base and alternate: both span the same range.
+float gainMapWeight(const GainMapParams & gp, float displayLog2) noexcept
+{
+	const float lowLog2 = std::min(gp.hdrCapacityMin, gp.hdrCapacityMax);
+	const float highLog2 = std::max(gp.hdrCapacityMin, gp.hdrCapacityMax);
+	const float shownLog2 = std::clamp(displayLog2, lowLog2, highLog2);
+	const float towardHdr = (highLog2 > lowLog2) ? (shownLog2 - lowLog2) / (highLog2 - lowLog2) : 1.0f;
+	return gp.baseIsHdr ? 1.0f - towardHdr : towardHdr;
+}
+
+/// The peak luminance of the tile's image in nits, from its HDR metadata or the nominal peak of its transfer
+/// function. Images with an ICC profile are SDR.
+float tilePeakNits(const TileDraw & tile) noexcept
+{
+	pl_frame frame{};
+	configureTileSrcColor(frame, tile);
+	if (frame.profile.len > 0) return PL_COLOR_SDR_WHITE;
+	float peak = PL_COLOR_SDR_WHITE;
+	pl_nominal_luma_params params{};
+	params.color = &frame.color;
+	params.metadata = PL_HDR_METADATA_ANY;
+	params.scaling = PL_HDR_NITS;
+	params.out_max = &peak;
+	pl_color_space_nominal_luma_ex(&params);
+	return peak;
+}
+
+bool hasGainMap(const TileDraw & tile) noexcept
+{
+	return tile.gainMapTex && *tile.gainMapTex && tile.gainMapParams;
+}
+
 } // namespace
 
 struct VulkanRenderer::Impl
@@ -325,9 +394,9 @@ struct VulkanRenderer::Impl
 	pl_dispatch dispatch = nullptr;
 	pl_tex activeBgTex = nullptr;
 	pl_plane activeBgPlane{};
-	// Reusable viewport-sized FP16 linear textures for GPU Gain Map reconstruction (zero CPU HDR work).
-	pl_tex hdrBaseTex = nullptr;
-	pl_tex hdrOutTex = nullptr;
+	// Frame-sized FP16 textures: the scene (see sceneColor) and the scene adapted to the display.
+	pl_tex sceneTex = nullptr;
+	pl_tex adaptedTex = nullptr;
 	WaylandColorManager wlcm;
 
 	bool initFailed = false;
@@ -410,8 +479,8 @@ struct VulkanRenderer::Impl
 		{
 			pl_gpu_finish(vk->gpu);
 			pl_tex_destroy(vk->gpu, &activeBgTex);
-			pl_tex_destroy(vk->gpu, &hdrBaseTex);
-			pl_tex_destroy(vk->gpu, &hdrOutTex);
+			pl_tex_destroy(vk->gpu, &sceneTex);
+			pl_tex_destroy(vk->gpu, &adaptedTex);
 			if (cache && !cachePath.empty())
 			{
 				std::error_code ec;
@@ -437,188 +506,31 @@ struct VulkanRenderer::Impl
 		pl_log_destroy(&log);
 	}
 
-	bool ensureHdrWorkTex(pl_tex & tex, int w, int h) noexcept
+	/// Makes @p tex a @p w x @p h FP16 texture that frames can be composed into, blended onto and copied from.
+	bool ensureFrameTex(pl_tex & tex, int w, int h) noexcept
 	{
-		if (tex && tex->params.w >= w && tex->params.h >= h) return true;
-		const int capW = std::max(tex ? tex->params.w : 0, ((w + 255) / 256) * 256);
-		const int capH = std::max(tex ? tex->params.h : 0, ((h + 255) / 256) * 256);
-		pl_fmt fmt =
-		    pl_find_fmt(vk->gpu, PL_FMT_FLOAT, 4, 16, 32,
-			            static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_SAMPLEABLE | PL_FMT_CAP_LINEAR));
+		pl_fmt fmt = pl_find_fmt(vk->gpu, PL_FMT_FLOAT, 4, 16, 16,
+		                         static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_SAMPLEABLE |
+		                                                  PL_FMT_CAP_BLENDABLE | PL_FMT_CAP_BLITTABLE));
 		if (!fmt) return false;
 		pl_tex_params tp{};
-		tp.w = capW;
-		tp.h = capH;
+		tp.w = w;
+		tp.h = h;
 		tp.format = fmt;
 		tp.sampleable = true;
 		tp.renderable = true;
+		tp.blit_src = true;
+		tp.blit_dst = true;
 		return pl_tex_recreate(vk->gpu, &tex, &tp);
 	}
 
-	/// 3-pass pure-GPU ISO/IEC 21496-1 Gain Map reconstruction (zero CPU FP16 work):
-	/// Pass 1: SDR base (with exact GPU ICC 3D LUT + scaling) -> hdrBaseTex (linear FP16).
-	/// Pass 2: Dispatch ISO 21496-1 exp2(weight * logG) in GPU FP32 with bilinear Gain Map -> hdrOutTex.
-	/// Pass 3: Render hdrOutTex (linear wide-gamut HDR) -> @p dstFrame (tone-mapping + Gamut Overlay).
-	bool renderGainMapPasses(const TileDraw & tile, const pl_frame & srcFrame, pl_frame & dstFrame,
-	                         const pl_render_params & params, int dstW, int dstH, float exactDstW, float exactDstH,
-	                         const float srcCrop[4], pl_alpha_mode workAlpha, bool * outRendered = nullptr)
+	/// Composes the scene into sceneTex: the cleared background, @p highlight, and @p tiles blended over them in
+	/// linear light. Nothing is tone-mapped. Rects are top-left based. Returns whether every tile was drawn.
+	bool composeScene(Downscaler downscaler, const HighlightRect & highlight, std::span<const TileDraw> tiles)
 	{
-		if (!dispatch || !tile.gainMapTex || !*tile.gainMapTex || !tile.gainMapParams) return false;
-		if (!ensureHdrWorkTex(hdrBaseTex, dstW, dstH) || !ensureHdrWorkTex(hdrOutTex, dstW, dstH)) return false;
-
-		const pl_color_primaries linPrim =
-		    (tile.gainMapPrimaries == ColorPrimaries::Bt2020) ? PL_COLOR_PRIM_BT_2020 : PL_COLOR_PRIM_DISPLAY_P3;
-
-		pl_color_repr workRepr{};
-		workRepr.sys = PL_COLOR_SYSTEM_RGB;
-		workRepr.levels = PL_COLOR_LEVELS_FULL;
-		workRepr.alpha = workAlpha;
-		workRepr.bits.sample_depth = 16;
-		workRepr.bits.color_depth = 16;
-
-		// Pass 1: SDR base -> linear wide-gamut FP16 hdrBaseTex
-		pl_frame baseDst{};
-		baseDst.num_planes = 1;
-		baseDst.planes[0].texture = hdrBaseTex;
-		baseDst.planes[0].components = 4;
-		for (int c = 0; c < 4; ++c)
-			baseDst.planes[0].component_mapping[c] = c;
-		baseDst.repr = workRepr;
-		baseDst.color = {linPrim, PL_COLOR_TRC_LINEAR, {}};
-		baseDst.crop = {0.0f, 0.0f, exactDstW, exactDstH};
-
-		pl_render_params p1Params = params;
-		p1Params.hooks = nullptr;
-		p1Params.num_hooks = 0;
-		p1Params.background = PL_CLEAR_SKIP;
-		p1Params.border = PL_CLEAR_SKIP;
-		pl_render_image(renderer, &srcFrame, &baseDst, &p1Params);
-
-		// Pass 2: Apply ISO 21496-1 Gain Map in GPU FP32
-		const GainMapParams & gp = *tile.gainMapParams;
-		const float srcSize[2] = {static_cast<float>(tile.texture->width), static_cast<float>(tile.texture->height)};
-		const float dstSize[2] = {exactDstW, exactDstH};
-		const float baseTexSize[2] = {static_cast<float>(hdrBaseTex->params.w),
-		                              static_cast<float>(hdrBaseTex->params.h)};
-		const float gmMin[3] = {gp.gainMapMin[0], gp.gainMapMin[1], gp.gainMapMin[2]};
-		const float gmMax[3] = {gp.gainMapMax[0], gp.gainMapMax[1], gp.gainMapMax[2]};
-		const float invGamma[3] = {1.0f / std::max(gp.gamma[0], 0.01f), 1.0f / std::max(gp.gamma[1], 0.01f),
-		                           1.0f / std::max(gp.gamma[2], 0.01f)};
-		const float offSdr[3] = {gp.offsetSdr[0], gp.offsetSdr[1], gp.offsetSdr[2]};
-		const float offHdr[3] = {gp.offsetHdr[0], gp.offsetHdr[1], gp.offsetHdr[2]};
-		// ISO 21496-1: the gain map is applied with a weight between the base (0) and the alternate rendition (1)
-		// that gives the display's headroom, clamped to the headrooms of the two renditions. The XMP hdrgm
-		// capacities are ordered as min and max, the ISO headrooms as base and alternate: both span the same range.
-		const float displayLog2 = std::log2(std::max(dstFrame.color.hdr.max_luma / PL_COLOR_SDR_WHITE, 1.0f));
-		const float lowLog2 = std::min(gp.hdrCapacityMin, gp.hdrCapacityMax);
-		const float highLog2 = std::max(gp.hdrCapacityMin, gp.hdrCapacityMax);
-		const float shownLog2 = std::clamp(displayLog2, lowLog2, highLog2);
-		const float towardHdr = (highLog2 > lowLog2) ? (shownLog2 - lowLog2) / (highLog2 - lowLog2) : 1.0f;
-		const float weight = gp.baseIsHdr ? 1.0f - towardHdr : towardHdr;
-		const float gmMono = (tile.gainMapTex->componentMap[1] < 0) ? 1.0f : 0.0f;
-
-		// The destination shows the source crop rotated by clockwiseTurns; map normalized destination
-		// coordinates back into normalized crop coordinates (a clockwise turn maps (u, v) to (1 - v, u)).
-		static constexpr float kUvRows[4][2][3] = {
-		    {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},
-		    {{0.0f, 1.0f, 0.0f}, {-1.0f, 0.0f, 1.0f}},
-		    {{-1.0f, 0.0f, 1.0f}, {0.0f, -1.0f, 1.0f}},
-		    {{0.0f, -1.0f, 1.0f}, {1.0f, 0.0f, 0.0f}},
-		};
-		const int turns = ((tile.clockwiseTurns % 4) + 4) % 4;
-
-		pl_shader_desc descs[2]{};
-		descs[0].desc.name = "u_base";
-		descs[0].desc.type = PL_DESC_SAMPLED_TEX;
-		descs[0].binding.object = hdrBaseTex;
-		descs[0].binding.sample_mode = PL_TEX_SAMPLE_NEAREST;
-		descs[0].binding.address_mode = PL_TEX_ADDRESS_CLAMP;
-
-		descs[1].desc.name = "u_gm";
-		descs[1].desc.type = PL_DESC_SAMPLED_TEX;
-		descs[1].binding.object = static_cast<pl_tex>(tile.gainMapTex->tex);
-		descs[1].binding.sample_mode = PL_TEX_SAMPLE_LINEAR;
-		descs[1].binding.address_mode = PL_TEX_ADDRESS_CLAMP;
-
-		const pl_shader_var vars[13] = {
-		    {.var = pl_var_vec3("u_uvU"), .data = kUvRows[turns][0], .dynamic = false},
-		    {.var = pl_var_vec3("u_uvV"), .data = kUvRows[turns][1], .dynamic = false},
-		    {.var = pl_var_vec2("u_srcSize"), .data = srcSize, .dynamic = false},
-		    {.var = pl_var_vec2("u_dstSize"), .data = dstSize, .dynamic = false},
-		    {.var = pl_var_vec2("u_baseTexSize"), .data = baseTexSize, .dynamic = false},
-		    {.var = pl_var_vec4("u_srcCrop"), .data = srcCrop, .dynamic = false},
-		    {.var = pl_var_vec3("u_gmMin"), .data = gmMin, .dynamic = false},
-		    {.var = pl_var_vec3("u_gmMax"), .data = gmMax, .dynamic = false},
-		    {.var = pl_var_vec3("u_invGamma"), .data = invGamma, .dynamic = false},
-		    {.var = pl_var_vec3("u_offSdr"), .data = offSdr, .dynamic = false},
-		    {.var = pl_var_vec3("u_offHdr"), .data = offHdr, .dynamic = false},
-		    {.var = pl_var_float("u_weight"), .data = &weight, .dynamic = false},
-		    {.var = pl_var_float("u_gmMono"), .data = &gmMono, .dynamic = false},
-		};
-
-		pl_shader sh = pl_dispatch_begin(dispatch);
-		pl_custom_shader cs{};
-		cs.description = "clona_gpu_gain_map";
-		cs.input = PL_SHADER_SIG_NONE;
-		cs.output = PL_SHADER_SIG_COLOR;
-		cs.descriptors = descs;
-		cs.num_descriptors = 2;
-		cs.variables = vars;
-		cs.num_variables = 13;
-		cs.body = R"(
-            vec4 base = texture(u_base, gl_FragCoord.xy / u_baseTexSize);
-            vec2 t = gl_FragCoord.xy / u_dstSize;
-            vec2 uv = vec2(dot(u_uvU, vec3(t, 1.0)), dot(u_uvV, vec3(t, 1.0)));
-            vec2 s = mix(u_srcCrop.xy, u_srcCrop.zw, uv);
-            vec2 gmUv = clamp(s / u_srcSize, 0.0, 1.0);
-            vec4 gs = texture(u_gm, gmUv);
-            vec3 gmVal = (u_gmMono > 0.5) ? vec3(gs.r) : gs.rgb;
-            vec3 logG = u_gmMin + pow(max(gmVal, vec3(0.0)), u_invGamma) * (u_gmMax - u_gmMin);
-            vec3 gain = exp2(u_weight * logG);
-            color = vec4(max((base.rgb + u_offSdr) * gain - u_offHdr, vec3(0.0)), base.a);
-        )";
-		pl_shader_custom(sh, &cs);
-
-		pl_dispatch_params dp{};
-		dp.shader = &sh;
-		dp.target = hdrOutTex;
-		dp.rect = {0, 0, dstW, dstH};
-		pl_dispatch_finish(dispatch, &dp);
-
-		// Pass 3: Render linear wide-gamut HDR -> target (tone-mapping + Gamut Overlay if enabled)
-		const float peakScale = std::exp2(std::max(shownLog2, 0.0f));
-		pl_frame hdrSrc{};
-		hdrSrc.num_planes = 1;
-		hdrSrc.planes[0].texture = hdrOutTex;
-		hdrSrc.planes[0].components = 4;
-		for (int c = 0; c < 4; ++c)
-			hdrSrc.planes[0].component_mapping[c] = c;
-		hdrSrc.repr = workRepr;
-		hdrSrc.color = {linPrim, PL_COLOR_TRC_LINEAR, {}};
-		if (peakScale > 1.01f) hdrSrc.color.hdr.max_luma = PL_COLOR_SDR_WHITE * peakScale;
-		hdrSrc.crop = {0.0f, 0.0f, exactDstW, exactDstH};
-
-		const bool ok = pl_render_image(renderer, &hdrSrc, &dstFrame, &params);
-		if (outRendered) *outRendered = ok;
-		return true;
-	}
-
-	/// Clears @p target and draws @p highlight and @p tiles into it, for the swapchain and for offscreen rendering
-	/// alike. @p target has the color space of @p space and its crop is overwritten. Rects are top-left based;
-	/// @p flipped is set when the target is stored bottom-up. Returns whether every tile was drawn.
-	bool composeFrame(pl_frame & target, SurfaceColorSpace space, bool flipped, Downscaler downscaler,
-	                  bool gamutOverlay, const HighlightRect & highlight, std::span<const TileDraw> tiles)
-	{
-		const int totalW = target.planes[0].texture->params.w;
-		const int totalH = target.planes[0].texture->params.h;
-		const auto targetRect = [&](float x0, float y0, float x1, float y1)
-		{ return flipped ? pl_rect2df{x0, totalH - y0, x1, totalH - y1} : pl_rect2df{x0, y0, x1, y1}; };
-
-		const bool isScRgb = (space == SurfaceColorSpace::ScRgbLinear);
-		const float clearGray = isScRgb ? kClearGrayLinear : kClearGrayGamma22;
-		const float activeGray = isScRgb ? kActiveTileGrayLinear : kActiveTileGrayGamma22;
-		const float clearRgba[4] = {clearGray, clearGray, clearGray, 1.0f};
-		pl_frame_clear_rgba(vk->gpu, &target, clearRgba);
+		const float clearRgba[4] = {kClearGrayLinear, kClearGrayLinear, kClearGrayLinear, 1.0f};
+		pl_tex_clear(vk->gpu, sceneTex, clearRgba);
+		pl_frame scene = textureFrame(sceneTex, sceneColor(kPqPeakNits));
 
 		// Draw subtle background highlight behind the active tile in multi-image view.
 		if (highlight.enabled && activeBgTex)
@@ -635,11 +547,15 @@ struct VulkanRenderer::Impl
 			bgParams.upscaler = &pl_filter_nearest;
 			bgParams.border = PL_CLEAR_SKIP;
 
-			target.crop = targetRect(highlight.x, highlight.y, highlight.x + highlight.w, highlight.y + highlight.h);
-			pl_render_image(renderer, &bgSrc, &target, &bgParams);
+			scene.crop = {highlight.x, highlight.y, highlight.x + highlight.w, highlight.y + highlight.h};
+			pl_render_image(renderer, &bgSrc, &scene, &bgParams);
 		}
 
-		const pl_render_params baseParams = makeStillRenderParams(downscaler, gamutOverlay);
+		pl_render_params baseParams = makeStillRenderParams(downscaler, false);
+		// Tiles are blended onto the background in linear light. libplacebo's own background color would be
+		// taken as sRGB and scaled to the scene's peak.
+		baseParams.background = PL_CLEAR_SKIP;
+		baseParams.blend_params = &pl_alpha_overlay;
 		bool allDrawn = true;
 		for (const TileDraw & tile : tiles)
 		{
@@ -647,34 +563,203 @@ struct VulkanRenderer::Impl
 
 			pl_render_params params = baseParams;
 			params.upscaler = tile.nearestUpscale ? &pl_filter_nearest : &pl_filter_ewa_lanczossharp;
-			const float bg = tile.isActiveTile ? activeGray : clearGray;
-			params.background_color[0] = bg;
-			params.background_color[1] = bg;
-			params.background_color[2] = bg;
 
 			pl_frame srcFrame = makeTileSrcFrame(tile);
 			srcFrame.crop = {tile.srcX0, tile.srcY0, tile.srcX1, tile.srcY1};
-			target.crop = targetRect(tile.dstX0, tile.dstY0, tile.dstX1, tile.dstY1);
-
-			if (tile.gainMapTex && *tile.gainMapTex && tile.gainMapParams && dispatch)
-			{
-				const float exactDstW = std::max(tile.dstX1 - tile.dstX0, 1.0f);
-				const float exactDstH = std::max(tile.dstY1 - tile.dstY0, 1.0f);
-				const int dstW = std::clamp(static_cast<int>(std::ceil(exactDstW)), 1, totalW);
-				const int dstH = std::clamp(static_cast<int>(std::ceil(exactDstH)), 1, totalH);
-				const float srcCrop[4] = {tile.srcX0, tile.srcY0, tile.srcX1, tile.srcY1};
-				bool rendered = false;
-				if (renderGainMapPasses(tile, srcFrame, target, params, dstW, dstH, exactDstW, exactDstH, srcCrop,
-				                        PL_ALPHA_INDEPENDENT, &rendered))
-				{
-					allDrawn = allDrawn && rendered;
-					continue;
-				}
-			}
-
-			allDrawn = pl_render_image(renderer, &srcFrame, &target, &params) && allDrawn;
+			scene.crop = {tile.dstX0, tile.dstY0, tile.dstX1, tile.dstY1};
+			allDrawn = pl_render_image(renderer, &srcFrame, &scene, &params) && allDrawn;
 		}
 		return allDrawn;
+	}
+
+	/// Applies the gain map of @p tile with @p weight (ISO 21496-1) to its pixels @p rect of the scene, writing
+	/// them to adaptedTex. The gain map multiplies the base in its own primaries.
+	void applyGainMap(const TileDraw & tile, const pl_rect2d & rect, float weight)
+	{
+		const GainMapParams & gp = *tile.gainMapParams;
+		const pl_raw_primaries * scenePrim = pl_raw_primaries_get(PL_COLOR_PRIM_BT_709);
+		const pl_raw_primaries * workPrim = pl_raw_primaries_get(
+		    (tile.gainMapPrimaries == ColorPrimaries::Bt2020) ? PL_COLOR_PRIM_BT_2020 : PL_COLOR_PRIM_DISPLAY_P3);
+		const pl_matrix3x3 toWork = pl_get_color_mapping_matrix(scenePrim, workPrim, PL_INTENT_RELATIVE_COLORIMETRIC);
+		const pl_matrix3x3 fromWork = pl_get_color_mapping_matrix(workPrim, scenePrim, PL_INTENT_RELATIVE_COLORIMETRIC);
+
+		const float srcSize[2] = {static_cast<float>(tile.texture->width), static_cast<float>(tile.texture->height)};
+		const float dstOrigin[2] = {tile.dstX0, tile.dstY0};
+		const float dstSize[2] = {std::max(tile.dstX1 - tile.dstX0, 1.0f), std::max(tile.dstY1 - tile.dstY0, 1.0f)};
+		const float sceneSize[2] = {static_cast<float>(sceneTex->params.w), static_cast<float>(sceneTex->params.h)};
+		const float srcCrop[4] = {tile.srcX0, tile.srcY0, tile.srcX1, tile.srcY1};
+		const float gmMin[3] = {gp.gainMapMin[0], gp.gainMapMin[1], gp.gainMapMin[2]};
+		const float gmMax[3] = {gp.gainMapMax[0], gp.gainMapMax[1], gp.gainMapMax[2]};
+		const float invGamma[3] = {1.0f / std::max(gp.gamma[0], 0.01f), 1.0f / std::max(gp.gamma[1], 0.01f),
+		                           1.0f / std::max(gp.gamma[2], 0.01f)};
+		const float offSdr[3] = {gp.offsetSdr[0], gp.offsetSdr[1], gp.offsetSdr[2]};
+		const float offHdr[3] = {gp.offsetHdr[0], gp.offsetHdr[1], gp.offsetHdr[2]};
+		const float gmMono = (tile.gainMapTex->componentMap[1] < 0) ? 1.0f : 0.0f;
+
+		// The destination shows the source crop rotated by clockwiseTurns; map normalized destination
+		// coordinates back into normalized crop coordinates (a clockwise turn maps (u, v) to (1 - v, u)).
+		static constexpr float kUvRows[4][2][3] = {
+		    {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},
+		    {{0.0f, 1.0f, 0.0f}, {-1.0f, 0.0f, 1.0f}},
+		    {{-1.0f, 0.0f, 1.0f}, {0.0f, -1.0f, 1.0f}},
+		    {{0.0f, -1.0f, 1.0f}, {1.0f, 0.0f, 0.0f}},
+		};
+		const int turns = ((tile.clockwiseTurns % 4) + 4) % 4;
+
+		pl_shader_desc descs[2]{};
+		descs[0].desc.name = "u_scene";
+		descs[0].desc.type = PL_DESC_SAMPLED_TEX;
+		descs[0].binding.object = sceneTex;
+		descs[0].binding.sample_mode = PL_TEX_SAMPLE_NEAREST;
+		descs[0].binding.address_mode = PL_TEX_ADDRESS_CLAMP;
+
+		descs[1].desc.name = "u_gm";
+		descs[1].desc.type = PL_DESC_SAMPLED_TEX;
+		descs[1].binding.object = static_cast<pl_tex>(tile.gainMapTex->tex);
+		descs[1].binding.sample_mode = PL_TEX_SAMPLE_LINEAR;
+		descs[1].binding.address_mode = PL_TEX_ADDRESS_CLAMP;
+
+		const pl_shader_var vars[] = {
+		    {.var = pl_var_vec3("u_uvU"), .data = kUvRows[turns][0], .dynamic = false},
+		    {.var = pl_var_vec3("u_uvV"), .data = kUvRows[turns][1], .dynamic = false},
+		    {.var = pl_var_vec2("u_srcSize"), .data = srcSize, .dynamic = false},
+		    {.var = pl_var_vec2("u_dstOrigin"), .data = dstOrigin, .dynamic = false},
+		    {.var = pl_var_vec2("u_dstSize"), .data = dstSize, .dynamic = false},
+		    {.var = pl_var_vec2("u_sceneSize"), .data = sceneSize, .dynamic = false},
+		    {.var = pl_var_vec4("u_srcCrop"), .data = srcCrop, .dynamic = false},
+		    {.var = pl_var_vec3("u_gmMin"), .data = gmMin, .dynamic = false},
+		    {.var = pl_var_vec3("u_gmMax"), .data = gmMax, .dynamic = false},
+		    {.var = pl_var_vec3("u_invGamma"), .data = invGamma, .dynamic = false},
+		    {.var = pl_var_vec3("u_offSdr"), .data = offSdr, .dynamic = false},
+		    {.var = pl_var_vec3("u_offHdr"), .data = offHdr, .dynamic = false},
+		    {.var = pl_var_float("u_weight"), .data = &weight, .dynamic = false},
+		    {.var = pl_var_float("u_gmMono"), .data = &gmMono, .dynamic = false},
+		    {.var = pl_var_vec3("u_toWork0"), .data = toWork.m[0], .dynamic = false},
+		    {.var = pl_var_vec3("u_toWork1"), .data = toWork.m[1], .dynamic = false},
+		    {.var = pl_var_vec3("u_toWork2"), .data = toWork.m[2], .dynamic = false},
+		    {.var = pl_var_vec3("u_fromWork0"), .data = fromWork.m[0], .dynamic = false},
+		    {.var = pl_var_vec3("u_fromWork1"), .data = fromWork.m[1], .dynamic = false},
+		    {.var = pl_var_vec3("u_fromWork2"), .data = fromWork.m[2], .dynamic = false},
+		};
+
+		pl_shader sh = pl_dispatch_begin(dispatch);
+		pl_custom_shader cs{};
+		cs.description = "clona_gpu_gain_map";
+		cs.input = PL_SHADER_SIG_NONE;
+		cs.output = PL_SHADER_SIG_COLOR;
+		cs.descriptors = descs;
+		cs.num_descriptors = 2;
+		cs.variables = vars;
+		cs.num_variables = static_cast<int>(std::size(vars));
+		cs.body = R"(
+            vec4 base = texture(u_scene, gl_FragCoord.xy / u_sceneSize);
+            vec2 t = (gl_FragCoord.xy - u_dstOrigin) / u_dstSize;
+            vec2 uv = vec2(dot(u_uvU, vec3(t, 1.0)), dot(u_uvV, vec3(t, 1.0)));
+            vec2 s = mix(u_srcCrop.xy, u_srcCrop.zw, uv);
+            vec2 gmUv = clamp(s / u_srcSize, 0.0, 1.0);
+            vec4 gs = texture(u_gm, gmUv);
+            vec3 gmVal = (u_gmMono > 0.5) ? vec3(gs.r) : gs.rgb;
+            vec3 logG = u_gmMin + pow(max(gmVal, vec3(0.0)), u_invGamma) * (u_gmMax - u_gmMin);
+            vec3 gain = exp2(u_weight * logG);
+            vec3 work = vec3(dot(u_toWork0, base.rgb), dot(u_toWork1, base.rgb), dot(u_toWork2, base.rgb));
+            vec3 hdr = max((work + u_offSdr) * gain - u_offHdr, vec3(0.0));
+            color = vec4(dot(u_fromWork0, hdr), dot(u_fromWork1, hdr), dot(u_fromWork2, hdr), base.a);
+        )";
+		pl_shader_custom(sh, &cs);
+
+		pl_dispatch_params dp{};
+		dp.shader = &sh;
+		dp.target = adaptedTex;
+		dp.rect = rect;
+		pl_dispatch_finish(dispatch, &dp);
+	}
+
+	/// Tone-maps the pixels @p rect of the scene from @p peakNits to @p displayPeakNits into adaptedTex.
+	bool toneMapRect(const pl_rect2d & rect, float peakNits, float displayPeakNits)
+	{
+		const pl_rect2df crop{static_cast<float>(rect.x0), static_cast<float>(rect.y0), static_cast<float>(rect.x1),
+		                      static_cast<float>(rect.y1)};
+		pl_frame src = textureFrame(sceneTex, sceneColor(peakNits));
+		src.crop = crop;
+		pl_frame dst = textureFrame(adaptedTex, sceneColor(displayPeakNits));
+		dst.crop = crop;
+		pl_render_params params = makeStillRenderParams(Downscaler::Hermite, false);
+		params.upscaler = &pl_filter_nearest;
+		params.background = PL_CLEAR_SKIP;
+		return pl_render_image(renderer, &src, &dst, &params);
+	}
+
+	/// Adapts the scene to @p display: gain maps are applied with the weight of its headroom, and other tiles brighter
+	/// than its peak are tone-mapped to it, each tile on its own. Returns the texture to show, the scene itself when
+	/// no tile needs adapting (SDR images, gain maps at weight 0), or null on failure.
+	pl_tex adaptToDisplay(const DisplayLuminance & display, std::span<const TileDraw> tiles, bool & allDrawn)
+	{
+		const int w = sceneTex->params.w;
+		const int h = sceneTex->params.h;
+		const float headroom = display.headroomRatio();
+		const float displayPeakNits = PL_COLOR_SDR_WHITE * headroom;
+		bool adapting = false;
+		const auto startAdapting = [&]
+		{
+			if (adapting) return true;
+			if (!ensureFrameTex(adaptedTex, w, h)) return false;
+			pl_tex_blit_params blit{};
+			blit.src = sceneTex;
+			blit.dst = adaptedTex;
+			pl_tex_blit(vk->gpu, &blit);
+			adapting = true;
+			return true;
+		};
+
+		for (const TileDraw & tile : tiles)
+		{
+			if (!tile.texture || !*tile.texture) continue;
+			const pl_rect2d rect = tilePixelRect(tile, w, h);
+			if (rect.x1 <= rect.x0 || rect.y1 <= rect.y0) continue;
+			if (hasGainMap(tile))
+			{
+				// The weighted rendition stays within the display's headroom.
+				const float weight = gainMapWeight(*tile.gainMapParams, std::log2(headroom));
+				if (weight <= 0.0f) continue;
+				if (!startAdapting()) return nullptr;
+				applyGainMap(tile, rect, weight);
+				continue;
+			}
+			const float peakNits = tilePeakNits(tile);
+			if (peakNits <= displayPeakNits * 1.001f) continue;
+			if (!startAdapting()) return nullptr;
+			allDrawn = toneMapRect(rect, peakNits, displayPeakNits) && allDrawn;
+		}
+		return adapting ? adaptedTex : sceneTex;
+	}
+
+	/// Composes @p tiles into the scene, adapts it to @p display (if any) and draws the result into the whole
+	/// @p target, which has the color it is described with and is stored bottom-up when @p flipped. Without a
+	/// display, @p target gets the scene itself. Returns whether every tile was drawn.
+	bool composeFrame(pl_frame & target, bool flipped, const std::optional<DisplayLuminance> & display,
+	                  Downscaler downscaler, bool gamutOverlay, const HighlightRect & highlight,
+	                  std::span<const TileDraw> tiles)
+	{
+		const int w = target.planes[0].texture->params.w;
+		const int h = target.planes[0].texture->params.h;
+		if (!dispatch || !ensureFrameTex(sceneTex, w, h)) return false;
+
+		bool allDrawn = composeScene(downscaler, highlight, tiles);
+		pl_tex shown = sceneTex;
+		float shownPeakNits = kPqPeakNits;
+		if (display)
+		{
+			shown = adaptToDisplay(*display, tiles, allDrawn);
+			if (!shown) return false;
+			shownPeakNits = PL_COLOR_SDR_WHITE * display->headroomRatio();
+		}
+
+		const pl_frame src = textureFrame(shown, sceneColor(shownPeakNits));
+		pl_render_params params = makeStillRenderParams(downscaler, gamutOverlay);
+		params.upscaler = &pl_filter_nearest;
+		target.crop = flipped ? pl_rect2df{0.0f, static_cast<float>(h), static_cast<float>(w), 0.0f}
+		                      : pl_rect2df{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)};
+		return pl_render_image(renderer, &src, &target, &params) && allDrawn;
 	}
 };
 
@@ -966,7 +1051,9 @@ bool VulkanRenderer::renderFrame(int reqW, int reqH, Downscaler downscaler, bool
 	pl_frame dstFrame{};
 	pl_frame_from_swapchain(&dstFrame, &swFrame);
 	dstFrame.color = outputColorSpace(space, dispLum);
-	m_impl->composeFrame(dstFrame, space, swFrame.flipped, downscaler, gamutOverlay, highlight, tiles);
+	// The Display P3 output is SDR, so it shows the image adapted to an SDR display.
+	const DisplayLuminance shownOn = m_impl->isScRgbFloat ? dispLum : DisplayLuminance{};
+	m_impl->composeFrame(dstFrame, swFrame.flipped, shownOn, downscaler, gamutOverlay, highlight, tiles);
 
 	if (pl_swapchain_submit_frame(m_impl->swapchain))
 	{
@@ -976,81 +1063,45 @@ bool VulkanRenderer::renderFrame(int reqW, int reqH, Downscaler downscaler, bool
 	return false;
 }
 
-bool VulkanRenderer::renderToScRgbFp16(const TileDraw & tile, ImageBuffer & outFp16, float displayHeadroom,
-                                       bool gamutOverlay, int dstW, int dstH, Downscaler downscaler,
-                                       SurfaceColorSpace targetSpace)
+bool VulkanRenderer::renderOffscreen(std::span<const TileDraw> tiles, int width, int height, ImageBuffer & out,
+                                     const std::optional<DisplayLuminance> & display, bool encodeOutput,
+                                     Downscaler downscaler, bool gamutOverlay)
 {
-	if (!m_impl->renderer || !m_impl->vk || !tile.texture || !*tile.texture) return false;
-
-	const int srcW = tile.texture->width;
-	const int srcH = tile.texture->height;
-	const bool hasCrop = tile.srcX0 != tile.srcX1 || tile.srcY0 != tile.srcY1;
-	const pl_rect2df crop = hasCrop ? pl_rect2df{tile.srcX0, tile.srcY0, tile.srcX1, tile.srcY1}
-	                                : pl_rect2df{0.0f, 0.0f, static_cast<float>(srcW), static_cast<float>(srcH)};
-	// 1:1 by default: the crop size, swapped when the crop is turned by an odd number of quarters.
-	const int cropW = static_cast<int>(std::lround(std::abs(crop.x1 - crop.x0)));
-	const int cropH = static_cast<int>(std::lround(std::abs(crop.y1 - crop.y0)));
-	const bool swapped = (tile.clockwiseTurns % 2) != 0;
-	const int w = (dstW > 0) ? dstW : (swapped ? cropH : cropW);
-	const int h = (dstH > 0) ? dstH : (swapped ? cropW : cropH);
-	if (srcW <= 0 || srcH <= 0 || w <= 0 || h <= 0) return false;
+	if (!m_impl->renderer || !m_impl->vk || width <= 0 || height <= 0 || (encodeOutput && !display)) return false;
 
 	pl_gpu gpu = m_impl->vk->gpu;
-	pl_fmt fp16Fmt =
-	    pl_find_fmt(gpu, PL_FMT_FLOAT, 4, 16, 16,
-		            static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_BLITTABLE | PL_FMT_CAP_HOST_READABLE));
+	pl_fmt fp16Fmt = pl_find_fmt(gpu, PL_FMT_FLOAT, 4, 16, 16,
+	                             static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_HOST_READABLE));
 	if (!fp16Fmt) return false;
 
 	pl_tex_params tp{};
-	tp.w = w;
-	tp.h = h;
+	tp.w = width;
+	tp.h = height;
 	tp.format = fp16Fmt;
 	tp.renderable = true;
-	tp.blit_dst = true; // composeFrame clears the frame with pl_tex_clear
 	tp.host_readable = true;
 	pl_tex dstTex = pl_tex_create(gpu, &tp);
 	if (!dstTex) return false;
 
-	// The tile as the swapchain path would draw it, onto the whole texture.
-	TileDraw placed = tile;
-	placed.srcX0 = crop.x0;
-	placed.srcY0 = crop.y0;
-	placed.srcX1 = crop.x1;
-	placed.srcY1 = crop.y1;
-	placed.dstX0 = 0.0f;
-	placed.dstY0 = 0.0f;
-	placed.dstX1 = static_cast<float>(w);
-	placed.dstY1 = static_cast<float>(h);
-
-	pl_frame dstFrame{};
-	dstFrame.num_planes = 1;
-	dstFrame.planes[0].texture = dstTex;
-	dstFrame.planes[0].components = 4;
-	dstFrame.planes[0].component_mapping[0] = 0;
-	dstFrame.planes[0].component_mapping[1] = 1;
-	dstFrame.planes[0].component_mapping[2] = 2;
-	dstFrame.planes[0].component_mapping[3] = 3;
-	dstFrame.repr.sys = PL_COLOR_SYSTEM_RGB;
-	dstFrame.repr.levels = PL_COLOR_LEVELS_FULL;
-	dstFrame.repr.alpha = PL_ALPHA_NONE;
-	dstFrame.repr.bits.sample_depth = 16;
-	dstFrame.repr.bits.color_depth = 16;
-	const DisplayLuminance lum{.minNits = PL_COLOR_HDR_BLACK,
-	                           .maxNits = PL_COLOR_SDR_WHITE * std::max(displayHeadroom, 1.0f),
-	                           .referenceNits = PL_COLOR_SDR_WHITE};
-	dstFrame.color = outputColorSpace(targetSpace, lum);
-
-	const bool rendered = m_impl->composeFrame(dstFrame, targetSpace, false, downscaler, gamutOverlay, {},
-	                                           std::span<const TileDraw>(&placed, 1));
+	std::optional<DisplayLuminance> shownOn = display;
+	pl_frame dstFrame =
+	    textureFrame(dstTex, sceneColor(display ? PL_COLOR_SDR_WHITE * display->headroomRatio() : kPqPeakNits));
+	if (encodeOutput)
+	{
+		// What the compositor receives: the Display P3 output, which is SDR (see renderFrame).
+		shownOn = DisplayLuminance{};
+		dstFrame.color = outputColorSpace(SurfaceColorSpace::DisplayP3Gamma22, *shownOn);
+	}
+	const bool rendered = m_impl->composeFrame(dstFrame, false, shownOn, downscaler, gamutOverlay, {}, tiles);
 
 	bool downloaded = false;
 	if (rendered)
 	{
-		outFp16.allocate(w, h, PixelFormat::Rgba16F, tile.texture->hasAlpha);
+		out.allocate(width, height, PixelFormat::Rgba16F, false);
 		pl_tex_transfer_params xfer{};
 		xfer.tex = dstTex;
-		xfer.row_pitch = outFp16.strideBytes;
-		xfer.ptr = outFp16.rawData();
+		xfer.row_pitch = out.strideBytes;
+		xfer.ptr = out.rawData();
 		downloaded = pl_tex_download(gpu, &xfer);
 	}
 

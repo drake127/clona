@@ -537,9 +537,9 @@ private slots:
 		const TileDraw tile = tileWithColor(gpuTex, doc.color);
 
 		ImageBuffer scRgbFp16;
-		const bool ok = m_renderer.renderToScRgbFp16(tile, scRgbFp16);
+		const bool ok = renderTile(m_renderer, tile, scRgbFp16);
 		m_renderer.destroyTexture(gpuTex);
-		QVERIFY2(ok, "VulkanRenderer::renderToScRgbFp16 failed");
+		QVERIFY2(ok, "VulkanRenderer::renderOffscreen failed");
 		QCOMPARE(scRgbFp16.format, PixelFormat::Rgba16F);
 		QCOMPARE(scRgbFp16.width, doc.primary.width);
 		QCOMPARE(scRgbFp16.height, doc.primary.height);

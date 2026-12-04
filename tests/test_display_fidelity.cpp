@@ -229,7 +229,7 @@ private slots:
 		tile.texture = &tex.tex;
 
 		ImageBuffer down;
-		QVERIFY(m_renderer.renderToScRgbFp16(tile, down, 1.0f, false, kW / 2, kH / 2, downscaler));
+		QVERIFY(renderTile(m_renderer, tile, down, std::nullopt, false, false, kW / 2, kH / 2, downscaler));
 		QCOMPARE(down.width, kW / 2);
 		QCOMPARE(down.height, kH / 2);
 
@@ -240,6 +240,86 @@ private slots:
 		QVERIFY2(std::abs(px[1] - 0.50f) < 0.03f, "G channel was not downscaled in linear light (~0.50)");
 		const float expB = redGreen ? 0.0f : 0.50f;
 		QVERIFY2(std::abs(px[2] - expB) < 0.03f, "B channel mismatch after linear-light downscale");
+	}
+
+	/// Verifies that a translucent image blends with the background in linear light.
+	void testAlphaBlendsInLinearLight()
+	{
+		// A transparent patch (showing the background) and a half-transparent white one.
+		constexpr int kPS = 8;
+		ImageBuffer img;
+		img.allocate(kPS * 2, kPS, PixelFormat::Rgba8, true);
+		for (int y = 0; y < kPS; ++y)
+		{
+			uint8_t * row = img.scanLine(y);
+			for (int x = 0; x < kPS * 2; ++x)
+			{
+				row[x * 4 + 0] = row[x * 4 + 1] = row[x * 4 + 2] = 255;
+				row[x * 4 + 3] = (x < kPS) ? 0 : 128;
+			}
+		}
+		TexGuard tex{m_renderer, {}};
+		QVERIFY(m_renderer.uploadTexture(img, tex.tex));
+		TileDraw tile{};
+		tile.texture = &tex.tex;
+
+		ImageBuffer scene;
+		QVERIFY(renderTile(m_renderer, tile, scene));
+		const float background = readFp16Pixel(scene, kPS / 2, kPS / 2)[1];
+		const float blended = readFp16Pixel(scene, kPS + kPS / 2, kPS / 2)[1];
+		const float alpha = 128.0f / 255.0f;
+		const float expected = alpha + (1.0f - alpha) * background;
+		QVERIFY2(background > 0.0f && background < 0.05f, qPrintable(QStringLiteral("Background %1").arg(background)));
+		// Blending in Gamma 2.2 would give about 0.27.
+		QVERIFY2(std::abs(blended - expected) < 0.005f,
+		         qPrintable(
+		             QStringLiteral("Half-transparent white blended as %1 instead of %2").arg(blended).arg(expected)));
+	}
+
+	/// Verifies that an HDR tile is tone-mapped for an SDR display on its own, leaving the SDR tile next to it as it is
+	/// in the scene.
+	void testToneMappingPerTile()
+	{
+		// An SDR mid-gray tile and a linear HDR tile at 3.0x SDR white, mastered at 4.0x, side by side.
+		constexpr int kPS = 8;
+		ImageBuffer sdrImg;
+		sdrImg.allocate(kPS, kPS, PixelFormat::Rgba8, false);
+		for (int y = 0; y < kPS; ++y)
+			std::memset(sdrImg.scanLine(y), 128, static_cast<size_t>(kPS) * 4);
+		ImageBuffer hdrImg;
+		hdrImg.allocate(kPS, kPS, PixelFormat::Rgba16F, false);
+		for (int y = 0; y < kPS; ++y)
+		{
+			auto * row = reinterpret_cast<qfloat16 *>(hdrImg.scanLine(y));
+			for (int x = 0; x < kPS * 4; ++x)
+				row[x] = qfloat16((x % 4 == 3) ? 1.0f : 3.0f);
+		}
+		TexGuard sdrTex{m_renderer, {}};
+		TexGuard hdrTex{m_renderer, {}};
+		QVERIFY(m_renderer.uploadTexture(sdrImg, sdrTex.tex));
+		QVERIFY(m_renderer.uploadTexture(hdrImg, hdrTex.tex));
+		const ColorInfo linearHdr =
+		    ParametricColor{ColorPrimaries::Bt709, TransferFunction::Linear, {.masteringMaxNits = 4.0f * 203.0f}};
+		std::array<TileDraw, 2> tiles{};
+		tiles[0].texture = &sdrTex.tex;
+		tiles[1] = tileWithColor(hdrTex.tex, linearHdr);
+		for (int i = 0; i < 2; ++i)
+		{
+			tiles[i].srcX1 = tiles[i].srcY1 = static_cast<float>(kPS);
+			tiles[i].dstX0 = static_cast<float>(i * kPS);
+			tiles[i].dstX1 = static_cast<float>((i + 1) * kPS);
+			tiles[i].dstY1 = static_cast<float>(kPS);
+		}
+
+		ImageBuffer scene;
+		QVERIFY(m_renderer.renderOffscreen(tiles, kPS * 2, kPS, scene));
+		ImageBuffer shown;
+		QVERIFY(m_renderer.renderOffscreen(tiles, kPS * 2, kPS, shown, displayWithHeadroom(1.0f)));
+		for (int y = 0; y < kPS; ++y)
+			QVERIFY2(std::memcmp(shown.constScanLine(y), scene.constScanLine(y), static_cast<size_t>(kPS) * 8) == 0,
+			         "The SDR tile changed with the tone mapping of the HDR tile next to it");
+		const float hdr = readFp16Pixel(shown, kPS + kPS / 2, kPS / 2)[1];
+		QVERIFY2(hdr <= 1.01f && hdr > 0.5f, qPrintable(QStringLiteral("HDR tile shown as %1").arg(hdr)));
 	}
 
 	/// Verifies that >8-bit inputs (16b PNG, 10b JXL, 10b AVIF) preserve sub-8-bit tonal steps all the way
@@ -292,7 +372,7 @@ private slots:
 		const TileDraw tile = tileWithColor(tex.tex, docRes->color);
 
 		ImageBuffer out;
-		QVERIFY(m_renderer.renderToScRgbFp16(tile, out));
+		QVERIFY(renderTile(m_renderer, tile, out));
 
 		std::set<uint16_t> uniqueFp16Bits;
 		float prev = -1.0f;
@@ -482,12 +562,14 @@ private slots:
 
 		TexGuard tex{m_renderer, {}};
 		QVERIFY(m_renderer.uploadTexture(docRes->primary, tex.tex));
-		TileDraw tile = tileWithColor(tex.tex, docRes->color);
-		tile.hdrPeakScale = 4.0f;
+		// The file has no peak luminance; describe it as mastered at 4.0x SDR white.
+		const ColorInfo linearP3Hdr =
+		    ParametricColor{ColorPrimaries::DisplayP3, TransferFunction::Linear, {.masteringMaxNits = 4.0f * 203.0f}};
+		const TileDraw tile = tileWithColor(tex.tex, linearP3Hdr);
 
 		// HDR display (4.0x headroom): exact passthrough of >1.0 peaks and unbounded P3 red.
 		ImageBuffer hdrOut;
-		QVERIFY(m_renderer.renderToScRgbFp16(tile, hdrOut, 4.0f));
+		QVERIFY(renderTile(m_renderer, tile, hdrOut, displayWithHeadroom(4.0f)));
 		const auto p2 = readFp16Pixel(hdrOut, 2 * kPS + kPS / 2, kPS / 2);
 		QVERIFY2(std::abs(p2[0] - 3.5f) < 0.05f && std::abs(p2[1] - 3.5f) < 0.05f,
 		         "Native FP16 HDR white 3.5 did not pass through intact");
@@ -497,7 +579,7 @@ private slots:
 
 		// SDR display (1.0x headroom): spline tone-mapping compresses 3.5 -> <= 1.05.
 		ImageBuffer sdrOut;
-		QVERIFY(m_renderer.renderToScRgbFp16(tile, sdrOut, 1.0f));
+		QVERIFY(renderTile(m_renderer, tile, sdrOut, displayWithHeadroom(1.0f)));
 		const auto tm2 = readFp16Pixel(sdrOut, 2 * kPS + kPS / 2, kPS / 2);
 		QVERIFY2(tm2[0] > 0.75f && tm2[0] <= 1.05f, "Native FP16 HDR white not tone-mapped into SDR [0.75, 1.05]");
 	}
@@ -544,7 +626,7 @@ private slots:
 		const TileDraw tile = tileWithColor(tex.tex, docRes->color);
 
 		ImageBuffer out;
-		QVERIFY(m_renderer.renderToScRgbFp16(tile, out));
+		QVERIFY(renderTile(m_renderer, tile, out));
 		const auto px = readFp16Pixel(out, kW / 2, kH / 2);
 		QVERIFY2(std::abs(px[0] - expectedRedR) < 0.015f && std::abs(px[1] - expectedRedG) < 0.015f,
 		         "CICP-only AVIF red did not map to exact unbounded linear scRGB");
@@ -586,13 +668,79 @@ private slots:
 		QVERIFY(m_renderer.uploadTexture(docRes->primary, tex.tex));
 		const TileDraw tile = tileWithColor(tex.tex, docRes->color);
 		ImageBuffer out;
-		QVERIFY(m_renderer.renderToScRgbFp16(tile, out, static_cast<float>(maxCll) / 203.0f));
+		QVERIFY(renderTile(m_renderer, tile, out, displayWithHeadroom(static_cast<float>(maxCll) / 203.0f)));
 		const auto px = readFp16Pixel(out, kPS / 2, kPS / 2);
 #if PL_API_VER < 364
 		QEXPECT_FAIL("clli_1000", "libplacebo before 7.387 takes the peak only from the mastering display", Abort);
 #endif
 		QVERIFY2(std::abs(px[0] - 1.0f) < 0.02f && std::abs(px[1] - 1.0f) < 0.02f,
 		         qPrintable(QStringLiteral("PQ SDR white rendered as %1").arg(px[0])));
+	}
+
+	void testPqOnDisplay_data()
+	{
+		QTest::addColumn<float>("headroom");
+		QTest::newRow("sdr") << 1.0f;
+		QTest::newRow("hdr_capped") << 2.0f;
+		QTest::newRow("hdr_uncapped") << 10.0f;
+	}
+
+	/// Verifies that a PQ image mastered at 1000 nits keeps its absolute luminance in the scene, and is tone-mapped
+	/// only for displays whose peak is below its own.
+	void testPqOnDisplay()
+	{
+		QFETCH(float, headroom);
+
+		// SDR white (203 nits) and the mastering peak (1000 nits) in BT.2100 PQ.
+		const auto pqCode = [](float nits)
+		{
+			constexpr float m1 = 2610.0f / 16384.0f, m2 = 2523.0f / 4096.0f * 128.0f;
+			constexpr float c1 = 3424.0f / 4096.0f, c2 = 2413.0f / 4096.0f * 32.0f, c3 = 2392.0f / 4096.0f * 32.0f;
+			const float y = std::pow(nits / 10000.0f, m1);
+			return std::pow((c1 + c2 * y) / (1.0f + c3 * y), m2);
+		};
+		constexpr int kPS = 8;
+		const std::array<float, 2> kNits = {203.0f, 1000.0f};
+		ImageBuffer img;
+		img.allocate(kPS * 2, kPS, PixelFormat::Rgba16, false);
+		for (int y = 0; y < kPS; ++y)
+		{
+			auto * row = reinterpret_cast<uint16_t *>(img.scanLine(y));
+			for (int x = 0; x < kPS * 2; ++x)
+			{
+				const auto code = static_cast<uint16_t>(std::lround(pqCode(kNits[x / kPS]) * 65535.0f));
+				row[x * 4 + 0] = row[x * 4 + 1] = row[x * 4 + 2] = code;
+				row[x * 4 + 3] = 65535;
+			}
+		}
+		TexGuard tex{m_renderer, {}};
+		QVERIFY(m_renderer.uploadTexture(img, tex.tex));
+		const ColorInfo pq1000 =
+		    ParametricColor{ColorPrimaries::Bt2020, TransferFunction::Pq, {.masteringMaxNits = 1000.0f}};
+		const TileDraw tile = tileWithColor(tex.tex, pq1000);
+
+		ImageBuffer scene;
+		QVERIFY(renderTile(m_renderer, tile, scene));
+		const float sceneWhite = readFp16Pixel(scene, kPS / 2, kPS / 2)[1];
+		const float scenePeak = readFp16Pixel(scene, kPS + kPS / 2, kPS / 2)[1];
+		QVERIFY2(std::abs(sceneWhite - 1.0f) < 0.01f && std::abs(scenePeak - 1000.0f / 203.0f) < 0.03f,
+		         qPrintable(QStringLiteral("Scene: white %1, peak %2").arg(sceneWhite).arg(scenePeak)));
+
+		ImageBuffer shown;
+		QVERIFY(renderTile(m_renderer, tile, shown, displayWithHeadroom(headroom)));
+		const float white = readFp16Pixel(shown, kPS / 2, kPS / 2)[1];
+		const float peak = readFp16Pixel(shown, kPS + kPS / 2, kPS / 2)[1];
+		const QString values = QStringLiteral("white %1, peak %2").arg(white).arg(peak);
+		if (headroom >= 1000.0f / 203.0f)
+		{
+			// The display shows the whole image: nothing is tone-mapped.
+			QVERIFY2(std::abs(white - sceneWhite) < 0.005f && std::abs(peak - scenePeak) < 0.02f, qPrintable(values));
+			return;
+		}
+		// The peak fits the display, SDR white is not brightened, and the highlight stays brighter than white.
+		// libplacebo's tone curve darkens SDR white too (to about 0.41 on an SDR display).
+		QVERIFY2(peak <= headroom * 1.01f && peak > 0.9f * headroom, qPrintable(values));
+		QVERIFY2(white <= 1.0f + 0.005f && white > 0.25f && peak > white, qPrintable(values));
 	}
 
 	/// Verifies the fallback Display P3 (Gamma 2.2) swapchain target path in VulkanRenderer.
@@ -621,8 +769,7 @@ private slots:
 		srgbTile.texture = &srgbTex.tex;
 
 		ImageBuffer p3Out;
-		QVERIFY(m_renderer.renderToScRgbFp16(srgbTile, p3Out, 1.0f, false, 0, 0, Downscaler::Hermite,
-		                                     SurfaceColorSpace::DisplayP3Gamma22));
+		QVERIFY(renderTile(m_renderer, srgbTile, p3Out, displayWithHeadroom(1.0f), true));
 
 		// sRGB 128/255 -> linear 0.21586 -> Gamma 2.2 = 0.21586^(1/2.2) ≈ 0.4981.
 		const auto grayPx = readFp16Pixel(p3Out, kPS / 2, kPS / 2);
@@ -632,8 +779,7 @@ private slots:
 
 		// The headroom of an HDR display must not darken SDR content: the compositor shows 1.0 as reference white.
 		ImageBuffer p3HdrOut;
-		QVERIFY(m_renderer.renderToScRgbFp16(srgbTile, p3HdrOut, 4.0f, false, 0, 0, Downscaler::Hermite,
-		                                     SurfaceColorSpace::DisplayP3Gamma22));
+		QVERIFY(renderTile(m_renderer, srgbTile, p3HdrOut, displayWithHeadroom(4.0f), true));
 		const auto hdrGrayPx = readFp16Pixel(p3HdrOut, kPS / 2, kPS / 2);
 		QVERIFY2(std::abs(hdrGrayPx[0] - expGray) < 0.01f,
 		         "Display headroom darkened sRGB mid-gray in Display P3 Gamma 2.2 fallback");
@@ -650,8 +796,7 @@ private slots:
 		const TileDraw p3Tile = tileWithColor(srgbTex.tex, p3Icc);
 
 		ImageBuffer p3Direct;
-		QVERIFY(m_renderer.renderToScRgbFp16(p3Tile, p3Direct, 1.0f, false, 0, 0, Downscaler::Hermite,
-		                                     SurfaceColorSpace::DisplayP3Gamma22));
+		QVERIFY(renderTile(m_renderer, p3Tile, p3Direct, displayWithHeadroom(1.0f), true));
 		const auto p3Red = readFp16Pixel(p3Direct, kPS + kPS / 2, kPS / 2);
 		QVERIFY2(p3Red[0] > 0.97f && p3Red[1] < 0.03f && p3Red[2] < 0.03f,
 		         "Display P3 pure red diverged in Display P3 Gamma 2.2 fallback");

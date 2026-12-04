@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 
@@ -39,7 +40,6 @@ struct TileDraw
 	uint64_t iccSignature = 0;                     ///< computeIccSignature() of an ICC profile in @c color.
 	/// Primaries the gain map is applied in (ISO 21496-1 defines them by the base or alternate image).
 	ColorPrimaries gainMapPrimaries = ColorPrimaries::Bt709;
-	float hdrPeakScale = 1.0f; ///< Peak luminance relative to SDR white (1.0 = SDR, >1.0 = HDR).
 	/// Subpixel crop in stored image pixels (x0 > x1 mirrors), rotated by @c clockwiseTurns onto the dst rect.
 	/// All zero means the whole texture.
 	float srcX0 = 0.0f, srcY0 = 0.0f, srcX1 = 0.0f, srcY1 = 0.0f;
@@ -107,13 +107,14 @@ public:
 	bool renderFrame(int reqW, int reqH, Downscaler downscaler, bool gamutOverlay, const HighlightRect & highlight,
 	                 std::span<const TileDraw> tiles, FrameMetrics & outMetrics);
 
-	/// Renders @p tile into an offscreen 16-bit floating-point buffer using the exact production libplacebo
-	/// color-management & resampling pipeline (including GPU Gain Map, Gamut Overlay, downscaling, and
-	/// ScRgbLinear vs DisplayP3Gamma22 output target). When @p dstW / @p dstH are 0, renders 1:1.
-	bool renderToScRgbFp16(const TileDraw & tile, ImageBuffer & outFp16, float displayHeadroom = 1.0f,
-	                       bool gamutOverlay = false, int dstW = 0, int dstH = 0,
-	                       Downscaler downscaler = Downscaler::Hermite,
-	                       SurfaceColorSpace targetSpace = SurfaceColorSpace::ScRgbLinear);
+	/// Renders @p tiles (rects in top-left pixels of a @p width x @p height frame) offscreen through the pipeline of
+	/// renderFrame() into @p out, as linear scRGB (1.0 = SDR white of 203 nits, negative outside sRGB) in 16-bit
+	/// float. Without @p display, @p out is the scene, which does not depend on any display. With @p display, it is
+	/// the scene adapted to it: gain maps weighted by its headroom and HDR images tone-mapped to its peak. With
+	/// @p encodeOutput (which needs @p display), @p out is what the compositor receives for that display.
+	bool renderOffscreen(std::span<const TileDraw> tiles, int width, int height, ImageBuffer & out,
+	                     const std::optional<DisplayLuminance> & display = std::nullopt, bool encodeOutput = false,
+	                     Downscaler downscaler = Downscaler::Hermite, bool gamutOverlay = false);
 
 	/// Cleanly flushes GPU work, saves pl_cache to disk, and destroys all Vulkan objects.
 	void shutdown() noexcept;

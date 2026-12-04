@@ -158,7 +158,7 @@ private:
 		tile.srcY1 = stored.crop.y1;
 		tile.clockwiseTurns = stored.clockwiseTurns;
 		tile.nearestUpscale = true;
-		return m_renderer.renderToScRgbFp16(tile, out, 4.0f);
+		return renderTile(m_renderer, tile, out, displayWithHeadroom(4.0f));
 	}
 
 private slots:
@@ -327,12 +327,12 @@ private slots:
 
 		GpuTexture tex;
 		QVERIFY(m_renderer.uploadTexture(src, tex));
-		const ColorInfo linearSrgb = ParametricColor{ColorPrimaries::Bt709, TransferFunction::Linear, {}};
-		TileDraw tile = tileWithColor(tex, linearSrgb);
-		tile.hdrPeakScale = 3.0f;
+		const ColorInfo linearSrgb =
+		    ParametricColor{ColorPrimaries::Bt709, TransferFunction::Linear, {.masteringMaxNits = 3.0f * 203.0f}};
+		const TileDraw tile = tileWithColor(tex, linearSrgb);
 
 		ImageBuffer out;
-		QVERIFY(m_renderer.renderToScRgbFp16(tile, out, 4.0f, true));
+		QVERIFY(renderTile(m_renderer, tile, out, displayWithHeadroom(4.0f), false, true));
 		m_renderer.destroyTexture(tex);
 
 		// Patch 0 (in-gamut sRGB): neutral dimmed gray (R == G == B < 0.3)
@@ -470,7 +470,7 @@ private slots:
 		const TileDraw tile = tileWithColor(tex, docRes->color);
 
 		ImageBuffer scRgb;
-		QVERIFY(m_renderer.renderToScRgbFp16(tile, scRgb));
+		QVERIFY(renderTile(m_renderer, tile, scRgb));
 		m_renderer.destroyTexture(tex);
 
 		const auto px = readFp16Pixel(scRgb, kW / 4, kH / 2);

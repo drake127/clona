@@ -89,7 +89,7 @@ void renderAndCheckRed(VulkanRenderer & r, const ImageDocument & doc, bool expec
 
 	ImageBuffer scRgb;
 	const float headroom = applyGainMap ? 4.0f : 1.0f;
-	QVERIFY(r.renderToScRgbFp16(tile, scRgb, headroom));
+	QVERIFY(renderTile(r, tile, scRgb, displayWithHeadroom(headroom)));
 
 	const auto px = readFp16Pixel(scRgb, kW / 2, kH / 2);
 	const float gain = applyGainMap ? 4.0f : 1.0f;
@@ -573,11 +573,11 @@ private slots:
 
 		ScopedGpuTex tex{m_renderer, {}};
 		QVERIFY(m_renderer.uploadTexture(dec->primary, tex.tex));
-		TileDraw tile = tileWithColor(tex.tex, dec->color);
-		tile.hdrPeakScale = 4.0f;
+		const TileDraw tile = tileWithColor(tex.tex, dec->color);
 
+		// The scene keeps the decoded HDR values whatever their peak.
 		ImageBuffer scRgb;
-		QVERIFY(m_renderer.renderToScRgbFp16(tile, scRgb, 4.0f));
+		QVERIFY(renderTile(m_renderer, tile, scRgb));
 		const auto px = readFp16Pixel(scRgb, kW / 2, kH / 2);
 		QVERIFY2(std::abs(px[0] - 3.0f * 1.22494f) < 0.1f && px[1] < -0.1f,
 		         "Linear FP16 Display P3 HDR red did not survive JXL round-trip into unbounded scRGB");
