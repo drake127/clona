@@ -21,7 +21,10 @@ COMMON_DEPEND="
 	>=dev-qt/qtsvg-6.10:6
 	media-gfx/exiv2:=
 	media-libs/lcms:2
+	media-libs/libavif:=
+	media-libs/libheif:=
 	media-libs/libjpeg-turbo:=
+	media-libs/libjxl:=
 	media-libs/libplacebo:=[lcms,vulkan]
 	media-libs/libpng:=
 	media-libs/libwebp:=
