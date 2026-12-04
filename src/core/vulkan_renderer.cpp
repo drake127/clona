@@ -506,7 +506,15 @@ struct VulkanRenderer::Impl
 		                           1.0f / std::max(gp.gamma[2], 0.01f)};
 		const float offSdr[3] = {gp.offsetSdr[0], gp.offsetSdr[1], gp.offsetSdr[2]};
 		const float offHdr[3] = {gp.offsetHdr[0], gp.offsetHdr[1], gp.offsetHdr[2]};
-		const float weight = 1.0f;
+		// ISO 21496-1: the gain map is applied with a weight between the base (0) and the alternate rendition (1)
+		// that gives the display's headroom, clamped to the headrooms of the two renditions. The XMP hdrgm
+		// capacities are ordered as min and max, the ISO headrooms as base and alternate: both span the same range.
+		const float displayLog2 = std::log2(std::max(dstFrame.color.hdr.max_luma / PL_COLOR_SDR_WHITE, 1.0f));
+		const float lowLog2 = std::min(gp.hdrCapacityMin, gp.hdrCapacityMax);
+		const float highLog2 = std::max(gp.hdrCapacityMin, gp.hdrCapacityMax);
+		const float shownLog2 = std::clamp(displayLog2, lowLog2, highLog2);
+		const float towardHdr = (highLog2 > lowLog2) ? (shownLog2 - lowLog2) / (highLog2 - lowLog2) : 1.0f;
+		const float weight = gp.baseIsHdr ? 1.0f - towardHdr : towardHdr;
 		const float gmMono = (tile.gainMapTex->componentMap[1] < 0) ? 1.0f : 0.0f;
 
 		// The destination shows the source crop rotated by clockwiseTurns; map normalized destination
@@ -578,7 +586,7 @@ struct VulkanRenderer::Impl
 		pl_dispatch_finish(dispatch, &dp);
 
 		// Pass 3: Render linear wide-gamut HDR -> target (tone-mapping + Gamut Overlay if enabled)
-		const float peakScale = std::exp2(std::max(gp.hdrCapacityMax, 0.0f));
+		const float peakScale = std::exp2(std::max(shownLog2, 0.0f));
 		pl_frame hdrSrc{};
 		hdrSrc.num_planes = 1;
 		hdrSrc.planes[0].texture = hdrOutTex;

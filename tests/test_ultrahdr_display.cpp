@@ -666,17 +666,36 @@ private slots:
 			         "Display P3 Ultra HDR Red was clipped instead of unbounded wide-gamut HDR");
 		}
 
-		// 3b. SDR display (headroom = 1.0x): libplacebo spline tone-mapping must smoothly compress HDR luminance <=
-		// ~1.0.
+		// 3b. SDR display (headroom = 1.0x): ISO 21496-1 weight 0 shows the SDR base rendition itself.
 		ImageBuffer sdrOut;
-		QVERIFY2(m_renderer.renderToScRgbFp16(tile, sdrOut, 1.0f), "GPU Gain Map SDR tone-mapped render failed");
-		const auto tmWhite = readFp16Pixel(sdrOut, 2 * kPatchSize + kPatchSize / 2, kPatchSize / 2);
-		const auto tmMid = readFp16Pixel(sdrOut, 1 * kPatchSize + kPatchSize / 2, kPatchSize / 2);
-		const float tmWhiteLuma = 0.2126f * tmWhite[0] + 0.7152f * tmWhite[1] + 0.0722f * tmWhite[2];
-		const float tmMidLuma = 0.2126f * tmMid[0] + 0.7152f * tmMid[1] + 0.0722f * tmMid[2];
-		QVERIFY2(std::isfinite(tmWhiteLuma) && tmWhiteLuma > 0.75f && tmWhiteLuma <= 1.05f,
-		         "SDR tone-mapped HDR White luminance out of expected [0.75, 1.05] range");
-		QVERIFY2(tmWhiteLuma > tmMidLuma, "SDR tone-mapping inverted highlight order (White <= MidGray)");
+		QVERIFY2(m_renderer.renderToScRgbFp16(tile, sdrOut, 1.0f), "GPU Gain Map SDR render failed");
+		TileDraw baseTile = tile;
+		baseTile.gainMapTex = nullptr;
+		baseTile.gainMapParams = nullptr;
+		ImageBuffer baseOut;
+		QVERIFY(m_renderer.renderToScRgbFp16(baseTile, baseOut, 1.0f));
+		for (int p = 0; p < kNumPatches; ++p)
+		{
+			const auto sdr = readFp16Pixel(sdrOut, p * kPatchSize + kPatchSize / 2, kPatchSize / 2);
+			const auto base = readFp16Pixel(baseOut, p * kPatchSize + kPatchSize / 2, kPatchSize / 2);
+			for (int c = 0; c < 3; ++c)
+			{
+				QVERIFY2(std::abs(sdr[c] - base[c]) < 0.01f,
+				         qPrintable(QStringLiteral("Patch %1 ch=%2 on an SDR display: %3 instead of the SDR base %4")
+				                        .arg(p)
+				                        .arg(c)
+				                        .arg(sdr[c])
+				                        .arg(base[c])));
+			}
+		}
+
+		// 3c. Display with half the headroom of the image (2.0x of 4.0x): weight 0.5 brings white to the display's
+		// peak, not tone-mapped from the full range.
+		ImageBuffer midOut;
+		QVERIFY(m_renderer.renderToScRgbFp16(tile, midOut, 2.0f));
+		const auto midWhite = readFp16Pixel(midOut, 2 * kPatchSize + kPatchSize / 2, kPatchSize / 2);
+		QVERIFY2(std::abs(midWhite[0] - 2.0f) < tol,
+		         qPrintable(QStringLiteral("White at 2.0x headroom rendered as %1").arg(midWhite[0])));
 	}
 };
 

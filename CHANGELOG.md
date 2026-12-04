@@ -19,6 +19,10 @@ release date.
   level, so with it an image that has no mastering display is tone-mapped as 10000 nits.
 
 ### Fixed
+- Gain map HDR images (Ultra HDR, JPEG XL, AVIF, HEIF) are shown with the gain map weighted by the
+  display's headroom, as ISO 21496-1 specifies: an SDR display shows the SDR image, and a display
+  with less headroom than the image shows the rendition for its headroom. Before, the full HDR
+  rendition was tone-mapped down to the display.
 - With HDR enabled in the compositor, images were too dark when Clona used the Display P3 output
   (shown in the status bar): their brightness was divided by the display's HDR headroom.
 - JPEG XL images are shown by their encoded color description instead of the ICC profile libjxl derives
