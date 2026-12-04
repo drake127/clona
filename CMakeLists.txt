@@ -27,6 +27,7 @@ pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols>=1.41)
 pkg_check_modules(PLACEBO REQUIRED IMPORTED_TARGET libplacebo)
 pkg_check_modules(EXIV2 REQUIRED IMPORTED_TARGET exiv2)
 pkg_check_modules(LCMS2 REQUIRED IMPORTED_TARGET lcms2)
+pkg_check_modules(LIBJPEG REQUIRED IMPORTED_TARGET libjpeg)
 
 # Verify libplacebo was compiled with Vulkan and lcms2 support.
 cmake_push_check_state(RESET)
@@ -72,6 +73,7 @@ add_library(clona_core STATIC
     src/core/image_codec.h
     src/core/codecs/codec_base.cpp
     src/core/codecs/codec_base.h
+    src/core/codecs/jpeg_codec.cpp
     src/core/wayland_cm.cpp
     src/core/wayland_cm.h
     src/core/display_color_backend.h
@@ -95,7 +97,9 @@ target_link_libraries(clona_core
         Vulkan::Vulkan
         PkgConfig::WAYLAND_CLIENT
         PkgConfig::PLACEBO
+        PkgConfig::EXIV2
         PkgConfig::LCMS2
+        PkgConfig::LIBJPEG
 )
 
 add_executable(clona
