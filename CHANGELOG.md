@@ -1,0 +1,64 @@
+# Changelog
+
+Notable changes to Clona, for users and packagers. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/). Each version links to its release, which shows the
+release date.
+
+## [0.2.0](https://github.com/drake127/clona/releases/tag/v0.2.0)
+
+### Added
+- Native decoders for JPEG (libjpeg-turbo), PNG (libpng), WebP (libwebp), JPEG XL (libjxl),
+  AVIF (libavif), and HEIC/HEIF (libheif), replacing Qt image plugins. They decode 10/12/16-bit and
+  HDR images at full precision, and images without an ICC profile use the color description in the
+  file (CICP for AVIF and HEIF, the JPEG XL color encoding).
+- Gain map HDR for JPEG XL (`jhgm`), AVIF (`tmap`), and HEIF (Apple HDR gain maps, with fixed
+  parameters for now), in addition to Ultra HDR JPEG.
+- Clona shows an error dialog and exits when it cannot present color-managed output: outside a
+  Wayland session, when the Vulkan driver cannot leave color management to Clona, or when the
+  compositor lacks a `wp_color_management_v1` capability Clona needs. The dialog names the cause.
+- Test suite (`ctest`). Tests that render need a Vulkan device (Mesa's lavapipe is enough) and are
+  skipped without one.
+
+### Changed
+- Gain maps are applied on the GPU. Toggling HDR with `H` is instant and no longer decodes the
+  image again.
+- Gamut conversion of ICC-profiled images is colorimetric (clipping), without perceptual
+  desaturation.
+- Packaging depends on libjpeg-turbo, libpng, libwebp, libjxl, libavif, libheif, and lcms2, and no
+  longer recommends KImageFormats or Qt image format plugins.
+- The desktop entry registers Clona only for the image types it can open.
+- The Gentoo ebuilds have a `test` USE flag and no longer build the tests otherwise.
+
+### Removed
+- Formats that were only available through Qt image plugins, such as TIFF, EXR, and BMP.
+
+### Fixed
+- GNOME Mutter no longer kills Clona with a Wayland protocol error. Mutter is not supported yet
+  (it lacks the relative colorimetric intent), so Clona now reports this in a dialog.
+- Crafted or damaged files can no longer cause out-of-bounds reads in the JPEG MPF and EXIF
+  parsers, misparse JPEG XL gain maps, overflow buffer sizes of very large images, or leak memory
+  and skip cleanup when a JPEG or PNG is truncated.
+- Images too large to fit in memory fail to load with an error instead of crashing Clona.
+- Reading XMP metadata from several images at once no longer races inside Exiv2.
+- The live Gentoo ebuild (`clona-9999`) lists the native codec libraries it needs.
+
+## [0.1.0](https://github.com/drake127/clona/releases/tag/v0.1.0)
+
+Initial release.
+
+### Added
+- Photo browser and viewer for Wayland that renders with Vulkan and libplacebo and tags its
+  surface via `wp_color_management_v1`, preferring a half-float linear scRGB swapchain with a
+  Display P3 (Gamma 2.2) fallback.
+- Single Photo, Filmstrip (3-up), and Browse Grid view modes with keyboard navigation, zoom to
+  cursor, and adjustable thumbnail size.
+- Asynchronous decoding with an LRU image cache, neighbor prefetching, and directory watching.
+- Folders tree, EXIF Info panel, and Move to Trash / Delete Permanently.
+- Images decoded through Qt image plugins (including KImageFormats), with embedded ICC profiles
+  converted on the GPU by libplacebo.
+- Ultra HDR JPEG gain maps (XMP `hdrgm`, MPF), reconstructed on the CPU and toggled with `H`.
+- Exact 1:1 physical pixels under fractional HiDPI scaling, `ewa_lanczossharp` / `nearest`
+  upscaling, and `hermite` / `mitchell` downscaling in linear light.
+- Gamut and HDR overlay (`G`) marking colors outside sRGB and values above SDR white.
+- Packages for Arch Linux, Fedora, and Ubuntu, and a Gentoo ebuild, built by the release workflow.
