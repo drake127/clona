@@ -1,12 +1,27 @@
 #include "image_buffer.h"
+#include "image_codec.h"
 #include "test_helpers.h"
 #include "vulkan_renderer.h"
 
+#include <QByteArray>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
+#include <avif/avif.h>
+#include <jxl/encode.h>
+#include <jxl/encode_cxx.h>
+#include <png.h>
+
+#include <csetjmp>
+#include <cstdio>
+
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <memory>
+#include <set>
+#include <vector>
 
 namespace
 {
@@ -14,6 +29,122 @@ namespace
 using namespace clona;
 using namespace clona::test_helpers;
 using TexGuard = ScopedGpuTex;
+
+bool writePng16(const QString & path, int w, int h, const std::vector<uint16_t> & rgb16)
+{
+	FILE * fp = std::fopen(path.toStdString().c_str(), "wb");
+	if (!fp) return false;
+	png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+	png_infop info = png ? png_create_info_struct(png) : nullptr;
+	if (!png || !info || setjmp(png_jmpbuf(png)))
+	{
+		if (png) png_destroy_write_struct(&png, &info);
+		std::fclose(fp);
+		return false;
+	}
+	png_init_io(png, fp);
+	png_set_IHDR(png, info, static_cast<png_uint_32>(w), static_cast<png_uint_32>(h), 16, PNG_COLOR_TYPE_RGB,
+	             PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
+	png_write_info(png, info);
+
+	std::vector<uint8_t> row(static_cast<size_t>(w) * 6);
+	for (int y = 0; y < h; ++y)
+	{
+		for (int x = 0; x < w * 3; ++x)
+		{
+			const uint16_t v = rgb16[static_cast<size_t>(y) * w * 3 + x];
+			row[x * 2 + 0] = static_cast<uint8_t>(v >> 8);
+			row[x * 2 + 1] = static_cast<uint8_t>(v & 0xFF);
+		}
+		png_write_row(png, row.data());
+	}
+	png_write_end(png, info);
+	png_destroy_write_struct(&png, &info);
+	std::fclose(fp);
+	return true;
+}
+
+bool writeJxlUint16(const QString & path, int w, int h, int bitDepth, const std::vector<uint16_t> & rgb16)
+{
+	auto enc = JxlEncoderMake(nullptr);
+	if (!enc) return false;
+	JxlBasicInfo info{};
+	JxlEncoderInitBasicInfo(&info);
+	info.xsize = static_cast<uint32_t>(w);
+	info.ysize = static_cast<uint32_t>(h);
+	info.bits_per_sample = static_cast<uint32_t>(bitDepth);
+	info.num_color_channels = 3;
+	info.uses_original_profile = JXL_TRUE;
+	if (JxlEncoderSetBasicInfo(enc.get(), &info) != JXL_ENC_SUCCESS) return false;
+
+	JxlColorEncoding ce{};
+	JxlColorEncodingSetToSRGB(&ce, JXL_FALSE);
+	if (JxlEncoderSetColorEncoding(enc.get(), &ce) != JXL_ENC_SUCCESS) return false;
+
+	JxlEncoderFrameSettings * opts = JxlEncoderFrameSettingsCreate(enc.get(), nullptr);
+	JxlEncoderSetFrameLossless(opts, JXL_TRUE);
+	JxlPixelFormat fmt{3, JXL_TYPE_UINT16, JXL_NATIVE_ENDIAN, 0};
+	if (JxlEncoderAddImageFrame(opts, &fmt, rgb16.data(), rgb16.size() * sizeof(uint16_t)) != JXL_ENC_SUCCESS)
+	{
+		return false;
+	}
+	JxlEncoderCloseInput(enc.get());
+	std::vector<uint8_t> out(4096);
+	uint8_t * nextOut = out.data();
+	size_t avail = out.size();
+	for (;;)
+	{
+		const JxlEncoderStatus st = JxlEncoderProcessOutput(enc.get(), &nextOut, &avail);
+		if (st == JXL_ENC_NEED_MORE_OUTPUT)
+		{
+			const size_t wr = static_cast<size_t>(nextOut - out.data());
+			out.resize(out.size() * 2);
+			nextOut = out.data() + wr;
+			avail = out.size() - wr;
+		}
+		else if (st == JXL_ENC_SUCCESS)
+		{
+			out.resize(static_cast<size_t>(nextOut - out.data()));
+			return writeBytesFile(path, out);
+		}
+		else
+		{
+			return false;
+		}
+	}
+}
+
+bool writeAvifCicp(const QString & path, int w, int h, int bitDepth, avifColorPrimaries prim,
+                   const std::vector<uint16_t> & rgb16)
+{
+	std::unique_ptr<avifImage, decltype(&avifImageDestroy)> img(
+	    avifImageCreate(static_cast<uint32_t>(w), static_cast<uint32_t>(h), static_cast<uint32_t>(bitDepth),
+		                AVIF_PIXEL_FORMAT_YUV444),
+	    avifImageDestroy);
+	if (!img) return false;
+	img->colorPrimaries = prim;
+	img->transferCharacteristics = AVIF_TRANSFER_CHARACTERISTICS_SRGB;
+	img->matrixCoefficients = AVIF_MATRIX_COEFFICIENTS_IDENTITY;
+	img->yuvRange = AVIF_RANGE_FULL;
+
+	avifRGBImage rgb{};
+	avifRGBImageSetDefaults(&rgb, img.get());
+	rgb.format = AVIF_RGB_FORMAT_RGB;
+	rgb.depth = 16;
+	rgb.pixels = reinterpret_cast<uint8_t *>(const_cast<uint16_t *>(rgb16.data()));
+	rgb.rowBytes = static_cast<uint32_t>(w * 6);
+	if (avifImageRGBToYUV(img.get(), &rgb) != AVIF_RESULT_OK) return false;
+
+	std::unique_ptr<avifEncoder, decltype(&avifEncoderDestroy)> enc(avifEncoderCreate(), avifEncoderDestroy);
+	if (!enc) return false;
+	enc->quality = AVIF_QUALITY_LOSSLESS;
+	enc->speed = 10;
+	avifRWData outData = AVIF_DATA_EMPTY;
+	const avifResult res = avifEncoderWrite(enc.get(), img.get(), &outData);
+	const bool ok = (res == AVIF_RESULT_OK) && writeBytesFile(path, {outData.data, outData.size});
+	avifRWDataFree(&outData);
+	return ok;
+}
 
 } // namespace
 
@@ -103,6 +234,189 @@ private slots:
 		QVERIFY2(std::abs(px[1] - 0.50f) < 0.03f, "G channel was not downscaled in linear light (~0.50)");
 		const float expB = redGreen ? 0.0f : 0.50f;
 		QVERIFY2(std::abs(px[2] - expB) < 0.03f, "B channel mismatch after linear-light downscale");
+	}
+
+	/// Verifies that >8-bit inputs (16b PNG, 10b JXL, 10b AVIF) preserve sub-8-bit tonal steps all the way
+	/// into FP16 linear scRGB with zero silent 8-bit quantization / banding.
+	void testHighBitDepthPrecision_data()
+	{
+		QTest::addColumn<QString>("format");
+		QTest::newRow("PNG_16b") << QStringLiteral("png");
+		QTest::newRow("JXL_10b") << QStringLiteral("jxl");
+		QTest::newRow("AVIF_10b") << QStringLiteral("avif");
+	}
+
+	void testHighBitDepthPrecision()
+	{
+		QFETCH(QString, format);
+
+		// 64 consecutive 10-bit levels [320..383] out of 1023 -> spans only 16 8-bit codes!
+		// A pipeline that silently truncates to 8-bit can produce at most ~17 unique values.
+		constexpr int kW = 64;
+		constexpr int kH = 4;
+		std::vector<uint16_t> rgb16(static_cast<size_t>(kW) * kH * 3);
+		for (int y = 0; y < kH; ++y)
+		{
+			for (int x = 0; x < kW; ++x)
+			{
+				const float norm = static_cast<float>(320 + x) / 1023.0f;
+				const uint16_t v = static_cast<uint16_t>(std::lround(norm * 65535.0f));
+				const size_t idx = (static_cast<size_t>(y) * kW + x) * 3;
+				rgb16[idx + 0] = v;
+				rgb16[idx + 1] = v;
+				rgb16[idx + 2] = v;
+			}
+		}
+
+		const QString path = m_tmpDir.filePath(QStringLiteral("ramp_%1.%2").arg(QTest::currentDataTag(), format));
+		if (format == QStringLiteral("png"))
+			QVERIFY(writePng16(path, kW, kH, rgb16));
+		else if (format == QStringLiteral("jxl"))
+			QVERIFY(writeJxlUint16(path, kW, kH, 10, rgb16));
+		else
+			QVERIFY(writeAvifCicp(path, kW, kH, 10, AVIF_COLOR_PRIMARIES_BT709, rgb16));
+
+		const auto docRes = ImageCodec::decode(path);
+		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
+		QCOMPARE(docRes->primary.format, PixelFormat::Rgba16);
+
+		TexGuard tex{m_renderer, {}};
+		QVERIFY(m_renderer.uploadTexture(docRes->primary, tex.tex));
+		QByteArray iccQa(reinterpret_cast<const char *>(docRes->color.iccProfile.data()),
+		                 static_cast<qsizetype>(docRes->color.iccProfile.size()));
+		TileDraw tile{};
+		tile.texture = &tex.tex;
+		tile.iccProfile = iccQa.isEmpty() ? nullptr : &iccQa;
+		tile.iccSignature = VulkanRenderer::computeIccSignature(iccQa);
+		tile.srcPrimaries = docRes->color.primaries;
+
+		ImageBuffer out;
+		QVERIFY(m_renderer.renderToScRgbFp16(tile, out));
+
+		std::set<uint16_t> uniqueFp16Bits;
+		float prev = -1.0f;
+		for (int x = 0; x < kW; ++x)
+		{
+			const auto px = readFp16Pixel(out, x, kH / 2);
+			QVERIFY2(px[0] >= prev - 1e-4f, "High-bit-depth ramp is not monotonic");
+			prev = px[0];
+			uint16_t bits = 0;
+			std::memcpy(&bits, out.constScanLine(kH / 2) + static_cast<size_t>(x) * 8, 2);
+			uniqueFp16Bits.insert(bits);
+		}
+		QVERIFY2(uniqueFp16Bits.size() >= 50,
+		         qPrintable(QStringLiteral("Expected >=50 unique FP16 levels (10-bit precision), got %1")
+		                        .arg(uniqueFp16Bits.size())));
+	}
+
+	/// Verifies native linear FP16 HDR JXL (no Gain Map) preserves >1.0 HDR peaks and wide-gamut primaries.
+	void testNativeLinearFp16HdrJxl()
+	{
+		constexpr int kPS = 8;
+		constexpr int kW = kPS * 4;
+		constexpr int kH = kPS;
+		// 4 linear Display P3 HDR patches: 0.5 gray, 1.0 SDR white, 3.5 HDR white, (3.0, 0.0, 0.0) P3 HDR red.
+		constexpr std::array<std::array<float, 3>, 4> kHdrP3 = {{
+		    {0.5f, 0.5f, 0.5f},
+		    {1.0f, 1.0f, 1.0f},
+		    {3.5f, 3.5f, 3.5f},
+		    {3.0f, 0.0f, 0.0f},
+		}};
+
+		std::vector<float> rgbF32(static_cast<size_t>(kW) * kH * 3);
+		for (int y = 0; y < kH; ++y)
+		{
+			for (int p = 0; p < 4; ++p)
+			{
+				for (int x = 0; x < kPS; ++x)
+				{
+					const size_t idx = (static_cast<size_t>(y) * kW + p * kPS + x) * 3;
+					rgbF32[idx + 0] = kHdrP3[p][0];
+					rgbF32[idx + 1] = kHdrP3[p][1];
+					rgbF32[idx + 2] = kHdrP3[p][2];
+				}
+			}
+		}
+
+		auto enc = JxlEncoderMake(nullptr);
+		QVERIFY(enc != nullptr);
+		JxlBasicInfo info{};
+		JxlEncoderInitBasicInfo(&info);
+		info.xsize = kW;
+		info.ysize = kH;
+		info.bits_per_sample = 16;
+		info.exponent_bits_per_sample = 5;
+		info.num_color_channels = 3;
+		info.uses_original_profile = JXL_TRUE;
+		QCOMPARE(JxlEncoderSetBasicInfo(enc.get(), &info), JXL_ENC_SUCCESS);
+
+		JxlColorEncoding ce{};
+		ce.color_space = JXL_COLOR_SPACE_RGB;
+		ce.white_point = JXL_WHITE_POINT_D65;
+		ce.primaries = JXL_PRIMARIES_P3;
+		ce.transfer_function = JXL_TRANSFER_FUNCTION_LINEAR;
+		ce.rendering_intent = JXL_RENDERING_INTENT_RELATIVE;
+		QCOMPARE(JxlEncoderSetColorEncoding(enc.get(), &ce), JXL_ENC_SUCCESS);
+
+		JxlEncoderFrameSettings * opts = JxlEncoderFrameSettingsCreate(enc.get(), nullptr);
+		JxlEncoderSetFrameDistance(opts, 0.0f);
+		JxlPixelFormat fmt{3, JXL_TYPE_FLOAT, JXL_NATIVE_ENDIAN, 0};
+		QCOMPARE(JxlEncoderAddImageFrame(opts, &fmt, rgbF32.data(), rgbF32.size() * sizeof(float)), JXL_ENC_SUCCESS);
+		JxlEncoderCloseInput(enc.get());
+
+		std::vector<uint8_t> jxlBytes(4096);
+		uint8_t * nextOut = jxlBytes.data();
+		size_t avail = jxlBytes.size();
+		for (;;)
+		{
+			const JxlEncoderStatus st = JxlEncoderProcessOutput(enc.get(), &nextOut, &avail);
+			if (st == JXL_ENC_NEED_MORE_OUTPUT)
+			{
+				const size_t wr = static_cast<size_t>(nextOut - jxlBytes.data());
+				jxlBytes.resize(jxlBytes.size() * 2);
+				nextOut = jxlBytes.data() + wr;
+				avail = jxlBytes.size() - wr;
+			}
+			else
+			{
+				QCOMPARE(st, JXL_ENC_SUCCESS);
+				jxlBytes.resize(static_cast<size_t>(nextOut - jxlBytes.data()));
+				break;
+			}
+		}
+
+		const QString path = m_tmpDir.filePath(QStringLiteral("native_hdr_fp16.jxl"));
+		QVERIFY(writeBytesFile(path, jxlBytes));
+
+		const auto docRes = ImageCodec::decode(path);
+		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
+		QCOMPARE(docRes->primary.format, PixelFormat::Rgba16F);
+		QCOMPARE(docRes->color.primaries, ColorPrimaries::DisplayP3);
+		QVERIFY(docRes->color.isLinear);
+
+		TexGuard tex{m_renderer, {}};
+		QVERIFY(m_renderer.uploadTexture(docRes->primary, tex.tex));
+		TileDraw tile{};
+		tile.texture = &tex.tex;
+		tile.srcIsLinear = docRes->color.isLinear;
+		tile.srcPrimaries = docRes->color.primaries;
+		tile.hdrPeakScale = 4.0f;
+
+		// HDR display (4.0x headroom): exact passthrough of >1.0 peaks and unbounded P3 red.
+		ImageBuffer hdrOut;
+		QVERIFY(m_renderer.renderToScRgbFp16(tile, hdrOut, 4.0f));
+		const auto p2 = readFp16Pixel(hdrOut, 2 * kPS + kPS / 2, kPS / 2);
+		QVERIFY2(std::abs(p2[0] - 3.5f) < 0.05f && std::abs(p2[1] - 3.5f) < 0.05f,
+		         "Native FP16 HDR white 3.5 did not pass through intact");
+		const auto p3 = readFp16Pixel(hdrOut, 3 * kPS + kPS / 2, kPS / 2);
+		QVERIFY2(std::abs(p3[0] - 3.0f * 1.22494f) < 0.06f && p3[1] < -0.10f,
+		         "Native FP16 Display P3 HDR red did not map to unbounded scRGB (~3.675, -0.126)");
+
+		// SDR display (1.0x headroom): spline tone-mapping compresses 3.5 -> <= 1.05.
+		ImageBuffer sdrOut;
+		QVERIFY(m_renderer.renderToScRgbFp16(tile, sdrOut, 1.0f));
+		const auto tm2 = readFp16Pixel(sdrOut, 2 * kPS + kPS / 2, kPS / 2);
+		QVERIFY2(tm2[0] > 0.75f && tm2[0] <= 1.05f, "Native FP16 HDR white not tone-mapped into SDR [0.75, 1.05]");
 	}
 };
 
