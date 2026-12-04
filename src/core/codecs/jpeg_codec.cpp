@@ -440,7 +440,9 @@ public:
 			{
 			}
 
-			injectJpegApp2Segment(gmBytes, buildJpegIsoApp2Payload(serializeIso214961(doc.gainMap->params)));
+			auto iso = serializeIso214961(doc.gainMap->params);
+			if (!iso) return std::unexpected(iso.error());
+			injectJpegApp2Segment(gmBytes, buildJpegIsoApp2Payload(*iso));
 		}
 
 		if (meta.valid || !gmBytes.empty())

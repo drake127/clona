@@ -1,9 +1,12 @@
 #include "iso_gain_map.h"
 
+#include <avif/avif.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <format>
 
 namespace clona
 {
@@ -13,7 +16,6 @@ namespace
 
 constexpr char kIsoUrnPrefix[] = "urn:iso:std:iso:ts:21496:-1";
 constexpr size_t kIsoUrnPrefixLen = sizeof(kIsoUrnPrefix); // Includes null terminator (28 bytes).
-constexpr uint32_t kFixedDenom = 1'000'000u;
 
 void pushU16BE(std::vector<uint8_t> & out, uint16_t v)
 {
@@ -34,20 +36,22 @@ void pushS32BE(std::vector<uint8_t> & out, int32_t v)
 	pushU32BE(out, static_cast<uint32_t>(v));
 }
 
-void pushSignedRat(std::vector<uint8_t> & out, float value)
+bool pushSignedRat(std::vector<uint8_t> & out, float value)
 {
-	const double scaled = std::round(static_cast<double>(value) * static_cast<double>(kFixedDenom));
-	const int32_t num = static_cast<int32_t>(std::clamp(scaled, -2.0e9, 2.0e9));
-	pushS32BE(out, num);
-	pushU32BE(out, kFixedDenom);
+	avifSignedFraction f{};
+	if (!avifDoubleToSignedFraction(value, &f)) return false;
+	pushS32BE(out, f.n);
+	pushU32BE(out, f.d);
+	return true;
 }
 
-void pushUnsignedRat(std::vector<uint8_t> & out, float value)
+bool pushUnsignedRat(std::vector<uint8_t> & out, float value)
 {
-	const double scaled = std::round(std::max(0.0, static_cast<double>(value)) * static_cast<double>(kFixedDenom));
-	const uint32_t num = static_cast<uint32_t>(std::clamp(scaled, 0.0, 4.0e9));
-	pushU32BE(out, num);
-	pushU32BE(out, kFixedDenom);
+	avifUnsignedFraction f{};
+	if (!avifDoubleToUnsignedFraction(value, &f)) return false;
+	pushU32BE(out, f.n);
+	pushU32BE(out, f.d);
+	return true;
 }
 
 struct ByteReader
@@ -208,7 +212,7 @@ std::vector<uint8_t> buildMpfPayload(uint32_t primaryTotalSize, uint32_t gainMap
 
 } // namespace
 
-std::vector<uint8_t> serializeIso214961(const GainMapParams & p)
+std::expected<std::vector<uint8_t>, std::string> serializeIso214961(const GainMapParams & p)
 {
 	std::vector<uint8_t> out;
 	out.reserve(p.isMultichannel ? 141 : 61);
@@ -221,18 +225,30 @@ std::vector<uint8_t> serializeIso214961(const GainMapParams & p)
 	if (p.useBaseColorSpace) flags |= 0x40u;
 	out.push_back(flags);
 
-	pushUnsignedRat(out, p.hdrCapacityMin); // base_hdr_headroom
-	pushUnsignedRat(out, p.hdrCapacityMax); // alternate_hdr_headroom
+	const char * invalid = nullptr;
+	const auto pushSigned = [&](float v, const char * name)
+	{
+		if (!pushSignedRat(out, v) && !invalid) invalid = name;
+	};
+	const auto pushUnsigned = [&](float v, const char * name)
+	{
+		if (!pushUnsignedRat(out, v) && !invalid) invalid = name;
+	};
+
+	pushUnsigned(p.hdrCapacityMin, "base_hdr_headroom");
+	pushUnsigned(p.hdrCapacityMax, "alternate_hdr_headroom");
 
 	const int count = p.isMultichannel ? 3 : 1;
 	for (int c = 0; c < count; ++c)
 	{
-		pushSignedRat(out, p.gainMapMin[c]);
-		pushSignedRat(out, p.gainMapMax[c]);
-		pushUnsignedRat(out, std::max(p.gamma[c], 0.01f));
-		pushSignedRat(out, p.offsetSdr[c]);
-		pushSignedRat(out, p.offsetHdr[c]);
+		pushSigned(p.gainMapMin[c], "gain_map_min");
+		pushSigned(p.gainMapMax[c], "gain_map_max");
+		pushUnsigned(std::max(p.gamma[c], 0.01f), "gain_map_gamma");
+		pushSigned(p.offsetSdr[c], "base_offset");
+		pushSigned(p.offsetHdr[c], "alternate_offset");
 	}
+	if (invalid)
+		return std::unexpected(std::format("Gain map {} cannot be stored as an ISO 21496-1 fraction.", invalid));
 	return out;
 }
 

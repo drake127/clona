@@ -208,24 +208,17 @@ public:
 			img->gainMap = gm;
 
 			const GainMapParams & p = doc.gainMap->params;
-			auto toSRat = [](float v) -> avifSignedFraction
-			{ return {static_cast<int32_t>(std::lround(static_cast<double>(v) * 1'000'000.0)), 1'000'000u}; };
-			auto toURat = [](float v) -> avifUnsignedFraction
+			bool representable = avifDoubleToUnsignedFraction(p.hdrCapacityMin, &gm->baseHdrHeadroom) &&
+			                     avifDoubleToUnsignedFraction(p.hdrCapacityMax, &gm->alternateHdrHeadroom);
+			for (int c = 0; c < 3 && representable; ++c)
 			{
-				return {static_cast<uint32_t>(std::lround(std::max(0.0, static_cast<double>(v)) * 1'000'000.0)),
-				        1'000'000u};
-			};
-
-			for (int c = 0; c < 3; ++c)
-			{
-				gm->gainMapMin[c] = toSRat(p.gainMapMin[c]);
-				gm->gainMapMax[c] = toSRat(p.gainMapMax[c]);
-				gm->gainMapGamma[c] = toURat(std::max(p.gamma[c], 0.01f));
-				gm->baseOffset[c] = toSRat(p.offsetSdr[c]);
-				gm->alternateOffset[c] = toSRat(p.offsetHdr[c]);
+				representable = avifDoubleToSignedFraction(p.gainMapMin[c], &gm->gainMapMin[c]) &&
+				                avifDoubleToSignedFraction(p.gainMapMax[c], &gm->gainMapMax[c]) &&
+				                avifDoubleToUnsignedFraction(std::max(p.gamma[c], 0.01f), &gm->gainMapGamma[c]) &&
+				                avifDoubleToSignedFraction(p.offsetSdr[c], &gm->baseOffset[c]) &&
+				                avifDoubleToSignedFraction(p.offsetHdr[c], &gm->alternateOffset[c]);
 			}
-			gm->baseHdrHeadroom = toURat(p.hdrCapacityMin);
-			gm->alternateHdrHeadroom = toURat(p.hdrCapacityMax);
+			if (!representable) return std::unexpected("Gain map parameters cannot be stored as AVIF fractions.");
 			gm->useBaseColorSpace = p.useBaseColorSpace ? AVIF_TRUE : AVIF_FALSE;
 
 			const bool isGray = (doc.gainMap->image.format == PixelFormat::Gray8);
