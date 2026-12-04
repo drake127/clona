@@ -3,6 +3,7 @@
 #include "display_color_backend.h"
 
 #include <memory>
+#include <string>
 
 struct wl_display;
 struct wl_surface;
@@ -28,8 +29,12 @@ public:
 	[[nodiscard]] DisplayLuminance displayLuminance() const noexcept override;
 	void setEventCallback(EventCallback cb) override;
 
+	/// Binds wp_color_manager_v1 (once) and lists the capabilities that tagging a surface with @p cs needs but the
+	/// compositor does not advertise (comma-separated, empty if all are supported).
+	[[nodiscard]] std::string missingSupport(wl_display * display, SurfaceColorSpace cs);
+
 	/// Binds wp_color_manager_v1 (once) and tags @p surface with @p cs (Relative Colorimetric intent).
-	/// Returns true if the compositor accepted the image description.
+	/// Sends no request the compositor does not support. Returns true if it accepted the image description.
 	bool attach(wl_display * display, wl_surface * surface, SurfaceColorSpace cs);
 
 private:

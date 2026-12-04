@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <print>
+#include <string>
 #include <unistd.h>
 
 namespace clona
@@ -26,6 +27,17 @@ template <auto DestroyFn> struct WaylandDeleter
 
 template <typename T, auto DestroyFn> using UniqueWaylandPtr = std::unique_ptr<T, WaylandDeleter<DestroyFn>>;
 
+// Sets bit @p value of @p mask for the wp_color_manager_v1 supported_* events (all enum values are below 32).
+void addSupported(uint32_t & mask, uint32_t value) noexcept
+{
+	if (value < 32) mask |= 1u << value;
+}
+
+bool isSupported(uint32_t mask, uint32_t value) noexcept
+{
+	return value < 32 && ((mask >> value) & 1u) != 0;
+}
+
 } // namespace
 
 struct WaylandColorManager::Impl
@@ -44,6 +56,12 @@ struct WaylandColorManager::Impl
 	bool pendingGotLum = false;
 	bool pendingGotTargetLum = false;
 	bool notifyOnDone = false;
+
+	// Capabilities advertised by wp_color_manager_v1 right after binding (bit masks of the protocol enums).
+	uint32_t supportedFeatures = 0;
+	uint32_t supportedIntents = 0;
+	uint32_t supportedTfs = 0;
+	uint32_t supportedPrimaries = 0;
 
 	DisplayLuminance displayLum{};
 	SurfaceColorSpace activeSpace = SurfaceColorSpace::ScRgbLinear;
@@ -164,6 +182,18 @@ struct WaylandColorManager::Impl
 	{
 		if (!display || manager) return;
 
+		static constexpr wp_color_manager_v1_listener kManagerListener{
+		    .supported_intent = [](void * d, wp_color_manager_v1 *, uint32_t v)
+		    { addSupported(static_cast<Impl *>(d)->supportedIntents, v); },
+		    .supported_feature = [](void * d, wp_color_manager_v1 *, uint32_t v)
+		    { addSupported(static_cast<Impl *>(d)->supportedFeatures, v); },
+		    .supported_tf_named = [](void * d, wp_color_manager_v1 *, uint32_t v)
+		    { addSupported(static_cast<Impl *>(d)->supportedTfs, v); },
+		    .supported_primaries_named = [](void * d, wp_color_manager_v1 *, uint32_t v)
+		    { addSupported(static_cast<Impl *>(d)->supportedPrimaries, v); },
+		    .done = [](void *, wp_color_manager_v1 *) {},
+		};
+
 		registry.reset(wl_display_get_registry(display));
 		static constexpr wl_registry_listener kRegListener{
 		    .global =
@@ -174,12 +204,15 @@ struct WaylandColorManager::Impl
 			    {
 				    self->manager.reset(static_cast<wp_color_manager_v1 *>(
 				        wl_registry_bind(reg, name, &wp_color_manager_v1_interface, std::min(ver, 1u))));
+				    wp_color_manager_v1_add_listener(self->manager.get(), &kManagerListener, self);
 			    }
 		    },
 		    .global_remove = [](void *, wl_registry *, uint32_t) {},
 		};
 		wl_registry_add_listener(registry.get(), &kRegListener, this);
 		wl_display_roundtrip(display);
+		// The supported_* events (and done) are sent in response to the bind, so they need one more roundtrip.
+		if (manager) wl_display_roundtrip(display);
 	}
 };
 
@@ -202,14 +235,39 @@ void WaylandColorManager::setEventCallback(EventCallback cb)
 	m_impl->onEvent = std::move(cb);
 }
 
+std::string WaylandColorManager::missingSupport(wl_display * display, SurfaceColorSpace cs)
+{
+	m_impl->bind(display);
+	if (!m_impl->manager) return "wp_color_manager_v1";
+
+	const bool isScRgb = (cs == SurfaceColorSpace::ScRgbLinear);
+	std::string missing;
+	const auto require = [&missing](bool supported, const char * name)
+	{
+		if (supported) return;
+		if (!missing.empty()) missing += ", ";
+		missing += name;
+	};
+	// Everything attach() and the surface feedback request for this color space.
+	require(isSupported(m_impl->supportedFeatures, WP_COLOR_MANAGER_V1_FEATURE_PARAMETRIC), "parametric");
+	require(isSupported(m_impl->supportedPrimaries,
+	                    isScRgb ? WP_COLOR_MANAGER_V1_PRIMARIES_SRGB : WP_COLOR_MANAGER_V1_PRIMARIES_DISPLAY_P3),
+	        isScRgb ? "primaries srgb" : "primaries display_p3");
+	require(isSupported(m_impl->supportedTfs, isScRgb ? WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_LINEAR
+	                                                  : WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22),
+	        isScRgb ? "transfer function ext_linear" : "transfer function gamma22");
+	require(isSupported(m_impl->supportedIntents, WP_COLOR_MANAGER_V1_RENDER_INTENT_RELATIVE),
+	        "render intent relative");
+	return missing;
+}
+
 bool WaylandColorManager::attach(wl_display * display, wl_surface * surface, SurfaceColorSpace cs)
 {
 	if (!display || !surface) return false;
 
-	m_impl->bind(display);
-	if (!m_impl->manager)
+	if (const std::string missing = missingSupport(display, cs); !missing.empty())
 	{
-		std::println(stderr, "clona: compositor does not expose wp_color_manager_v1");
+		std::println(stderr, "clona: compositor color management lacks {}", missing);
 		return false;
 	}
 
