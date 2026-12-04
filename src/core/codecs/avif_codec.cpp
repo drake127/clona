@@ -84,6 +84,8 @@ ImageBuffer avifImageToBuffer(const avifImage * avif, bool preferGray = false)
 class AvifCodec final : public FormatCodec
 {
 public:
+	bool supportsEncode() const noexcept override { return true; }
+	bool preservesGainMap() const noexcept override { return true; }
 	std::expected<ImageProbeInfo, std::string> probe(std::span<const uint8_t> bytes,
 	                                                 const QString & /*path*/) const override
 	{
@@ -150,6 +152,139 @@ public:
 
 		if (maxDimension > 0) doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
 		return doc;
+	}
+
+	std::expected<void, std::string> encode(const QString & dstPath, const ImageDocument & doc,
+	                                        const ExportSettings & settings,
+	                                        const PreparedMetadata & meta) const override
+	{
+		const bool lossless = settings.avifLossless;
+		const uint32_t depth = (!lossless && doc.primary.format != PixelFormat::Rgba8) ? 10 : 8;
+
+		std::unique_ptr<avifImage, decltype(&avifImageDestroy)> img(
+		    avifImageCreate(static_cast<uint32_t>(doc.primary.width), static_cast<uint32_t>(doc.primary.height), depth,
+			                lossless ? AVIF_PIXEL_FORMAT_YUV444 : AVIF_PIXEL_FORMAT_YUV420),
+		    avifImageDestroy);
+		if (!img) return std::unexpected("Failed to allocate avifImage.");
+
+		img->yuvRange = AVIF_RANGE_FULL;
+		img->matrixCoefficients = lossless ? AVIF_MATRIX_COEFFICIENTS_IDENTITY : AVIF_MATRIX_COEFFICIENTS_BT601;
+		img->colorPrimaries = (doc.color.primaries == ColorPrimaries::DisplayP3) ? AVIF_COLOR_PRIMARIES_SMPTE432
+		                      : (doc.color.primaries == ColorPrimaries::Bt2020)  ? AVIF_COLOR_PRIMARIES_BT2020
+		                                                                         : AVIF_COLOR_PRIMARIES_BT709;
+		img->transferCharacteristics =
+		    doc.color.isLinear ? AVIF_TRANSFER_CHARACTERISTICS_LINEAR : AVIF_TRANSFER_CHARACTERISTICS_SRGB;
+
+		if (!settings.stripIcc && !doc.color.iccProfile.empty())
+		{
+			(void)avifImageSetProfileICC(img.get(), doc.color.iccProfile.data(), doc.color.iccProfile.size());
+		}
+		if (const auto exifBlob = meta.encodeExifBlob(); !exifBlob.empty())
+		{
+			(void)avifImageSetMetadataExif(img.get(), exifBlob.data(), exifBlob.size());
+		}
+		if (const auto xmpBlob = meta.encodeXmpBlob(); !xmpBlob.empty())
+		{
+			(void)avifImageSetMetadataXMP(img.get(), xmpBlob.data(), xmpBlob.size());
+		}
+
+		const ImageBuffer src = (depth > 8) ? doc.primary.convertToRgba16() : doc.primary.convertToRgba8();
+		avifRGBImage rgb{};
+		avifRGBImageSetDefaults(&rgb, img.get());
+		rgb.format = AVIF_RGB_FORMAT_RGBA;
+		rgb.depth = (depth > 8) ? 16 : 8;
+		rgb.ignoreAlpha = doc.primary.hasAlpha ? AVIF_FALSE : AVIF_TRUE;
+		rgb.pixels = const_cast<uint8_t *>(src.rawData());
+		rgb.rowBytes = static_cast<uint32_t>(src.strideBytes);
+		if (avifImageRGBToYUV(img.get(), &rgb) != AVIF_RESULT_OK)
+		{
+			return std::unexpected("avifImageRGBToYUV failed.");
+		}
+
+		if (doc.gainMap)
+		{
+			avifGainMap * gm = avifGainMapCreate();
+			if (!gm) return std::unexpected("avifGainMapCreate failed.");
+			img->gainMap = gm;
+
+			const GainMapParams & p = doc.gainMap->params;
+			auto toSRat = [](float v) -> avifSignedFraction
+			{ return {static_cast<int32_t>(std::lround(static_cast<double>(v) * 1'000'000.0)), 1'000'000u}; };
+			auto toURat = [](float v) -> avifUnsignedFraction
+			{
+				return {static_cast<uint32_t>(std::lround(std::max(0.0, static_cast<double>(v)) * 1'000'000.0)),
+				        1'000'000u};
+			};
+
+			for (int c = 0; c < 3; ++c)
+			{
+				gm->gainMapMin[c] = toSRat(p.gainMapMin[c]);
+				gm->gainMapMax[c] = toSRat(p.gainMapMax[c]);
+				gm->gainMapGamma[c] = toURat(std::max(p.gamma[c], 0.01f));
+				gm->baseOffset[c] = toSRat(p.offsetSdr[c]);
+				gm->alternateOffset[c] = toSRat(p.offsetHdr[c]);
+			}
+			gm->baseHdrHeadroom = toURat(p.hdrCapacityMin);
+			gm->alternateHdrHeadroom = toURat(p.hdrCapacityMax);
+			gm->useBaseColorSpace = p.useBaseColorSpace ? AVIF_TRUE : AVIF_FALSE;
+
+			const bool isGray = (doc.gainMap->image.format == PixelFormat::Gray8);
+			gm->image = avifImageCreate(static_cast<uint32_t>(doc.gainMap->image.width),
+			                            static_cast<uint32_t>(doc.gainMap->image.height), 8,
+			                            isGray ? AVIF_PIXEL_FORMAT_YUV400 : AVIF_PIXEL_FORMAT_YUV444);
+			if (!gm->image) return std::unexpected("Failed to allocate AVIF gain map image.");
+			gm->image->yuvRange = AVIF_RANGE_FULL;
+			gm->image->colorPrimaries = AVIF_COLOR_PRIMARIES_UNSPECIFIED;
+			gm->image->transferCharacteristics = AVIF_TRANSFER_CHARACTERISTICS_UNSPECIFIED;
+			gm->image->matrixCoefficients = AVIF_MATRIX_COEFFICIENTS_BT601;
+
+			if (isGray)
+			{
+				if (avifImageAllocatePlanes(gm->image, AVIF_PLANES_YUV) != AVIF_RESULT_OK)
+				{
+					return std::unexpected("avifImageAllocatePlanes (gain map) failed.");
+				}
+				for (int y = 0; y < doc.gainMap->image.height; ++y)
+				{
+					std::memcpy(gm->image->yuvPlanes[AVIF_CHAN_Y] + y * gm->image->yuvRowBytes[AVIF_CHAN_Y],
+					            doc.gainMap->image.constScanLine(y), static_cast<size_t>(doc.gainMap->image.width));
+				}
+			}
+			else
+			{
+				const ImageBuffer gmRgba = doc.gainMap->image.convertToRgba8();
+				avifRGBImage gmRgb{};
+				avifRGBImageSetDefaults(&gmRgb, gm->image);
+				gmRgb.format = AVIF_RGB_FORMAT_RGBA;
+				gmRgb.depth = 8;
+				gmRgb.ignoreAlpha = AVIF_TRUE;
+				gmRgb.pixels = const_cast<uint8_t *>(gmRgba.rawData());
+				gmRgb.rowBytes = static_cast<uint32_t>(gmRgba.strideBytes);
+				if (avifImageRGBToYUV(gm->image, &gmRgb) != AVIF_RESULT_OK)
+				{
+					return std::unexpected("avifImageRGBToYUV (gain map) failed.");
+				}
+			}
+		}
+
+		std::unique_ptr<avifEncoder, decltype(&avifEncoderDestroy)> enc(avifEncoderCreate(), avifEncoderDestroy);
+		if (!enc) return std::unexpected("avifEncoderCreate failed.");
+		enc->maxThreads = 4;
+		enc->speed = 6;
+		enc->quality = lossless ? AVIF_QUALITY_LOSSLESS : std::clamp(settings.avifQuality, 0, 100);
+		enc->qualityAlpha = enc->quality;
+		enc->qualityGainMap = 95;
+
+		avifRWData outData = AVIF_DATA_EMPTY;
+		const avifResult res = avifEncoderWrite(enc.get(), img.get(), &outData);
+		if (res != AVIF_RESULT_OK)
+		{
+			avifRWDataFree(&outData);
+			return std::unexpected(std::string("avifEncoderWrite failed: ") + avifResultToString(res));
+		}
+		auto wr = writeWholeFile(dstPath, {outData.data, outData.size});
+		avifRWDataFree(&outData);
+		return wr;
 	}
 };
 

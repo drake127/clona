@@ -384,6 +384,52 @@ private slots:
 		QCOMPARE(dec->color.primaries, ColorPrimaries::DisplayP3);
 		renderAndCheckRed(m_renderer, *dec, /*expectDisplayP3=*/true, /*applyGainMap=*/true);
 	}
+
+	void testAvifColorSpaceRoundTrip_data()
+	{
+		QTest::addColumn<bool>("displayP3");
+		QTest::newRow("AVIF_Lossless_8b_sRGB") << false;
+		QTest::newRow("AVIF_Lossless_8b_DisplayP3") << true;
+	}
+
+	void testAvifColorSpaceRoundTrip()
+	{
+		QFETCH(bool, displayP3);
+		QVERIFY(ImageCodec::isFormatWritable(ExportFormat::Avif));
+		QVERIFY(ImageCodec::formatPreservesGainMap(ExportFormat::Avif));
+
+		const ImageDocument src = makeSolidRedDoc(displayP3);
+		const QString path = m_tmpDir.filePath(QStringLiteral("%1.avif").arg(QTest::currentDataTag()));
+		ExportSettings cfg{};
+		cfg.avifLossless = true;
+		const auto enc = ImageCodec::encode(path, src, ExportFormat::Avif, cfg);
+		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
+
+		const auto dec = ImageCodec::decode(path);
+		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
+		QCOMPARE(dec->color.primaries, displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
+		renderAndCheckRed(m_renderer, *dec, displayP3);
+	}
+
+	void testAvifGainMapRoundTrip()
+	{
+		const ImageDocument src = makeUltraHdrRedDoc();
+		const QString path = m_tmpDir.filePath(QStringLiteral("gainmap_roundtrip.avif"));
+		ExportSettings cfg{};
+		cfg.avifLossless = true;
+		const auto enc = ImageCodec::encode(path, src, ExportFormat::Avif, cfg);
+		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
+
+		const auto probe = ImageCodec::probe(path);
+		QVERIFY2(probe.has_value(), probe.has_value() ? "" : probe.error().c_str());
+		QVERIFY(probe->gainMap.has_value());
+
+		const auto dec = ImageCodec::decode(path, 0, true);
+		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
+		QVERIFY(dec->gainMap.has_value());
+		QCOMPARE(dec->color.primaries, ColorPrimaries::DisplayP3);
+		renderAndCheckRed(m_renderer, *dec, /*expectDisplayP3=*/true, /*applyGainMap=*/true);
+	}
 };
 
 QTEST_GUILESS_MAIN(TestCodecRoundtrip)
