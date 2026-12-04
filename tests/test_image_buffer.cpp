@@ -9,7 +9,6 @@
 
 #include <cmath>
 #include <cstdint>
-#include <memory>
 #include <utility>
 #include <vector>
 
@@ -17,16 +16,7 @@ namespace
 {
 
 using namespace clona;
-
-struct CmsProfileDeleter
-{
-	void operator()(cmsHPROFILE p) const noexcept
-	{
-		if (p) cmsCloseProfile(p);
-	}
-};
-
-using UniqueProfile = std::unique_ptr<void, CmsProfileDeleter>;
+using test_helpers::UniqueProfile;
 
 std::vector<uint8_t> buildRgbIcc(const cmsCIExyYTRIPLE & primaries, const char * description)
 {
