@@ -545,7 +545,7 @@ private slots:
 			const std::vector<uint8_t> gmPx = makeGainMapPixels(false, false, gmW, gmH);
 			const std::vector<uint8_t> gmCodestream = encodeNakedJxlCodestream(gmW, gmH, true, gmPx, {}, false);
 			QVERIFY(!gmCodestream.empty());
-			const std::vector<uint8_t> isoBlob = serializeIso214961(gp);
+			const std::vector<uint8_t> isoBlob = serializeIso214961(gp).value();
 			const std::vector<uint8_t> jhgm = serializeJhgmBox(isoBlob, gmCodestream);
 			const std::vector<uint8_t> jxl =
 			    encodeNakedJxlCodestream(kImgW, kImgH, false, makeBaseRgb8(), icc, true, jhgm);
@@ -583,7 +583,7 @@ private slots:
 			{
 				// ISO 21496-1 Ultra HDR: ISO APP2 in secondary gain map JPEG + MPF/version APP2 in primary JPEG.
 				gmJpeg = encodeJpegMem(gmW, gmH, !multichannel, gmPx, {});
-				const std::vector<uint8_t> isoPayload = buildJpegIsoApp2Payload(serializeIso214961(gp));
+				const std::vector<uint8_t> isoPayload = buildJpegIsoApp2Payload(serializeIso214961(gp).value());
 				injectJpegApp2Segment(gmJpeg, isoPayload);
 				primJpeg = encodeJpegMem(kImgW, kImgH, false, makeBaseRgb8(), icc);
 				injectJpegUltraHdrApp2(primJpeg, gmJpeg.size());

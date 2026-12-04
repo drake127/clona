@@ -469,8 +469,9 @@ public:
 			{
 				auto gmCodeRes = encodeJxlGainMapCodestream(doc.gainMap->image);
 				if (!gmCodeRes) return std::unexpected(gmCodeRes.error());
-				const std::vector<uint8_t> jhgmBuf =
-				    serializeJhgmBox(serializeIso214961(doc.gainMap->params), *gmCodeRes);
+				auto iso = serializeIso214961(doc.gainMap->params);
+				if (!iso) return std::unexpected(iso.error());
+				const std::vector<uint8_t> jhgmBuf = serializeJhgmBox(*iso, *gmCodeRes);
 				if (JxlEncoderAddBox(enc.get(), "jhgm", jhgmBuf.data(), jhgmBuf.size(), JXL_FALSE) != JXL_ENC_SUCCESS)
 				{
 					return std::unexpected("JxlEncoderAddBox(jhgm) failed.");

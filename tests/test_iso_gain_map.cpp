@@ -66,7 +66,9 @@ private slots:
 	{
 		QFETCH(GainMapParams, input);
 
-		const std::vector<uint8_t> blob = serializeIso214961(input);
+		const auto serialized = serializeIso214961(input);
+		QVERIFY2(serialized.has_value(), serialized ? "" : serialized.error().c_str());
+		const std::vector<uint8_t> & blob = *serialized;
 		QVERIFY(!blob.empty());
 
 		const auto parsed = parseIso214961(blob);
@@ -96,7 +98,7 @@ private slots:
 		GainMapParams gp;
 		gp.gainMapMax = {2.5f, 2.5f, 2.5f};
 		gp.hdrCapacityMax = 2.5f;
-		const std::vector<uint8_t> iso = serializeIso214961(gp);
+		const std::vector<uint8_t> iso = serializeIso214961(gp).value();
 		const std::vector<uint8_t> fakeCodestream = {0xFF, 0x0A, 0x11, 0x22, 0x33, 0x44};
 
 		const std::vector<uint8_t> box = serializeJhgmBox(iso, fakeCodestream);
@@ -121,7 +123,7 @@ private slots:
 		std::vector<uint8_t> primary = {0xFF, 0xD8, 0xFF, 0xD9};
 		std::vector<uint8_t> secondary = {0xFF, 0xD8, 0xFF, 0xD9};
 
-		injectJpegApp2Segment(secondary, buildJpegIsoApp2Payload(serializeIso214961(gp)));
+		injectJpegApp2Segment(secondary, buildJpegIsoApp2Payload(serializeIso214961(gp).value()));
 		const auto gmParams = parseJpegIsoApp2(secondary);
 		QVERIFY(gmParams.has_value());
 		QVERIFY(std::abs(gmParams->gainMapMax[0] - 2.0f) < 1e-4f);
