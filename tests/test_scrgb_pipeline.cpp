@@ -431,7 +431,7 @@ private slots:
 		QVERIFY2(m_tmpDir.isValid(), "Failed to create temporary directory for test patterns");
 		if (!m_renderer.initHeadless())
 		{
-			QSKIP("No Vulkan device (hardware or software/Lavapipe) available for headless scRGB tests");
+			CLONA_SKIP_WITHOUT_VULKAN("No Vulkan device (hardware or software/Lavapipe) available for headless scRGB tests");
 		}
 	}
 

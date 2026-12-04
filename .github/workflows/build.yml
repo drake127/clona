@@ -24,7 +24,7 @@ jobs:
             image: archlinux:latest
             install: |
               pacman -Syu --noconfirm --needed \
-                base-devel cmake ninja pkgconf git \
+                base-devel cmake ninja pkgconf git clang compiler-rt vulkan-swrast \
                 qt6-base qt6-svg wayland wayland-protocols \
                 vulkan-headers vulkan-icd-loader libplacebo exiv2 lcms2 \
                 libjpeg-turbo libpng libwebp libjxl libavif libheif
@@ -46,6 +46,7 @@ jobs:
             install: |
               dnf install -y --setopt=install_weak_deps=False \
                 gcc-c++ cmake ninja-build pkgconf-pkg-config git rpm-build \
+                clang compiler-rt mesa-vulkan-drivers \
                 qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtsvg-devel \
                 wayland-devel wayland-protocols-devel \
                 vulkan-headers vulkan-loader-devel libplacebo-devel exiv2-devel lcms2-devel \
@@ -67,6 +68,7 @@ jobs:
               apt-get update
               DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
                 build-essential cmake ninja-build pkg-config git ca-certificates debhelper \
+                clang libclang-rt-dev mesa-vulkan-drivers \
                 qt6-base-dev qt6-base-private-dev qt6-svg-dev \
                 libwayland-dev libwayland-bin wayland-protocols \
                 libvulkan-dev libplacebo-dev libexiv2-dev liblcms2-dev \
@@ -92,8 +94,7 @@ jobs:
 
       - name: Configure
         run: |
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
+          cmake --preset clang-asan -B build -G Ninja \
             -DCMAKE_INSTALL_PREFIX=/usr \
             -DCMAKE_CXX_FLAGS="-Werror"
 
@@ -111,7 +112,9 @@ jobs:
         run: cmake --build build --parallel
 
       - name: Test
-        run: QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+        env:
+          VK_LOADER_DRIVERS_SELECT: '*lvp*'
+        run: ctest --preset clang-asan --test-dir build
 
       - name: Verify install layout and CLI
         run: |

@@ -6,6 +6,8 @@
 #include <QFile>
 #include <QFloat16>
 #include <QString>
+#include <QtEnvironmentVariables>
+#include <QTest>
 
 #include <lcms2.h>
 
@@ -14,6 +16,15 @@
 #include <memory>
 #include <span>
 #include <vector>
+
+// Skips a test that needs a Vulkan device. With CLONA_TEST_REQUIRE_VULKAN=1 (CI)
+// it fails instead, so a missing ICD does not silently skip the whole suite.
+#define CLONA_SKIP_WITHOUT_VULKAN(message)                                                                             \
+	do                                                                                                                 \
+	{                                                                                                                  \
+		if (qEnvironmentVariableIntValue("CLONA_TEST_REQUIRE_VULKAN") != 0) QFAIL(message);                            \
+		QSKIP(message);                                                                                                \
+	} while (false)
 
 namespace clona::test_helpers
 {
