@@ -116,7 +116,7 @@ ExifSummary readExifMetadata(const QString & path)
 	}
 	catch (const Exiv2::Error &)
 	{
-		// Unsupported or corrupted metadata container — keep basic QFileInfo/QImageReader fields.
+		// Unsupported or corrupted metadata container — keep basic QFileInfo/ImageCodec fields.
 	}
 
 	if (out.colorSpace.isEmpty())

@@ -31,7 +31,7 @@ struct DecodedImage
 	float hdrPeakScale = 1.0f;                        ///< Peak luminance relative to SDR white (1.0 = SDR).
 };
 
-/// Stateless, thread-safe image decoder using Clona's native ImageCodec pipeline + lcms2 HDR reconstruction.
+/// Stateless, thread-safe image decoder using Clona's native ImageCodec pipeline.
 class ImageLoader
 {
 public:
@@ -39,7 +39,7 @@ public:
 
 	/// Decodes @p path (respecting EXIF orientation) into a GPU-uploadable ImageBuffer + raw ICC profile.
 	/// When @p maxDimension > 0, requests fast codec-level downscaling for Browse previews.
-	/// When @p applyUltraHdr is true (and @p maxDimension == 0), reconstructs linear FP16 HDR via lcms2.
+	/// When @p maxDimension == 0, also decodes any embedded Gain Map alongside the primary image.
 	[[nodiscard]] static std::expected<DecodedImage, std::string> loadForGpu(const QString & path, int maxDimension = 0,
 	                                                                         bool applyUltraHdr = false);
 };

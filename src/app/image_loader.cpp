@@ -10,7 +10,6 @@
 #include <QThreadPool>
 
 #include <algorithm>
-#include <cmath>
 #include <list>
 #include <mutex>
 #include <unordered_map>
@@ -100,7 +99,8 @@ struct ImageCache::Impl
 
 	void insertLocked(const CacheKey & key, const DecodedImage & img)
 	{
-		const size_t bytes = img.image.sizeInBytes();
+		size_t bytes = img.image.sizeInBytes();
+		if (img.gainMap) bytes += img.gainMap->image.sizeInBytes();
 		if (bytes > maxMemoryBytes) return;
 
 		if (auto it = index.find(key); it != index.end())
