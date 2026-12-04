@@ -239,6 +239,41 @@ void FormatCodec::writeExiv2MetadataToFile(const QString & path, const PreparedM
 	}
 }
 
+int FormatCodec::readExifOrientation(std::span<const uint8_t> exif)
+{
+	if (exif.size() >= 6 && std::memcmp(exif.data(), "Exif\0\0", 6) == 0) exif = exif.subspan(6);
+	if (exif.size() < 8) return 1;
+	const bool be = (exif[0] == 'M' && exif[1] == 'M');
+	const bool le = (exif[0] == 'I' && exif[1] == 'I');
+	if (!be && !le) return 1;
+	auto r16 = [&](size_t o) -> uint16_t
+	{
+		return be ? static_cast<uint16_t>((exif[o] << 8) | exif[o + 1])
+		          : static_cast<uint16_t>((exif[o + 1] << 8) | exif[o]);
+	};
+	auto r32 = [&](size_t o) -> uint32_t
+	{
+		return be ? ((uint32_t(exif[o]) << 24) | (uint32_t(exif[o + 1]) << 16) | (uint32_t(exif[o + 2]) << 8) |
+		             exif[o + 3])
+		          : ((uint32_t(exif[o + 3]) << 24) | (uint32_t(exif[o + 2]) << 16) | (uint32_t(exif[o + 1]) << 8) |
+		             exif[o]);
+	};
+	const uint32_t ifd0 = r32(4);
+	if (ifd0 > exif.size() - 2) return 1;
+	const uint16_t n = r16(ifd0);
+	for (uint16_t i = 0; i < n; ++i)
+	{
+		const size_t e = ifd0 + 2 + static_cast<size_t>(i) * 12;
+		if (e + 12 > exif.size()) break;
+		if (r16(e) == 0x0112)
+		{
+			const int val = static_cast<int>(r16(e + 8));
+			return (val >= 1 && val <= 8) ? val : 1;
+		}
+	}
+	return 1;
+}
+
 int FormatCodec::readJpegExifOrientationFast(std::span<const uint8_t> bytes)
 {
 	if (bytes.size() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) return 1;
@@ -259,41 +294,7 @@ int FormatCodec::readJpegExifOrientationFast(std::span<const uint8_t> bytes)
 		if (marker == 0xE1 && segLen >= 2 + 14)
 		{
 			const auto seg = bytes.subspan(pos + 2, segLen - 2);
-			if (seg.size() >= 14 && std::memcmp(seg.data(), "Exif\0\0", 6) == 0)
-			{
-				const auto tiff = seg.subspan(6);
-				const bool be = (tiff[0] == 'M' && tiff[1] == 'M');
-				const bool le = (tiff[0] == 'I' && tiff[1] == 'I');
-				if (!be && !le) return 1;
-				auto r16 = [&](size_t o) -> uint16_t
-				{
-					return be ? static_cast<uint16_t>((tiff[o] << 8) | tiff[o + 1])
-					          : static_cast<uint16_t>((tiff[o + 1] << 8) | tiff[o]);
-				};
-				auto r32 = [&](size_t o) -> uint32_t
-				{
-					return be ? ((uint32_t(tiff[o]) << 24) | (uint32_t(tiff[o + 1]) << 16) |
-					             (uint32_t(tiff[o + 2]) << 8) | tiff[o + 3])
-					          : ((uint32_t(tiff[o + 3]) << 24) | (uint32_t(tiff[o + 2]) << 16) |
-					             (uint32_t(tiff[o + 1]) << 8) | tiff[o]);
-				};
-				const uint32_t ifd0 = r32(4);
-				if (ifd0 <= tiff.size() - 2)
-				{
-					const uint16_t n = r16(ifd0);
-					for (uint16_t i = 0; i < n; ++i)
-					{
-						const size_t e = ifd0 + 2 + static_cast<size_t>(i) * 12;
-						if (e + 12 > tiff.size()) break;
-						if (r16(e) == 0x0112)
-						{
-							const int val = static_cast<int>(r16(e + 8));
-							return (val >= 1 && val <= 8) ? val : 1;
-						}
-					}
-				}
-				return 1;
-			}
+			if (seg.size() >= 14 && std::memcmp(seg.data(), "Exif\0\0", 6) == 0) return readExifOrientation(seg);
 		}
 		pos += segLen;
 	}

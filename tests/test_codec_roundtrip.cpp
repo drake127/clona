@@ -185,10 +185,8 @@ private slots:
 		QTest::addColumn<int>("format");
 		QTest::addColumn<int>("orientation");
 		const std::pair<const char *, ExportFormat> formats[] = {
-		    {"JPEG", ExportFormat::Jpeg},
-		    {"JXL", ExportFormat::Jxl},
-		    {"HEIC", ExportFormat::Heic},
-		    {"AVIF", ExportFormat::Avif},
+		    {"JPEG", ExportFormat::Jpeg}, {"JXL", ExportFormat::Jxl}, {"HEIC", ExportFormat::Heic},
+		    {"AVIF", ExportFormat::Avif}, {"PNG", ExportFormat::Png}, {"WebP", ExportFormat::Webp},
 		};
 		for (const auto & [name, fmt] : formats)
 		{

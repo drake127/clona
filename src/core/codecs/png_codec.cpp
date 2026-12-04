@@ -65,6 +65,15 @@ bool pngReadHeader(png_structp png, png_infop info, PngMemReader & reader, bool 
 	return true;
 }
 
+/// EXIF orientation from an 'eXIf' chunk read with the header (before the image data).
+Orientation pngOrientation(png_structp png, png_infop info) noexcept
+{
+	png_uint_32 size = 0;
+	png_bytep exif = nullptr;
+	if (png_get_eXIf_1(png, info, &size, &exif) == 0 || !exif) return Orientation::Normal;
+	return orientationFromExif(FormatCodec::readExifOrientation({exif, size})).value_or(Orientation::Normal);
+}
+
 /// Decodes all rows into caller-owned row pointers. Returns false on libpng error.
 bool pngReadPixels(png_structp png, png_bytepp rows) noexcept
 {
@@ -152,8 +161,10 @@ public:
 		png_set_read_fn(png, &reader, pngReadCallback);
 		png_read_info(png, info);
 
-		ImageProbeInfo out{static_cast<int>(png_get_image_width(png, info)),
-		                   static_cast<int>(png_get_image_height(png, info)), std::nullopt, "PNG"};
+		const ImageGeometry geometry{pngOrientation(png, info), std::nullopt};
+		const int w = static_cast<int>(png_get_image_width(png, info));
+		const int h = static_cast<int>(png_get_image_height(png, info));
+		ImageProbeInfo out{geometry.displayWidth(w, h), geometry.displayHeight(w, h), std::nullopt, "PNG"};
 		png_destroy_read_struct(&png, &info, nullptr);
 		return out;
 	}
@@ -175,6 +186,7 @@ public:
 		const int bitDepth = png_get_bit_depth(png, info);
 
 		ImageDocument doc;
+		doc.geometry.orientation = pngOrientation(png, info);
 		doc.primary.allocate(w, h, (bitDepth == 16) ? PixelFormat::Rgba16 : PixelFormat::Rgba8, hasAlpha);
 
 		std::vector<png_bytep> rows(static_cast<size_t>(h));

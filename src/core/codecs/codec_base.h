@@ -100,6 +100,9 @@ public:
 
 	/// Fast zero-Exiv2 EXIF Orientation (tag 0x0112) reader from JPEG APP1 segment.
 	[[nodiscard]] static int readJpegExifOrientationFast(std::span<const uint8_t> bytes);
+	/// EXIF Orientation (tag 0x0112) from TIFF-structured Exif data, optionally prefixed with "Exif\0\0"
+	/// (as some writers do in a WebP EXIF chunk). Returns 1 when there is none or it is invalid.
+	[[nodiscard]] static int readExifOrientation(std::span<const uint8_t> exif);
 
 	[[nodiscard]] static std::optional<GainMapParams> parseHdrgmXmp(const Exiv2::XmpData & xmp);
 	[[nodiscard]] static int64_t findGainMapLengthFromXmp(const Exiv2::XmpData & xmp);

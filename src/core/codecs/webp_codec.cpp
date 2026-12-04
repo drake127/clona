@@ -15,6 +15,18 @@ namespace clona::codecs
 namespace
 {
 
+/// EXIF orientation from the container's EXIF chunk, if any.
+Orientation webpOrientation(const WebPDemuxer * demux) noexcept
+{
+	WebPChunkIterator chunk{};
+	if (!WebPDemuxGetChunk(demux, "EXIF", 1, &chunk)) return Orientation::Normal;
+	const int value = (chunk.chunk.bytes && chunk.chunk.size > 0)
+	                      ? FormatCodec::readExifOrientation({chunk.chunk.bytes, chunk.chunk.size})
+	                      : 1;
+	WebPDemuxReleaseChunkIterator(&chunk);
+	return orientationFromExif(value).value_or(Orientation::Normal);
+}
+
 class WebpCodec final : public FormatCodec
 {
 public:
@@ -28,7 +40,11 @@ public:
 		{
 			return std::unexpected("Invalid WebP header.");
 		}
-		return ImageProbeInfo{feat.width, feat.height, std::nullopt, "WebP"};
+		const WebPData wdata{bytes.data(), bytes.size()};
+		std::unique_ptr<WebPDemuxer, decltype(&WebPDemuxDelete)> demux(WebPDemux(&wdata), WebPDemuxDelete);
+		const ImageGeometry geometry{demux ? webpOrientation(demux.get()) : Orientation::Normal, std::nullopt};
+		return ImageProbeInfo{geometry.displayWidth(feat.width, feat.height),
+		                      geometry.displayHeight(feat.width, feat.height), std::nullopt, "WebP"};
 	}
 
 	std::expected<ImageDocument, std::string> decode(std::span<const uint8_t> bytes, const QString & /*path*/,
@@ -59,6 +75,7 @@ public:
 			}
 			WebPDemuxReleaseChunkIterator(&chunk);
 		}
+		doc.geometry.orientation = webpOrientation(demux.get());
 		populateColorDescription(doc.color);
 
 		if (maxDimension > 0) doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
