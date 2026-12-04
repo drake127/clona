@@ -1,20 +1,26 @@
+#include "display_color_backend.h"
 #include "image_buffer.h"
 #include "image_codec.h"
 #include "test_helpers.h"
+#include "view_layout.h"
 #include "vulkan_renderer.h"
 
 #include <QByteArray>
+#include <QFile>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
 #include <avif/avif.h>
 #include <jxl/encode.h>
 #include <jxl/encode_cxx.h>
+#include <lcms2.h>
 #include <png.h>
 
 #include <csetjmp>
 #include <cstdio>
+#include <jpeglib.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -144,6 +150,40 @@ bool writeAvifCicp(const QString & path, int w, int h, int bitDepth, avifColorPr
 	const bool ok = (res == AVIF_RESULT_OK) && writeBytesFile(path, {outData.data, outData.size});
 	avifRWDataFree(&outData);
 	return ok;
+}
+
+bool writeJpegSolid(const QString & path, int w, int h, uint8_t r, uint8_t g, uint8_t b)
+{
+	FILE * fp = std::fopen(path.toStdString().c_str(), "wb");
+	if (!fp) return false;
+	jpeg_compress_struct cinfo{};
+	jpeg_error_mgr jerr{};
+	cinfo.err = jpeg_std_error(&jerr);
+	jpeg_create_compress(&cinfo);
+	jpeg_stdio_dest(&cinfo, fp);
+	cinfo.image_width = static_cast<JDIMENSION>(w);
+	cinfo.image_height = static_cast<JDIMENSION>(h);
+	cinfo.input_components = 3;
+	cinfo.in_color_space = JCS_RGB;
+	jpeg_set_defaults(&cinfo);
+	jpeg_set_quality(&cinfo, 100, TRUE);
+	jpeg_start_compress(&cinfo, TRUE);
+	std::vector<uint8_t> row(static_cast<size_t>(w) * 3);
+	for (int x = 0; x < w; ++x)
+	{
+		row[x * 3 + 0] = r;
+		row[x * 3 + 1] = g;
+		row[x * 3 + 2] = b;
+	}
+	for (int y = 0; y < h; ++y)
+	{
+		JSAMPROW ptr = row.data();
+		jpeg_write_scanlines(&cinfo, &ptr, 1);
+	}
+	jpeg_finish_compress(&cinfo);
+	jpeg_destroy_compress(&cinfo);
+	std::fclose(fp);
+	return true;
 }
 
 } // namespace
@@ -525,6 +565,107 @@ private slots:
 		const auto p3Red = readFp16Pixel(p3Direct, kPS + kPS / 2, kPS / 2);
 		QVERIFY2(p3Red[0] > 0.97f && p3Red[1] < 0.03f && p3Red[2] < 0.03f,
 		         "Display P3 pure red diverged in Display P3 Gamma 2.2 fallback");
+	}
+
+	/// Verifies Browse-mode maxDimension thumbnail downscaling preserves aspect ratio and color.
+	void testThumbnailDownscaleMaxDimension_data()
+	{
+		QTest::addColumn<QString>("format");
+		QTest::newRow("JPG") << QStringLiteral("jpg");
+		QTest::newRow("PNG") << QStringLiteral("png");
+		QTest::newRow("JXL") << QStringLiteral("jxl");
+	}
+
+	void testThumbnailDownscaleMaxDimension()
+	{
+		QFETCH(QString, format);
+
+		constexpr int kW = 256;
+		constexpr int kH = 128;
+		const QString path = m_tmpDir.filePath(QStringLiteral("thumb_%1.%2").arg(QTest::currentDataTag(), format));
+		if (format == QStringLiteral("jpg"))
+		{
+			QVERIFY(writeJpegSolid(path, kW, kH, 64, 192, 128));
+		}
+		else
+		{
+			std::vector<uint16_t> rgb16(static_cast<size_t>(kW) * kH * 3);
+			for (int i = 0; i < kW * kH; ++i)
+			{
+				rgb16[i * 3 + 0] = static_cast<uint16_t>(64 * 257);
+				rgb16[i * 3 + 1] = static_cast<uint16_t>(192 * 257);
+				rgb16[i * 3 + 2] = static_cast<uint16_t>(128 * 257);
+			}
+			if (format == QStringLiteral("png"))
+				QVERIFY(writePng16(path, kW, kH, rgb16));
+			else
+				QVERIFY(writeJxlUint16(path, kW, kH, 16, rgb16));
+		}
+
+		const auto docRes = ImageCodec::decode(path, 64, false);
+		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
+		QCOMPARE(docRes->primary.width, 64);
+		QCOMPARE(docRes->primary.height, 32);
+
+		const ImageBuffer rgba8 = docRes->primary.convertToRgba8();
+		const uint8_t * px = rgba8.constScanLine(16) + 32 * 4;
+		QVERIFY(std::abs(static_cast<int>(px[0]) - 64) <= 3);
+		QVERIFY(std::abs(static_cast<int>(px[1]) - 192) <= 3);
+		QVERIFY(std::abs(static_cast<int>(px[2]) - 128) <= 3);
+	}
+
+	/// Pure CPU unit tests for DisplayLuminance::headroomRatio() and ViewLayout::computeLayout().
+	void testDisplayLuminanceAndViewLayout()
+	{
+		// 1. DisplayLuminance headroom calculations
+		const DisplayLuminance sdr{0.0f, 203.0f, 203.0f};
+		QCOMPARE(sdr.headroomRatio(), 1.0f);
+
+		const DisplayLuminance hdr1000{0.0005f, 1000.0f, 203.0f};
+		QVERIFY(std::abs(hdr1000.headroomRatio() - (1000.0f / 203.0f)) < 1e-4f);
+
+		const DisplayLuminance invalidZero{0.0f, 0.0f, 0.0f};
+		QCOMPARE(invalidZero.headroomRatio(), 1.0f);
+
+		const DisplayLuminance inverted{0.0f, 80.0f, 200.0f};
+		QCOMPARE(inverted.headroomRatio(), 1.0f);
+
+		// 2. ViewLayout across Single, Filmstrip, and Browse modes at fractional HiDPI scales
+		for (const float dpr : {1.0f, 1.25f, 1.5f, 2.0f})
+		{
+			LayoutInput singleIn{};
+			singleIn.mode = ViewMode::Single;
+			singleIn.totalFiles = 10;
+			singleIn.activeIndex = 4;
+			singleIn.fbWidth = 2560;
+			singleIn.fbHeight = 1440;
+			singleIn.dpr = dpr;
+			const LayoutResult singleOut = computeLayout(singleIn);
+			QCOMPARE(singleOut.cells.size(), size_t{1});
+			QCOMPARE(singleOut.cells[0].fileIndex, 4);
+			QVERIFY(singleOut.cells[0].isActive);
+			QCOMPARE(singleOut.cells[0].rect.w, 2560.0f);
+			QCOMPARE(singleOut.cells[0].rect.h, 1440.0f);
+
+			LayoutInput stripIn = singleIn;
+			stripIn.mode = ViewMode::Filmstrip;
+			const LayoutResult stripOut = computeLayout(stripIn);
+			QCOMPARE(stripOut.cells.size(), size_t{3});
+			QCOMPARE(stripOut.cells[0].fileIndex, 3);
+			QCOMPARE(stripOut.cells[1].fileIndex, 4);
+			QCOMPARE(stripOut.cells[2].fileIndex, 5);
+			QVERIFY(stripOut.cells[1].isActive);
+
+			LayoutInput browseIn = singleIn;
+			browseIn.mode = ViewMode::Browse;
+			browseIn.totalFiles = 100;
+			browseIn.activeIndex = 50;
+			const LayoutResult browseOut = computeLayout(browseIn);
+			QVERIFY(browseOut.cols >= 1);
+			QVERIFY(browseOut.maxScrollY > 0.0f);
+			const float targetY = browseOut.targetScrollForIndex(50, 0.0f, browseIn.fbHeight);
+			QVERIFY(targetY >= 0.0f && targetY <= browseOut.maxScrollY);
+		}
 	}
 };
 
