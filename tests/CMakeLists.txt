@@ -62,3 +62,17 @@ target_link_libraries(test_display_fidelity PRIVATE
     PkgConfig::LIBAVIF
 )
 add_test(NAME display_fidelity COMMAND test_display_fidelity)
+
+add_executable(test_ultrahdr_display
+    test_ultrahdr_display.cpp
+)
+target_compile_options(test_ultrahdr_display PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>)
+target_link_libraries(test_ultrahdr_display PRIVATE
+    clona_core
+    Qt6::Test
+    PkgConfig::LCMS2
+    PkgConfig::LIBJXL
+    PkgConfig::LIBJPEG
+    PkgConfig::LIBAVIF
+)
+add_test(NAME ultrahdr_display COMMAND test_ultrahdr_display)
