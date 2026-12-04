@@ -69,6 +69,9 @@ add_library(clona_core STATIC
     src/core/image_buffer.h
     src/core/iso_gain_map.cpp
     src/core/iso_gain_map.h
+    src/core/image_codec.h
+    src/core/codecs/codec_base.cpp
+    src/core/codecs/codec_base.h
     src/core/wayland_cm.cpp
     src/core/wayland_cm.h
     src/core/display_color_backend.h
