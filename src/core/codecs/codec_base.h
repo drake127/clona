@@ -45,5 +45,6 @@ public:
 [[nodiscard]] const FormatCodec & jpegCodec();
 [[nodiscard]] const FormatCodec & pngCodec();
 [[nodiscard]] const FormatCodec & webpCodec();
+[[nodiscard]] const FormatCodec & svgCodec();
 
 } // namespace clona::codecs

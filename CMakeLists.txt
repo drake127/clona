@@ -78,6 +78,7 @@ add_library(clona_core STATIC
     src/core/codecs/jpeg_codec.cpp
     src/core/codecs/png_codec.cpp
     src/core/codecs/webp_codec.cpp
+    src/core/codecs/svg_codec.cpp
     src/core/wayland_cm.cpp
     src/core/wayland_cm.h
     src/core/display_color_backend.h
@@ -98,6 +99,7 @@ target_link_libraries(clona_core
         Qt6::Core
         Qt6::Gui
     PRIVATE
+        Qt6::Svg
         Vulkan::Vulkan
         PkgConfig::WAYLAND_CLIENT
         PkgConfig::PLACEBO
