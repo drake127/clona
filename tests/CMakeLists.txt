@@ -40,7 +40,10 @@ target_compile_options(test_display_viewing PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-W
 target_link_libraries(test_display_viewing PRIVATE
     clona_core
     Qt6::Test
+    PkgConfig::LCMS2
     PkgConfig::LIBJPEG
     PkgConfig::LIBPNG
+    PkgConfig::LIBAVIF
+    PkgConfig::LIBWEBP
 )
 add_test(NAME display_viewing COMMAND test_display_viewing)
