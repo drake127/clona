@@ -49,10 +49,11 @@ Clona decodes images with native libraries instead of Qt image plugins:
 | **WebP** | libwebp | |
 | **SVG / SVGZ** | Qt SVG | Small SVGs are rasterized at 256 px or more |
 
-Embedded ICC profiles and EXIF orientation are honored. Other formats (TIFF, EXR, BMP, …) are not supported.
+Embedded ICC profiles are honored, and so are orientation and crop: the EXIF Orientation (JPEG, PNG, WebP), the JPEG XL codestream orientation, and HEIF/AVIF `irot`, `imir`, and `clap`. Other formats (TIFF, EXR, BMP, …) are not supported.
 
 ### Pixel-Exact Rendering & HiDPI
 - **Separate UI and image scaling:** the Qt window (menus, docks, status bar) follows fractional HiDPI scaling, while the image canvas is a separate Wayland surface rendered at the **physical panel resolution**. `1:1` zoom (`1`) maps one image pixel to one physical display pixel.
+- **Orientation and crop on the GPU:** decoders keep the stored pixels and describe how to present them; `libplacebo` rotates, mirrors, and crops while rendering, for gain maps too.
 - **Linear-light GPU scaling with `libplacebo`:** **`ewa_lanczossharp`** upscaling (or **`nearest`** with `N` for pixel inspection) and switchable **`hermite` / `mitchell`** downscaling. Video-oriented processing (debanding, sigmoid upscaling, peak detection, frame mixing) is disabled for photographic fidelity.
 
 ### Color Pipeline
@@ -68,7 +69,8 @@ Embedded ICC profiles and EXIF orientation are honored. Other formats (TIFF, EXR
 - **Output space:** the half-float scRGB path is not selected on current Mesa drivers, so output is Display P3 (Gamma 2.2). On that path, HDR highlights are tone-mapped into the SDR range. The choice of output space is being reworked.
 - **Gain maps** are always applied at full strength; weighting by the display's HDR headroom is not implemented yet, so on SDR displays the tone-mapped HDR rendition is shown instead of the SDR base image. HEIF gain maps use fixed parameters because Apple's headroom metadata is not read yet.
 - **PQ / HLG images without an ICC profile** (AVIF, HEIF, JPEG XL) are displayed with an sRGB transfer curve and look washed out.
-- **Not yet handled:** AVIF `irot`/`imir` transforms, PNG `cICP`/`gAMA`/`cHRM` chunks and `eXIf` orientation, CMYK JPEGs.
+- **Not yet handled:** PNG `cICP`/`gAMA`/`cHRM` chunks, an `eXIf` chunk placed after the PNG image data, pixel aspect ratios other than 1:1 (`pasp`), and CMYK JPEGs.
+- **Export** writes only the cropped region, since most formats cannot store a crop; the orientation is kept as metadata.
 
 ---
 

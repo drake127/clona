@@ -27,6 +27,8 @@ release date.
   desaturation.
 - Packaging depends on libjpeg-turbo, libpng, libwebp, libjxl, libavif, libheif, and lcms2, and no
   longer recommends KImageFormats or Qt image format plugins.
+- Orientation and crop are applied on the GPU while rendering instead of by rotating the decoded
+  pixels on the CPU.
 - The desktop entry registers Clona only for the image types it can open.
 - The Gentoo ebuilds have a `test` USE flag and no longer build the tests otherwise.
 
@@ -39,6 +41,8 @@ release date.
 - Crafted or damaged files can no longer cause out-of-bounds reads in the JPEG MPF and EXIF
   parsers, misparse JPEG XL gain maps, overflow buffer sizes of very large images, or leak memory
   and skip cleanup when a JPEG or PNG is truncated.
+- AVIF images with a rotation, mirror, or crop (`irot`, `imir`, `clap`) and PNG and WebP images
+  with an EXIF orientation are shown upright.
 - Images too large to fit in memory fail to load with an error instead of crashing Clona.
 - Reading XMP metadata from several images at once no longer races inside Exiv2.
 - The live Gentoo ebuild (`clona-9999`) lists the native codec libraries it needs.
