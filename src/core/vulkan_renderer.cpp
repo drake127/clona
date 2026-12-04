@@ -208,6 +208,7 @@ bool surfaceSupportsPassThrough(VkPhysicalDevice physDevice, VkSurfaceKHR surfac
 pl_frame makeTileSrcFrame(const TileDraw & tile) noexcept
 {
 	pl_frame srcFrame{};
+	srcFrame.rotation = tile.clockwiseTurns;
 	srcFrame.num_planes = 1;
 	srcFrame.planes[0].texture = static_cast<pl_tex>(tile.texture->tex);
 	srcFrame.planes[0].components = 4;
@@ -387,6 +388,16 @@ struct VulkanRenderer::Impl
 		const float weight = 1.0f;
 		const float gmMono = (tile.gainMapTex->componentMap[1] < 0) ? 1.0f : 0.0f;
 
+		// The destination shows the source crop rotated by clockwiseTurns; map normalized destination
+		// coordinates back into normalized crop coordinates (a clockwise turn maps (u, v) to (1 - v, u)).
+		static constexpr float kUvRows[4][2][3] = {
+		    {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},
+		    {{0.0f, 1.0f, 0.0f}, {-1.0f, 0.0f, 1.0f}},
+		    {{-1.0f, 0.0f, 1.0f}, {0.0f, -1.0f, 1.0f}},
+		    {{0.0f, -1.0f, 1.0f}, {1.0f, 0.0f, 0.0f}},
+		};
+		const int turns = ((tile.clockwiseTurns % 4) + 4) % 4;
+
 		pl_shader_desc descs[2]{};
 		descs[0].desc.name = "u_base";
 		descs[0].desc.type = PL_DESC_SAMPLED_TEX;
@@ -400,7 +411,9 @@ struct VulkanRenderer::Impl
 		descs[1].binding.sample_mode = PL_TEX_SAMPLE_LINEAR;
 		descs[1].binding.address_mode = PL_TEX_ADDRESS_CLAMP;
 
-		const pl_shader_var vars[11] = {
+		const pl_shader_var vars[13] = {
+		    {.var = pl_var_vec3("u_uvU"), .data = kUvRows[turns][0], .dynamic = false},
+		    {.var = pl_var_vec3("u_uvV"), .data = kUvRows[turns][1], .dynamic = false},
 		    {.var = pl_var_vec2("u_srcSize"), .data = srcSize, .dynamic = false},
 		    {.var = pl_var_vec2("u_dstSize"), .data = dstSize, .dynamic = false},
 		    {.var = pl_var_vec2("u_baseTexSize"), .data = baseTexSize, .dynamic = false},
@@ -422,11 +435,12 @@ struct VulkanRenderer::Impl
 		cs.descriptors = descs;
 		cs.num_descriptors = 2;
 		cs.variables = vars;
-		cs.num_variables = 11;
+		cs.num_variables = 13;
 		cs.body = R"(
             vec4 base = texture(u_base, gl_FragCoord.xy / u_baseTexSize);
             vec2 t = gl_FragCoord.xy / u_dstSize;
-            vec2 s = mix(u_srcCrop.xy, u_srcCrop.zw, t);
+            vec2 uv = vec2(dot(u_uvU, vec3(t, 1.0)), dot(u_uvV, vec3(t, 1.0)));
+            vec2 s = mix(u_srcCrop.xy, u_srcCrop.zw, uv);
             vec2 gmUv = clamp(s / u_srcSize, 0.0, 1.0);
             vec4 gs = texture(u_gm, gmUv);
             vec3 gmVal = (u_gmMono > 0.5) ? vec3(gs.r) : gs.rgb;
@@ -878,8 +892,15 @@ bool VulkanRenderer::renderToScRgbFp16(const TileDraw & tile, ImageBuffer & outF
 
 	const int srcW = tile.texture->width;
 	const int srcH = tile.texture->height;
-	const int w = (dstW > 0) ? dstW : srcW;
-	const int h = (dstH > 0) ? dstH : srcH;
+	const bool hasCrop = tile.srcX0 != tile.srcX1 || tile.srcY0 != tile.srcY1;
+	const pl_rect2df crop = hasCrop ? pl_rect2df{tile.srcX0, tile.srcY0, tile.srcX1, tile.srcY1}
+	                                : pl_rect2df{0.0f, 0.0f, static_cast<float>(srcW), static_cast<float>(srcH)};
+	// 1:1 by default: the crop size, swapped when the crop is turned by an odd number of quarters.
+	const int cropW = static_cast<int>(std::lround(std::abs(crop.x1 - crop.x0)));
+	const int cropH = static_cast<int>(std::lround(std::abs(crop.y1 - crop.y0)));
+	const bool swapped = (tile.clockwiseTurns % 2) != 0;
+	const int w = (dstW > 0) ? dstW : (swapped ? cropH : cropW);
+	const int h = (dstH > 0) ? dstH : (swapped ? cropW : cropH);
 	if (srcW <= 0 || srcH <= 0 || w <= 0 || h <= 0) return false;
 
 	pl_gpu gpu = m_impl->vk->gpu;
@@ -897,7 +918,7 @@ bool VulkanRenderer::renderToScRgbFp16(const TileDraw & tile, ImageBuffer & outF
 	if (!dstTex) return false;
 
 	pl_frame srcFrame = makeTileSrcFrame(tile);
-	srcFrame.crop = {0.0f, 0.0f, static_cast<float>(srcW), static_cast<float>(srcH)};
+	srcFrame.crop = crop;
 
 	const bool isScRgb = (targetSpace == SurfaceColorSpace::ScRgbLinear);
 	pl_frame dstFrame{};
@@ -925,7 +946,7 @@ bool VulkanRenderer::renderToScRgbFp16(const TileDraw & tile, ImageBuffer & outF
 	pl_render_params params = makeStillRenderParams(downscaler, gamutOverlay);
 	params.upscaler = tile.nearestUpscale ? &pl_filter_nearest : &pl_filter_ewa_lanczossharp;
 
-	const float srcCrop[4] = {0.0f, 0.0f, static_cast<float>(srcW), static_cast<float>(srcH)};
+	const float srcCrop[4] = {crop.x0, crop.y0, crop.x1, crop.y1};
 	bool rendered = false;
 	if (!m_impl->renderGainMapPasses(tile, srcFrame, dstFrame, params, w, h, static_cast<float>(w),
 	                                 static_cast<float>(h), srcCrop, dstFrame.repr.alpha, &rendered))

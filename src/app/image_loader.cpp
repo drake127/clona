@@ -56,13 +56,8 @@ std::expected<DecodedImage, std::string> ImageLoader::loadForGpu(const QString &
 		icc = QByteArray(reinterpret_cast<const char *>(doc.color.iccProfile.data()),
 		                 static_cast<qsizetype>(doc.color.iccProfile.size()));
 	}
-	return DecodedImage{std::move(doc.primary),
-	                    std::move(doc.gainMap),
-	                    std::move(icc),
-	                    std::move(csName),
-	                    doc.color.isLinear,
-	                    doc.color.primaries,
-	                    1.0f};
+	return DecodedImage{std::move(doc.primary), std::move(doc.gainMap), std::move(icc), std::move(csName),
+	                    doc.color.isLinear,     doc.color.primaries,    1.0f,           doc.geometry};
 }
 
 // -----------------------------------------------------------------------------

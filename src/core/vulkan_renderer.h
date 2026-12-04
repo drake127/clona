@@ -42,7 +42,10 @@ struct TileDraw
 	bool srcIsLinear = false;
 	ColorPrimaries srcPrimaries = ColorPrimaries::Bt709;
 	float hdrPeakScale = 1.0f; ///< Peak luminance relative to SDR white (1.0 = SDR, >1.0 = HDR).
-	float srcX0 = 0.0f, srcY0 = 0.0f, srcX1 = 0.0f, srcY1 = 0.0f; ///< Subpixel crop in source image pixels.
+	/// Subpixel crop in stored image pixels (x0 > x1 mirrors), rotated by @c clockwiseTurns onto the dst rect.
+	/// All zero means the whole texture.
+	float srcX0 = 0.0f, srcY0 = 0.0f, srcX1 = 0.0f, srcY1 = 0.0f;
+	int clockwiseTurns = 0;
 	float dstX0 = 0.0f, dstY0 = 0.0f, dstX1 = 0.0f, dstY1 = 0.0f; ///< Clipped rect in top-left physical pixels.
 	bool nearestUpscale = false;
 	bool isActiveTile = false;

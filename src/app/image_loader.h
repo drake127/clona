@@ -29,6 +29,7 @@ struct DecodedImage
 	bool isLinear = false;              ///< True when pixels are in linear light.
 	ColorPrimaries primaries = ColorPrimaries::Bt709; ///< Primaries hint when @c iccProfile is empty.
 	float hdrPeakScale = 1.0f;                        ///< Peak luminance relative to SDR white (1.0 = SDR).
+	ImageGeometry geometry; ///< How @c image (and the gain map) is cropped and oriented for display.
 };
 
 /// Stateless, thread-safe image decoder using Clona's native ImageCodec pipeline.

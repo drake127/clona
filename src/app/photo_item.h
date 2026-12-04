@@ -26,8 +26,11 @@ struct PhotoItem
 	bool isLinear = false;
 	ColorPrimaries primaries = ColorPrimaries::Bt709;
 	float hdrPeakScale = 1.0f;
-	int imgWidth = 0;
-	int imgHeight = 0;
+	int imgWidth = 0;  ///< Width as displayed (after crop and orientation).
+	int imgHeight = 0; ///< Height as displayed (after crop and orientation).
+	int storedWidth = 0;
+	int storedHeight = 0;
+	ImageGeometry geometry;
 	ImageBuffer pendingImage;   ///< Cleared immediately once uploaded to Vulkan VRAM.
 	ImageBuffer pendingGainMap; ///< Optional tiny 8-bit Gain Map uploaded to VRAM.
 	std::optional<GainMapParams> gainMapParams;
@@ -46,8 +49,11 @@ struct PhotoItem
 		isLinear = decoded.isLinear;
 		primaries = decoded.primaries;
 		hdrPeakScale = decoded.hdrPeakScale;
-		imgWidth = decoded.image.width;
-		imgHeight = decoded.image.height;
+		storedWidth = decoded.image.width;
+		storedHeight = decoded.image.height;
+		geometry = decoded.geometry;
+		imgWidth = geometry.displayWidth(storedWidth, storedHeight);
+		imgHeight = geometry.displayHeight(storedWidth, storedHeight);
 		pendingImage = decoded.image;
 		if (decoded.gainMap && !decoded.gainMap->image.isEmpty())
 		{
@@ -125,6 +131,9 @@ struct PhotoItem
 		if (clipX1 <= clipX0 || clipY1 <= clipY0) return std::nullopt;
 
 		const bool useGm = applyGainMap && gainMapParams.has_value() && static_cast<bool>(gainMapTex);
+		const RectF visible{((clipX0 - dx0) / drawW) * w, ((clipY0 - dy0) / drawH) * h, ((clipX1 - dx0) / drawW) * w,
+		                    ((clipY1 - dy0) / drawH) * h};
+		const StoredSampling stored = mapDisplayRectToStored(geometry, storedWidth, storedHeight, visible);
 		return TileDraw{
 		    .texture = &gpuTex,
 		    .gainMapTex = useGm ? &gainMapTex : nullptr,
@@ -134,10 +143,11 @@ struct PhotoItem
 		    .srcIsLinear = isLinear,
 		    .srcPrimaries = primaries,
 		    .hdrPeakScale = hdrPeakScale,
-		    .srcX0 = ((clipX0 - dx0) / drawW) * w,
-		    .srcY0 = ((clipY0 - dy0) / drawH) * h,
-		    .srcX1 = ((clipX1 - dx0) / drawW) * w,
-		    .srcY1 = ((clipY1 - dy0) / drawH) * h,
+		    .srcX0 = stored.crop.x0,
+		    .srcY0 = stored.crop.y0,
+		    .srcX1 = stored.crop.x1,
+		    .srcY1 = stored.crop.y1,
+		    .clockwiseTurns = stored.clockwiseTurns,
 		    .dstX0 = clipX0,
 		    .dstY0 = clipY0,
 		    .dstX1 = clipX1,
