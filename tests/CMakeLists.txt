@@ -56,5 +56,8 @@ target_link_libraries(test_display_fidelity PRIVATE
     clona_core
     Qt6::Test
     PkgConfig::LCMS2
+    PkgConfig::LIBJXL
+    PkgConfig::LIBPNG
+    PkgConfig::LIBAVIF
 )
 add_test(NAME display_fidelity COMMAND test_display_fidelity)
