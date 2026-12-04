@@ -42,10 +42,10 @@ Clona decodes images with native libraries instead of Qt image plugins:
 | Format | Library | Notes |
 |---|---|---|
 | **JPEG** | libjpeg-turbo | Ultra HDR / ISO 21496-1 gain maps (XMP `hdrgm`, MPF secondary image) |
-| **JPEG XL** | libjxl | HDR and wide gamut; `jhgm` gain maps |
-| **AVIF** | libavif | 8/10/12-bit, CICP or ICC colorimetry; `tmap` gain maps |
-| **HEIC / HEIF** | libheif | 8/10/12-bit, CICP or ICC colorimetry; Apple HDR gain maps (approximate, see below) |
-| **PNG** | libpng | 8/16-bit, ICC |
+| **JPEG XL** | libjxl | HDR (PQ, HLG, linear) and wide gamut from the encoded color description; `jhgm` gain maps |
+| **AVIF** | libavif | 8/10/12-bit, CICP (including PQ and HLG) or ICC colorimetry, `clli`; `tmap` gain maps |
+| **HEIC / HEIF** | libheif | 8/10/12-bit, CICP (including PQ and HLG) or ICC colorimetry, `clli` and `mdcv`; Apple HDR gain maps (approximate, see below) |
+| **PNG** | libpng | 8/16-bit, ICC (`cICP`, `gAMA`, `cHRM` not yet, see below) |
 | **WebP** | libwebp | |
 | **SVG / SVGZ** | Qt SVG | Small SVGs are rasterized at 256 px or more |
 
@@ -57,19 +57,20 @@ Embedded ICC profiles are honored, and so are orientation and crop: the EXIF Ori
 - **Linear-light GPU scaling with `libplacebo`:** **`ewa_lanczossharp`** upscaling (or **`nearest`** with `N` for pixel inspection) and switchable **`hermite` / `mitchell`** downscaling. Video-oriented processing (debanding, sigmoid upscaling, peak detection, frame mixing) is disabled for photographic fidelity.
 
 ### Color Pipeline
-- **GPU color management:** 8-bit, 16-bit, half-float, and float images (with alpha) are uploaded to the GPU as-is. Embedded ICC v2/v4 profiles are handed to `libplacebo`, which converts them through a 3D LUT built with `lcms2` and cached at `~/.cache/clona/placebo.cache`. Gamut conversion is colorimetric (clipping), never perceptually compressed.
+- **GPU color management:** 8-bit, 16-bit, half-float, and float images (with alpha) are uploaded to the GPU as-is. Embedded ICC v2/v4 profiles are handed to `libplacebo`, which converts them through a 3D LUT built with `lcms2` and cached at `~/.cache/clona/placebo.cache`. Images without an ICC profile are described by their CICP code points or JPEG XL color encoding instead. Gamut conversion is colorimetric (clipping), never perceptually compressed.
+- **HDR images** (PQ, HLG, linear) are tone-mapped by `libplacebo` from the peak luminance in their metadata (content light level, mastering display, JPEG XL intensity target) to the display's. Where Clona has to guess a value the file does not give, it logs an error.
 - **Color-managed output:** Clona requests a 16-bit Vulkan swapchain and tags the surface with `wp_color_management_v1` (`Relative Colorimetric` intent):
   - **Display P3 (Gamma 2.2)** on integer swapchains — what current Mesa drivers (e.g. RADV) select. The status bar shows `16-bit Vulkan Display P3`.
   - **Linear scRGB** (`sRGB primaries + ext_linear`) on half-float swapchains, carrying wide gamut and HDR (`> 1.0`) as unbounded values. The status bar shows `16-bit FP Vulkan scRGB (SDR)` or `(HDR X.X×)`.
-- **Gain map HDR on the GPU:** ISO 21496-1 gain maps from JPEG, JPEG XL, AVIF, and HEIF are applied on the GPU to reconstruct the HDR rendition. `H` toggles it instantly, without decoding the image again.
-- **Live compositor feedback:** Clona follows `preferred_changed` events to pick up the display's luminance and HDR headroom when HDR is toggled, SDR brightness changes, or the window moves to another monitor. Content brighter than the display can show is tone-mapped by `libplacebo`.
+- **Gain map HDR on the GPU:** ISO 21496-1 gain maps from JPEG, JPEG XL, AVIF, and HEIF are applied on the GPU, weighted by the display's HDR headroom as ISO 21496-1 specifies: an SDR display shows the SDR image, an HDR display the rendition for its headroom, up to the image's own. `H` toggles it instantly, without decoding the image again.
+- **Live compositor feedback:** Clona follows `preferred_changed` events to pick up the display's luminance and HDR headroom when HDR is toggled, SDR brightness changes, or the window moves to another monitor.
 - **Gamut & HDR overlay (`G`):** dims in-sRGB pixels to grayscale and highlights colors outside sRGB in **magenta** and HDR values above `1.0` in **amber**.
 
 ### Known Limitations
-- **Output space:** the half-float scRGB path is not selected on current Mesa drivers, so output is Display P3 (Gamma 2.2). On that path, HDR highlights are tone-mapped into the SDR range. The choice of output space is being reworked.
-- **Gain maps** are always applied at full strength; weighting by the display's HDR headroom is not implemented yet, so on SDR displays the tone-mapped HDR rendition is shown instead of the SDR base image. HEIF gain maps use fixed parameters because Apple's headroom metadata is not read yet.
-- **PQ / HLG images without an ICC profile** (AVIF, HEIF, JPEG XL) are displayed with an sRGB transfer curve and look washed out.
-- **Not yet handled:** PNG `cICP`/`gAMA`/`cHRM` chunks, an `eXIf` chunk placed after the PNG image data, pixel aspect ratios other than 1:1 (`pasp`), and CMYK JPEGs.
+- **Output space:** the half-float scRGB path is not selected on current Mesa drivers, so output is Display P3 (Gamma 2.2), an SDR color space: gain map images show their SDR rendition and other HDR images are tone-mapped into the SDR range. The choice of output space is being reworked.
+- **Gain maps:** HEIF gain maps use fixed parameters because Apple's headroom metadata is not read yet, and the color space the gain map metadata names for applying it is not used; for ICC-profiled images its primaries are estimated. Clona logs both as errors.
+- **HDR without peak luminance metadata:** PQ images are tone-mapped as if they reached 10000 nits, and linear floating-point images (JPEG XL) are clipped at the display's peak. Clona logs an error. A JPEG XL HDR color description that only an ICC profile can express (custom primaries) is shown as SDR and reported.
+- **Not yet handled:** PNG `cICP`/`gAMA`/`cHRM` chunks (shown as sRGB and reported), pixel aspect ratios other than 1:1 (`pasp`), CMYK JPEGs, and Adobe RGB JPEGs from cameras that mark it only in EXIF (`InteropIndex` `R03`) without an ICC profile, which are shown as sRGB without a report.
 - **Export** writes only the cropped region, since most formats cannot store a crop; the orientation is kept as metadata.
 
 ---
