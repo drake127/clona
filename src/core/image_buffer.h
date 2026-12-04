@@ -6,7 +6,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
+#include <new>
 #include <optional>
 #include <span>
 #include <string>
@@ -43,7 +45,7 @@ struct ImageBuffer
 	int height = 0;
 	PixelFormat format = PixelFormat::Rgba8;
 	bool hasAlpha = false;
-	int strideBytes = 0;
+	size_t strideBytes = 0;
 	size_t byteCount = 0;
 	std::shared_ptr<uint8_t[]> data;
 
@@ -97,15 +99,21 @@ struct ImageBuffer
 	[[nodiscard]] uint8_t * rawData() noexcept { return data.get(); }
 	[[nodiscard]] const uint8_t * rawData() const noexcept { return data.get(); }
 
+	/// Allocates an uninitialized @p w x @p h buffer (non-positive dimensions yield an empty buffer).
+	/// Throws std::bad_alloc on OOM, or std::bad_array_new_length when the size is not representable.
 	void allocate(int w, int h, PixelFormat fmt, bool alpha = false)
 	{
+		const size_t stride = (w > 0) ? static_cast<size_t>(w) * static_cast<size_t>(bytesPerPixel(fmt)) : 0;
+		const size_t rows = (h > 0) ? static_cast<size_t>(h) : 0;
+		if (rows != 0 && stride > std::numeric_limits<size_t>::max() / rows) throw std::bad_array_new_length();
+		const size_t bytes = stride * rows;
+		data = (bytes > 0) ? std::make_shared_for_overwrite<uint8_t[]>(bytes) : nullptr;
 		width = w;
 		height = h;
 		format = fmt;
 		hasAlpha = alpha && (fmt != PixelFormat::Gray8);
-		strideBytes = w * bytesPerPixel(fmt);
-		byteCount = static_cast<size_t>(strideBytes) * static_cast<size_t>(h);
-		data = (byteCount > 0) ? std::make_shared_for_overwrite<uint8_t[]>(byteCount) : nullptr;
+		strideBytes = stride;
+		byteCount = bytes;
 	}
 
 	/// Ensures unique ownership before mutating pixels in-place (copy-on-write).

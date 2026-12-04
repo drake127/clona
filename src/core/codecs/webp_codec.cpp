@@ -45,7 +45,7 @@ public:
 		ImageDocument doc;
 		doc.primary.allocate(w, h, PixelFormat::Rgba8, (flags & ALPHA_FLAG) != 0);
 		if (!WebPDecodeRGBAInto(bytes.data(), bytes.size(), doc.primary.rawData(), doc.primary.sizeInBytes(),
-		                        doc.primary.strideBytes))
+		                        static_cast<int>(doc.primary.strideBytes)))
 		{
 			return std::unexpected("WebPDecodeRGBAInto failed.");
 		}
@@ -75,12 +75,14 @@ public:
 
 		if (settings.webpLossless)
 		{
-			webpSize = WebPEncodeLosslessRGBA(src.rawData(), src.width, src.height, src.strideBytes, &webpOut);
+			webpSize = WebPEncodeLosslessRGBA(src.rawData(), src.width, src.height, static_cast<int>(src.strideBytes),
+			                                  &webpOut);
 		}
 		else
 		{
 			const float q = static_cast<float>(std::clamp(settings.webpQuality, 1, 100));
-			webpSize = WebPEncodeRGBA(src.rawData(), src.width, src.height, src.strideBytes, q, &webpOut);
+			webpSize =
+			    WebPEncodeRGBA(src.rawData(), src.width, src.height, static_cast<int>(src.strideBytes), q, &webpOut);
 		}
 		if (!webpOut || webpSize == 0) return std::unexpected("WebPEncode failed.");
 

@@ -629,7 +629,7 @@ bool VulkanRenderer::uploadTexture(const ImageBuffer & img, GpuTexture & inOut)
 	pl_plane_data data{};
 	data.width = img.width;
 	data.height = img.height;
-	data.row_stride = static_cast<size_t>(img.strideBytes);
+	data.row_stride = img.strideBytes;
 	data.pixels = img.rawData();
 
 	int bits = 8;
@@ -906,7 +906,7 @@ bool VulkanRenderer::renderToScRgbFp16(const TileDraw & tile, ImageBuffer & outF
 		outFp16.allocate(w, h, PixelFormat::Rgba16F, tile.texture->hasAlpha);
 		pl_tex_transfer_params xfer{};
 		xfer.tex = dstTex;
-		xfer.row_pitch = static_cast<size_t>(outFp16.strideBytes);
+		xfer.row_pitch = outFp16.strideBytes;
 		xfer.ptr = outFp16.rawData();
 		downloaded = pl_tex_download(gpu, &xfer);
 	}

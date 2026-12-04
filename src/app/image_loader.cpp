@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <list>
 #include <mutex>
+#include <new>
 #include <unordered_map>
 #include <vector>
 
@@ -179,7 +180,16 @@ void ImageCache::requestAsync(const QString & path, int maxDimension, int priori
 	auto * task = QRunnable::create(
 	    [impl, key]
 	    {
-		    auto result = ImageLoader::loadForGpu(key.path, key.maxDim);
+		    // Decoding allocates buffers sized by untrusted input; an OOM fails this image only.
+		    std::expected<DecodedImage, std::string> result = std::unexpected(std::string{});
+		    try
+		    {
+			    result = ImageLoader::loadForGpu(key.path, key.maxDim);
+		    }
+		    catch (const std::bad_alloc &)
+		    {
+			    result = std::unexpected(std::string("Out of memory while decoding."));
+		    }
 		    std::vector<Callback> callbacks;
 		    {
 			    std::scoped_lock lock(impl->mutex);

@@ -94,7 +94,7 @@ private slots:
 		QCOMPARE(a.bits(), 16);
 		QCOMPARE(a.bpp(), 8);
 		QVERIFY(a.isFloat());
-		QCOMPARE(a.strideBytes, 32);
+		QCOMPARE(a.strideBytes, size_t{32});
 		QCOMPARE(a.sizeInBytes(), size_t{96});
 
 		a.scanLine(0)[0] = 42;

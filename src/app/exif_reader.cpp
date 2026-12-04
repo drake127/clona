@@ -6,6 +6,7 @@
 
 #include <exiv2/exiv2.hpp>
 
+#include <new>
 #include <string>
 
 namespace clona
@@ -45,14 +46,22 @@ ExifSummary readExifMetadata(const QString & path)
 
 	// Fast header-only probe via native ImageCodec (no pixel decode).
 	std::optional<GainMapParams> probedGm;
-	if (auto probe = ImageCodec::probe(path))
+	try
 	{
-		if (probe->width > 0 && probe->height > 0)
+		if (auto probe = ImageCodec::probe(path))
 		{
-			const double mp = (static_cast<double>(probe->width) * probe->height) / 1'000'000.0;
-			out.dimensions = QStringLiteral("%1 × %2 (%3 MP)").arg(probe->width).arg(probe->height).arg(mp, 0, 'f', 1);
+			if (probe->width > 0 && probe->height > 0)
+			{
+				const double mp = (static_cast<double>(probe->width) * probe->height) / 1'000'000.0;
+				out.dimensions =
+				    QStringLiteral("%1 × %2 (%3 MP)").arg(probe->width).arg(probe->height).arg(mp, 0, 'f', 1);
+			}
+			probedGm = probe->gainMap;
 		}
-		probedGm = probe->gainMap;
+	}
+	catch (const std::bad_alloc &)
+	{
+		// Probe reads the whole file; without enough memory keep the remaining best-effort fields.
 	}
 
 	try
@@ -117,6 +126,10 @@ ExifSummary readExifMetadata(const QString & path)
 	catch (const Exiv2::Error &)
 	{
 		// Unsupported or corrupted metadata container — keep basic QFileInfo/ImageCodec fields.
+	}
+	catch (const std::bad_alloc &)
+	{
+		// Metadata too large to load — keep the fields gathered so far.
 	}
 
 	if (out.colorSpace.isEmpty())
