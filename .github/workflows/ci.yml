@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Check C++ formatting
-        run: clang-format --dry-run --Werror src/core/*.cpp src/core/*.h src/core/codecs/*.cpp src/core/codecs/*.h src/app/*.cpp src/app/*.h
+        run: clang-format --dry-run --Werror src/core/*.cpp src/core/*.h src/core/codecs/*.cpp src/core/codecs/*.h src/app/*.cpp src/app/*.h tests/*.cpp tests/*.h
 
   build:
     uses: ./.github/workflows/build.yml
