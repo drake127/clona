@@ -24,7 +24,7 @@ jobs:
             image: archlinux:latest
             install: |
               pacman -Syu --noconfirm --needed \
-                base-devel cmake ninja pkgconf git clang compiler-rt vulkan-swrast \
+                base-devel cmake ninja pkgconf git clang compiler-rt llvm vulkan-swrast \
                 qt6-base qt6-svg wayland wayland-protocols \
                 vulkan-headers vulkan-icd-loader libplacebo exiv2 lcms2 \
                 libjpeg-turbo libpng libwebp libjxl libavif libheif
@@ -46,7 +46,7 @@ jobs:
             install: |
               dnf install -y --setopt=install_weak_deps=False \
                 gcc-c++ cmake ninja-build pkgconf-pkg-config git rpm-build \
-                clang compiler-rt mesa-vulkan-drivers \
+                clang compiler-rt llvm mesa-vulkan-drivers \
                 qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtsvg-devel \
                 wayland-devel wayland-protocols-devel \
                 vulkan-headers vulkan-loader-devel libplacebo-devel exiv2-devel lcms2-devel \
@@ -68,7 +68,7 @@ jobs:
               apt-get update
               DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
                 build-essential cmake ninja-build pkg-config git ca-certificates debhelper \
-                clang libclang-rt-dev mesa-vulkan-drivers \
+                clang libclang-rt-dev llvm mesa-vulkan-drivers \
                 qt6-base-dev qt6-base-private-dev qt6-svg-dev \
                 libwayland-dev libwayland-bin wayland-protocols \
                 libvulkan-dev libplacebo-dev libexiv2-dev liblcms2-dev \
