@@ -1,7 +1,8 @@
 #pragma once
 
+#include "image_buffer.h"
+
 #include <QByteArray>
-#include <QImage>
 #include <QString>
 #include <QStringList>
 
@@ -17,27 +18,28 @@
 namespace clona
 {
 
-/// Decoded image kept in a zero-copy GPU-uploadable pixel format alongside its raw source ICC profile.
+/// Decoded image kept in a native GPU-uploadable ImageBuffer alongside its raw source ICC profile.
 /// Color conversion into the FP16 linear scRGB swapchain is performed on the GPU by libplacebo.
 struct DecodedImage
 {
-	QImage image;                      ///< Native GPU-uploadable format (or linear FP16 when Ultra HDR applied).
-	QByteArray iccProfile;             ///< Embedded ICC profile bytes (empty -> use color space flags below).
-	QString sourceColorSpace;          ///< Human-readable name of the input color space for status display.
-	bool isLinear = false;             ///< True when pixels are already in linear light (e.g. reconstructed Ultra HDR).
-	bool isDisplayP3Primaries = false; ///< Primaries hint when @c isLinear is true and @c iccProfile is empty.
-	float hdrPeakScale = 1.0f;         ///< Peak luminance relative to SDR white (1.0 = SDR, e.g. 2.0 = +1 EV HDR).
+	ImageBuffer image;                  ///< Native GPU-uploadable primary SDR/HDR buffer.
+	std::optional<GainMapData> gainMap; ///< Optional Gain Map uploaded to GPU for real-time HDR shader.
+	QByteArray iccProfile;              ///< Embedded ICC profile bytes (empty -> use primaries/linear).
+	QString sourceColorSpace;           ///< Human-readable name of the input color space for status display.
+	bool isLinear = false;              ///< True when pixels are in linear light.
+	ColorPrimaries primaries = ColorPrimaries::Bt709; ///< Primaries hint when @c iccProfile is empty.
+	float hdrPeakScale = 1.0f;                        ///< Peak luminance relative to SDR white (1.0 = SDR).
 };
 
-/// Stateless, thread-safe image decoder preparing GPU-ready buffers (with optional Ultra HDR FP16 reconstruction).
+/// Stateless, thread-safe image decoder using Clona's native ImageCodec pipeline + lcms2 HDR reconstruction.
 class ImageLoader
 {
 public:
-	ImageLoader();
+	ImageLoader() = default;
 
-	/// Decodes @p path (respecting EXIF orientation) into a GPU-uploadable QImage + raw ICC profile.
+	/// Decodes @p path (respecting EXIF orientation) into a GPU-uploadable ImageBuffer + raw ICC profile.
 	/// When @p maxDimension > 0, requests fast codec-level downscaling for Browse previews.
-	/// When @p applyUltraHdr is true (and @p maxDimension == 0), reconstructs linear FP16 HDR via UltraHdrParser.
+	/// When @p applyUltraHdr is true (and @p maxDimension == 0), reconstructs linear FP16 HDR via lcms2.
 	[[nodiscard]] static std::expected<DecodedImage, std::string> loadForGpu(const QString & path, int maxDimension = 0,
 	                                                                         bool applyUltraHdr = false);
 };
@@ -77,7 +79,7 @@ private:
 /// Expands CLI file/directory arguments into a deduplicated, naturally sorted image list + initial index.
 [[nodiscard]] std::pair<std::vector<QString>, int> buildFileList(const QStringList & args);
 
-/// Builds a QFileDialog filter string dynamically from QImageReader::supportedImageFormats().
+/// Builds a QFileDialog filter string from Clona's native ImageCodec registry.
 [[nodiscard]] QString imageFileDialogFilter();
 
 } // namespace clona

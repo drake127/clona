@@ -1,10 +1,10 @@
 #pragma once
 
 #include "display_color_backend.h"
+#include "image_buffer.h"
 #include "types.h"
 
 #include <QByteArray>
-#include <QImage>
 
 #include <cstdint>
 #include <functional>
@@ -38,7 +38,7 @@ struct TileDraw
 	const QByteArray * iccProfile = nullptr;
 	uint64_t iccSignature = 0;
 	bool srcIsLinear = false;
-	bool srcIsDisplayP3 = false;
+	ColorPrimaries srcPrimaries = ColorPrimaries::Bt709;
 	float hdrPeakScale = 1.0f; ///< Peak luminance relative to SDR white (1.0 = SDR, >1.0 = HDR).
 	float srcX0 = 0.0f, srcY0 = 0.0f, srcX1 = 0.0f, srcY1 = 0.0f; ///< Subpixel crop in source image pixels.
 	float dstX0 = 0.0f, dstY0 = 0.0f, dstX1 = 0.0f, dstY1 = 0.0f; ///< Clipped rect in top-left physical pixels.
@@ -87,8 +87,8 @@ public:
 	/// Computes a fast 64-bit signature for an ICC profile (used by libplacebo to cache GPU 3D LUTs).
 	[[nodiscard]] static uint64_t computeIccSignature(const QByteArray & icc) noexcept;
 
-	/// Uploads a GPU-normalized QImage directly into a Vulkan texture (reusing @p inOut if compatible).
-	bool uploadTexture(const QImage & img, GpuTexture & inOut);
+	/// Uploads a native ImageBuffer directly into a Vulkan texture (reusing @p inOut if compatible).
+	bool uploadTexture(const ImageBuffer & img, GpuTexture & inOut);
 
 	/// Destroys a previously uploaded GPU texture and resets @p tex.
 	void destroyTexture(GpuTexture & tex) noexcept;

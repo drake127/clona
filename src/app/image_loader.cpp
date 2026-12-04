@@ -1,11 +1,9 @@
 #include "image_loader.h"
-#include "ultrahdr_parser.h"
+#include "image_codec.h"
 
 #include <QCollator>
-#include <QColorSpace>
 #include <QDir>
 #include <QFileInfo>
-#include <QImageReader>
 #include <QRunnable>
 #include <QSet>
 #include <QThread>
@@ -13,7 +11,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <iterator>
 #include <list>
 #include <mutex>
 #include <unordered_map>
@@ -25,41 +22,12 @@ namespace clona
 namespace
 {
 
-/// Converts only exotic formats (indexed, grayscale, premultiplied, 24-bit RGB) to a 4-channel
-/// GPU-uploadable format; keeps RGB32/ARGB32/RGBA8888/RGBA64/FP16/FP32 completely zero-copy.
-QImage normalizeForGpuUpload(const QImage & raw)
-{
-	switch (raw.format())
-	{
-	case QImage::Format_RGB32:
-	case QImage::Format_ARGB32:
-	case QImage::Format_RGBA8888:
-	case QImage::Format_RGBX8888:
-	case QImage::Format_RGBA64:
-	case QImage::Format_RGBX64:
-	case QImage::Format_RGBA16FPx4:
-	case QImage::Format_RGBX16FPx4:
-	case QImage::Format_RGBA32FPx4:
-	case QImage::Format_RGBX32FPx4:
-		return raw; // Zero-copy fast path!
-	case QImage::Format_RGBA16FPx4_Premultiplied:
-		return raw.convertToFormat(QImage::Format_RGBA16FPx4);
-	case QImage::Format_RGBA32FPx4_Premultiplied:
-		return raw.convertToFormat(QImage::Format_RGBA32FPx4);
-	case QImage::Format_RGBA64_Premultiplied:
-	case QImage::Format_Grayscale16:
-		return raw.convertToFormat(QImage::Format_RGBA64);
-	default:
-		return raw.convertToFormat(QImage::Format_RGBA8888);
-	}
-}
-
 QSet<QString> supportedExtensions()
 {
 	QSet<QString> exts;
-	for (const QByteArray & fmt : QImageReader::supportedImageFormats())
+	for (const QString & ext : ImageCodec::supportedReadExtensions())
 	{
-		exts.insert(QString::fromLatin1(fmt).toLower());
+		exts.insert(ext);
 	}
 	return exts;
 }
@@ -67,77 +35,35 @@ QSet<QString> supportedExtensions()
 } // namespace
 
 // -----------------------------------------------------------------------------
-// ImageLoader — stateless, thread-safe zero-copy decode for GPU color pipeline
+// ImageLoader — stateless, thread-safe native decode for GPU color pipeline
 // -----------------------------------------------------------------------------
 
-ImageLoader::ImageLoader()
-{
-	// Disable Qt's 256 MB allocation cap so high-megapixel 16-bit/FP images load cleanly.
-	QImageReader::setAllocationLimit(0);
-}
-
 std::expected<DecodedImage, std::string> ImageLoader::loadForGpu(const QString & path, int maxDimension,
-                                                                 bool applyUltraHdr)
+                                                                 bool /*applyUltraHdr*/)
 {
-	QImageReader reader(path);
-	reader.setAutoTransform(true); // Apply EXIF orientation on decode.
+	// Always decode embedded Gain Map alongside full-res views so GPU shader can toggle HDR in <1 ms
+	// with zero CPU FP16 reconstruction or re-decoding.
+	const bool wantGainMap = (maxDimension == 0);
+	auto docRes = ImageCodec::decode(path, maxDimension, wantGainMap);
+	if (!docRes) return std::unexpected(docRes.error());
 
-	const QByteArray fmt = reader.format().toLower();
-	const bool isSvg = (fmt == "svg" || fmt == "svgz");
-	if (const QSize orig = reader.size(); orig.isValid())
-	{
-		const int longest = std::max(orig.width(), orig.height());
-		if (maxDimension > 0 && longest > maxDimension)
-		{
-			reader.setScaledSize(orig.scaled(maxDimension, maxDimension, Qt::KeepAspectRatio));
-		}
-		else if (isSvg)
-		{
-			constexpr int kMinSvgSize = 256;
-			const int target = (maxDimension > 0) ? std::min(maxDimension, kMinSvgSize) : kMinSvgSize;
-			if (longest < target)
-			{
-				reader.setScaledSize(orig.scaled(target, target, Qt::KeepAspectRatio));
-			}
-		}
-	}
+	ImageDocument & doc = *docRes;
+	QString csName = QString::fromStdString(doc.color.description);
+	if (csName.isEmpty()) csName = QStringLiteral("sRGB (assumed)");
 
-	const QImage raw = reader.read();
-	if (raw.isNull())
-	{
-		return std::unexpected(reader.errorString().toStdString());
-	}
-
-	QString csName = isSvg ? QStringLiteral("sRGB (SVG)") : QStringLiteral("sRGB (assumed)");
 	QByteArray icc;
-	bool isP3 = false;
-	if (const QColorSpace cs = raw.colorSpace(); cs.isValid())
+	if (!doc.color.iccProfile.empty())
 	{
-		if (!cs.description().isEmpty())
-		{
-			csName = cs.description();
-		}
-		icc = cs.iccProfile();
-		isP3 = (cs.primaries() == QColorSpace::Primaries::DciP3D65) ||
-		       csName.contains(QStringLiteral("P3"), Qt::CaseInsensitive);
+		icc = QByteArray(reinterpret_cast<const char *>(doc.color.iccProfile.data()),
+		                 static_cast<qsizetype>(doc.color.iccProfile.size()));
 	}
-
-	// Reconstruct unbounded linear FP16 HDR when Ultra HDR Gain Map is enabled on full-res views.
-	if (applyUltraHdr && maxDimension == 0)
-	{
-		if (auto uhdr = UltraHdrParser::loadGainMap(path))
-		{
-			QImage hdrFp16 = UltraHdrParser::reconstructHdrFp16(raw, *uhdr, uhdr->params.hdrCapacityMax);
-			if (!hdrFp16.isNull())
-			{
-				const float peakScale = std::exp2(std::max(uhdr->params.hdrCapacityMax, 0.0f));
-				csName = QStringLiteral("%1 + %2").arg(csName, uhdr->params.description());
-				return DecodedImage{std::move(hdrFp16), {}, std::move(csName), /*isLinear=*/true, isP3, peakScale};
-			}
-		}
-	}
-
-	return DecodedImage{normalizeForGpuUpload(raw), std::move(icc), std::move(csName), false, isP3, 1.0f};
+	return DecodedImage{std::move(doc.primary),
+	                    std::move(doc.gainMap),
+	                    std::move(icc),
+	                    std::move(csName),
+	                    doc.color.isLinear,
+	                    doc.color.primaries,
+	                    1.0f};
 }
 
 // -----------------------------------------------------------------------------
@@ -168,14 +94,13 @@ struct ImageCache::Impl
 
 	explicit Impl(size_t maxBytes) : maxMemoryBytes(maxBytes)
 	{
-		// Run up to half the CPU threads (min 2, max 6) for parallel libjpeg/libjxl/libpng decoding.
 		const int maxWorkers = std::clamp(QThread::idealThreadCount() / 2, 2, 6);
 		pool.setMaxThreadCount(maxWorkers);
 	}
 
 	void insertLocked(const CacheKey & key, const DecodedImage & img)
 	{
-		const size_t bytes = static_cast<size_t>(img.image.sizeInBytes());
+		const size_t bytes = img.image.sizeInBytes();
 		if (bytes > maxMemoryBytes) return;
 
 		if (auto it = index.find(key); it != index.end())
@@ -204,10 +129,7 @@ struct ImageCache::Impl
 	QThreadPool pool;
 };
 
-ImageCache::ImageCache(size_t maxMemoryBytes) : m_impl(std::make_unique<Impl>(maxMemoryBytes))
-{
-	ImageLoader(); // Ensure QImageReader allocation limit is disabled before any worker starts.
-}
+ImageCache::ImageCache(size_t maxMemoryBytes) : m_impl(std::make_unique<Impl>(maxMemoryBytes)) {}
 
 ImageCache::~ImageCache()
 {
@@ -222,7 +144,6 @@ std::optional<DecodedImage> ImageCache::get(const QString & path, int maxDimensi
 	std::scoped_lock lock(m_impl->mutex);
 	auto it = m_impl->index.find(key);
 	if (it == m_impl->index.end()) return std::nullopt;
-	// Move to front (most recently used).
 	m_impl->lru.splice(m_impl->lru.begin(), m_impl->lru, it->second);
 	return it->second->img;
 }
@@ -251,7 +172,6 @@ void ImageCache::requestAsync(const QString & path, int maxDimension, bool apply
 		}
 	}
 
-	// Invoke immediate cache-hit callback outside the mutex to prevent re-entrant deadlocks.
 	if (immediateHit)
 	{
 		if (onReady) onReady(path, maxDimension, applyUltraHdr, std::move(*immediateHit));
@@ -332,7 +252,6 @@ std::pair<std::vector<QString>, int> buildFileList(const QStringList & args)
 
 	auto collectDir = [&](const QDir & dir)
 	{
-		// Pre-extract (fileName, absPath) once to avoid repeated QFileInfo allocations during sort.
 		std::vector<std::pair<QString, QString>> entries;
 		for (const QFileInfo & fi : dir.entryInfoList(QDir::Files | QDir::Readable, QDir::NoSort))
 		{
@@ -351,58 +270,52 @@ std::pair<std::vector<QString>, int> buildFileList(const QStringList & args)
 		}
 	};
 
-	// Single file argument opens its entire parent directory and positions the cursor on that file.
 	if (args.size() == 1)
 	{
 		const QFileInfo fi(args.first());
+		if (fi.isFile())
+		{
+			const QString target = fi.absoluteFilePath();
+			collectDir(fi.dir());
+			if (!seen.contains(target))
+			{
+				addFile(target);
+			}
+			for (size_t i = 0; i < files.size(); ++i)
+			{
+				if (files[i] == target)
+				{
+					startIndex = static_cast<int>(i);
+					break;
+				}
+			}
+			return {std::move(files), startIndex};
+		}
 		if (fi.isDir())
 		{
 			collectDir(QDir(fi.absoluteFilePath()));
-		}
-		else if (fi.exists())
-		{
-			const QString target = fi.absoluteFilePath();
-			collectDir(fi.absoluteDir());
-			if (auto it = std::ranges::find(files, target); it != files.end())
-			{
-				startIndex = static_cast<int>(std::distance(files.begin(), it));
-			}
-			else
-			{
-				addFile(target);
-				startIndex = static_cast<int>(files.size()) - 1;
-			}
-		}
-	}
-	else
-	{
-		for (const QString & arg : args)
-		{
-			const QFileInfo fi(arg);
-			if (fi.isDir())
-			{
-				collectDir(QDir(fi.absoluteFilePath()));
-			}
-			else if (fi.exists())
-			{
-				addFile(fi.absoluteFilePath());
-			}
+			return {std::move(files), 0};
 		}
 	}
 
+	for (const QString & arg : args)
+	{
+		const QFileInfo fi(arg);
+		if (fi.isFile())
+		{
+			addFile(fi.absoluteFilePath());
+		}
+		else if (fi.isDir())
+		{
+			collectDir(QDir(fi.absoluteFilePath()));
+		}
+	}
 	return {std::move(files), startIndex};
 }
 
 QString imageFileDialogFilter()
 {
-	QStringList patterns;
-	for (const QByteArray & fmt : QImageReader::supportedImageFormats())
-	{
-		patterns.push_back(QStringLiteral("*.%1").arg(QString::fromLatin1(fmt).toLower()));
-	}
-	patterns.removeDuplicates();
-	patterns.sort();
-	return QStringLiteral("Images (%1);;All Files (*)").arg(patterns.join(QLatin1Char(' ')));
+	return ImageCodec::openFileDialogFilter();
 }
 
 } // namespace clona

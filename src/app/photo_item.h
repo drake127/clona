@@ -1,11 +1,11 @@
 #pragma once
 
+#include "image_buffer.h"
 #include "image_loader.h"
 #include "view_layout.h"
 #include "vulkan_renderer.h"
 
 #include <QByteArray>
-#include <QImage>
 #include <QString>
 #include <QVector2D>
 
@@ -25,11 +25,11 @@ struct PhotoItem
 	int maxDimBucket = 0; ///< 0 = full resolution, >0 = preview resolution bucket.
 	bool ultraHdrApplied = false;
 	bool isLinear = false;
-	bool isDisplayP3 = false;
+	ColorPrimaries primaries = ColorPrimaries::Bt709;
 	float hdrPeakScale = 1.0f;
 	int imgWidth = 0;
 	int imgHeight = 0;
-	QImage pendingImage; ///< Cleared immediately once uploaded to Vulkan VRAM.
+	ImageBuffer pendingImage; ///< Cleared immediately once uploaded to Vulkan VRAM.
 	QByteArray iccProfile;
 	uint64_t iccSignature = 0;
 	QString sourceCS;
@@ -41,10 +41,10 @@ struct PhotoItem
 	{
 		loading = false;
 		isLinear = decoded.isLinear;
-		isDisplayP3 = decoded.isDisplayP3Primaries;
+		primaries = decoded.primaries;
 		hdrPeakScale = decoded.hdrPeakScale;
-		imgWidth = decoded.image.width();
-		imgHeight = decoded.image.height();
+		imgWidth = decoded.image.width;
+		imgHeight = decoded.image.height;
 		pendingImage = decoded.image;
 		iccProfile = decoded.iccProfile;
 		iccSignature = VulkanRenderer::computeIccSignature(iccProfile);
@@ -104,7 +104,7 @@ struct PhotoItem
 		    .iccProfile = &iccProfile,
 		    .iccSignature = iccSignature,
 		    .srcIsLinear = isLinear,
-		    .srcIsDisplayP3 = isDisplayP3,
+		    .srcPrimaries = primaries,
 		    .hdrPeakScale = hdrPeakScale,
 		    .srcX0 = ((clipX0 - dx0) / drawW) * w,
 		    .srcY0 = ((clipY0 - dy0) / drawH) * h,

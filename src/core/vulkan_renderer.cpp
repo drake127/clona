@@ -15,6 +15,7 @@
 #include <libplacebo/vulkan.h>
 #include <vulkan/vulkan.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <print>
@@ -112,6 +113,83 @@ constexpr pl_hook kUniversalGamutHook{
     .hook = &universalGamutOverlayHook,
     .signature = 0x434C4F4E41474D54ULL, // "CLONAGMT"
 };
+
+/// Builds still-photo render params shared by live swapchain rendering and offscreen tests.
+/// Avoids video-centric presets (sigmoid, deband, temporal peak detect, frame mixer) that corrupt
+/// wide-gamut negative scRGB coordinates, HDR peaks > 1.0, or exact linear pixel values.
+/// Uses colorimetric gamut mapping (pl_gamut_map_clip) so libplacebo's perceptual 3D-LUT gamut
+/// mapper does not desaturate ICC-profiled sRGB / P3 / AdobeRGB / BT.2020 primaries on either
+/// unbounded FP16 linear scRGB or fallback Display P3 Gamma 2.2 targets.
+pl_render_params makeStillRenderParams(Downscaler downscaler, bool gamutOverlay) noexcept
+{
+	static const pl_color_map_params kStillColorMapParams = []()
+	{
+		pl_color_map_params p = pl_color_map_default_params;
+		p.gamut_mapping = &pl_gamut_map_clip;
+		return p;
+	}();
+
+	pl_render_params params = pl_render_default_params;
+	params.frame_mixer = nullptr;
+	params.sigmoid_params = nullptr;
+	params.deband_params = nullptr;
+	params.peak_detect_params = nullptr;
+	params.color_map_params = &kStillColorMapParams;
+	params.downscaler = (downscaler == Downscaler::Hermite) ? &pl_filter_hermite : &pl_filter_mitchell;
+	params.background = PL_CLEAR_COLOR;
+	params.border = PL_CLEAR_SKIP;
+	static constexpr const pl_hook * kGamutHooks[] = {&kUniversalGamutHook};
+	if (gamutOverlay)
+	{
+		params.hooks = kGamutHooks;
+		params.num_hooks = 1;
+	}
+	return params;
+}
+
+/// Configures source frame colorimetry (embedded ICC profile, linear primaries + HDR peak, or SDR primaries).
+void configureTileSrcColor(pl_frame & srcFrame, const TileDraw & tile) noexcept
+{
+	if (tile.iccProfile && !tile.iccProfile->isEmpty())
+	{
+		srcFrame.color = pl_color_space_srgb;
+		srcFrame.profile.data = tile.iccProfile->constData();
+		srcFrame.profile.len = static_cast<size_t>(tile.iccProfile->size());
+		srcFrame.profile.signature = tile.iccSignature;
+	}
+	else if (tile.srcIsLinear)
+	{
+		switch (tile.srcPrimaries)
+		{
+		case ColorPrimaries::DisplayP3:
+			srcFrame.color.primaries = PL_COLOR_PRIM_DISPLAY_P3;
+			break;
+		case ColorPrimaries::Bt2020:
+			srcFrame.color.primaries = PL_COLOR_PRIM_BT_2020;
+			break;
+		case ColorPrimaries::Bt709:
+		case ColorPrimaries::Unknown:
+		default:
+			srcFrame.color.primaries = PL_COLOR_PRIM_BT_709;
+			break;
+		}
+		srcFrame.color.transfer = PL_COLOR_TRC_LINEAR;
+		if (tile.hdrPeakScale > 1.01f)
+		{
+			// Report true HDR signal peak so libplacebo tone-maps smoothly to SDR displays
+			// and passes full dynamic range through on HDR displays.
+			srcFrame.color.hdr.max_luma = PL_COLOR_SDR_WHITE * tile.hdrPeakScale;
+		}
+	}
+	else
+	{
+		srcFrame.color = pl_color_space_srgb;
+		if (tile.srcPrimaries == ColorPrimaries::DisplayP3)
+			srcFrame.color.primaries = PL_COLOR_PRIM_DISPLAY_P3;
+		else if (tile.srcPrimaries == ColorPrimaries::Bt2020)
+			srcFrame.color.primaries = PL_COLOR_PRIM_BT_2020;
+	}
+}
 
 } // namespace
 
@@ -318,93 +396,56 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 	return true;
 }
 
-bool VulkanRenderer::uploadTexture(const QImage & img, GpuTexture & inOut)
+bool VulkanRenderer::uploadTexture(const ImageBuffer & img, GpuTexture & inOut)
 {
-	if (!m_impl->vk || img.isNull()) return false;
+	if (!m_impl->vk || img.isEmpty()) return false;
 
 	pl_plane_data data{};
-	data.width = img.width();
-	data.height = img.height();
-	data.row_stride = static_cast<size_t>(img.bytesPerLine());
-	data.pixels = img.constBits();
+	data.width = img.width;
+	data.height = img.height;
+	data.row_stride = static_cast<size_t>(img.strideBytes);
+	data.pixels = img.rawData();
 
 	int bits = 8;
-	bool bgr = false;
-	bool hasAlpha = false;
-	switch (img.format())
+	int numComp = 4;
+	switch (img.format)
 	{
-	case QImage::Format_RGB32:
+	case PixelFormat::Gray8:
+		data.type = PL_FMT_UNORM;
+		data.pixel_stride = 1;
+		bits = 8;
+		numComp = 1;
+		break;
+	case PixelFormat::Rgba8:
 		data.type = PL_FMT_UNORM;
 		data.pixel_stride = 4;
 		bits = 8;
-		bgr = true;
-		hasAlpha = false;
 		break;
-	case QImage::Format_ARGB32:
-		data.type = PL_FMT_UNORM;
-		data.pixel_stride = 4;
-		bits = 8;
-		bgr = true;
-		hasAlpha = true;
-		break;
-	case QImage::Format_RGBX8888:
-		data.type = PL_FMT_UNORM;
-		data.pixel_stride = 4;
-		bits = 8;
-		hasAlpha = false;
-		break;
-	case QImage::Format_RGBA8888:
-		data.type = PL_FMT_UNORM;
-		data.pixel_stride = 4;
-		bits = 8;
-		hasAlpha = true;
-		break;
-	case QImage::Format_RGBX64:
+	case PixelFormat::Rgba16:
 		data.type = PL_FMT_UNORM;
 		data.pixel_stride = 8;
 		bits = 16;
-		hasAlpha = false;
 		break;
-	case QImage::Format_RGBA64:
-		data.type = PL_FMT_UNORM;
-		data.pixel_stride = 8;
-		bits = 16;
-		hasAlpha = true;
-		break;
-	case QImage::Format_RGBX16FPx4:
+	case PixelFormat::Rgba16F:
 		data.type = PL_FMT_FLOAT;
 		data.pixel_stride = 8;
 		bits = 16;
-		hasAlpha = false;
 		break;
-	case QImage::Format_RGBA16FPx4:
-		data.type = PL_FMT_FLOAT;
-		data.pixel_stride = 8;
-		bits = 16;
-		hasAlpha = true;
-		break;
-	case QImage::Format_RGBX32FPx4:
+	case PixelFormat::Rgba32F:
 		data.type = PL_FMT_FLOAT;
 		data.pixel_stride = 16;
 		bits = 32;
-		hasAlpha = false;
-		break;
-	case QImage::Format_RGBA32FPx4:
-		data.type = PL_FMT_FLOAT;
-		data.pixel_stride = 16;
-		bits = 32;
-		hasAlpha = true;
 		break;
 	default:
-		std::println(stderr, "clona: unsupported QImage format {}", static_cast<int>(img.format()));
+		std::println(stderr, "clona: unsupported ImageBuffer format {}", static_cast<int>(img.format));
 		return false;
 	}
 
-	data.component_size[0] = data.component_size[1] = data.component_size[2] = data.component_size[3] = bits;
-	data.component_map[0] = bgr ? 2 : 0;
-	data.component_map[1] = 1;
-	data.component_map[2] = bgr ? 0 : 2;
-	data.component_map[3] = 3;
+	for (int c = 0; c < 4; ++c)
+	{
+		data.component_size[c] = (c < numComp) ? bits : 0;
+		data.component_map[c] = (c < numComp) ? c : -1;
+	}
 
 	pl_tex tex = static_cast<pl_tex>(inOut.tex);
 	pl_plane plane{};
@@ -415,10 +456,10 @@ bool VulkanRenderer::uploadTexture(const QImage & img, GpuTexture & inOut)
 	}
 
 	inOut.tex = const_cast<void *>(static_cast<const void *>(tex));
-	inOut.width = img.width();
-	inOut.height = img.height();
+	inOut.width = img.width;
+	inOut.height = img.height;
 	inOut.srcBits = bits;
-	inOut.hasAlpha = hasAlpha;
+	inOut.hasAlpha = img.hasAlpha;
 	for (int c = 0; c < 4; ++c)
 		inOut.componentMap[c] = plane.component_mapping[c];
 	return true;
@@ -438,7 +479,7 @@ bool VulkanRenderer::renderFrame(int reqW, int reqH, Downscaler downscaler, bool
                                  const HighlightRect & highlight, std::span<const TileDraw> tiles,
                                  FrameMetrics & outMetrics)
 {
-	if (!m_impl->renderer) return false;
+	if (!m_impl->renderer || !m_impl->swapchain) return false;
 
 	if (reqW != m_impl->lastReqW || reqH != m_impl->lastReqH || pl_vulkan_swapchain_suboptimal(m_impl->swapchain))
 	{
@@ -526,32 +567,7 @@ bool VulkanRenderer::renderFrame(int reqW, int reqH, Downscaler downscaler, bool
 		pl_render_image(m_impl->renderer, &bgSrc, &dstFrame, &bgParams);
 	}
 
-	// Build still-photo render params explicitly — avoid video-centric presets like
-	// pl_render_high_quality_params which enable features harmful to color-accurate photography:
-	// - sigmoid_params = nullptr: sigmoidization clamps values to [0, 1], clipping negative
-	//   wide-gamut scRGB coordinates (Display P3 / AdobeRGB) and HDR peaks > 1.0.
-	// - deband_params = nullptr: video debanding injects synthetic grain (grain=6.0), altering
-	//   pixel values and pushing 1.0 sRGB channels > 1.003 (false HDR speckles in Gamut Overlay).
-	// - peak_detect_params = nullptr: temporal HDR peak detection averages across frames with
-	//   1-frame lag, bleeding brightness between photos and Browse Grid tiles; we pass exact
-	//   static HDR peak metadata from Ultra HDR XMP instead.
-	// - frame_mixer = nullptr: no temporal video frame interpolation on still images.
-	// - color_map_params = &pl_color_map_default_params: avoids HQ contrast_recovery halos.
-	pl_render_params baseParams = pl_render_default_params;
-	baseParams.frame_mixer = nullptr;
-	baseParams.sigmoid_params = nullptr;
-	baseParams.deband_params = nullptr;
-	baseParams.peak_detect_params = nullptr;
-	baseParams.color_map_params = &pl_color_map_default_params;
-	baseParams.downscaler = (downscaler == Downscaler::Hermite) ? &pl_filter_hermite : &pl_filter_mitchell;
-	baseParams.background = PL_CLEAR_COLOR;
-	baseParams.border = PL_CLEAR_SKIP;
-	static constexpr const pl_hook * kGamutHooks[] = {&kUniversalGamutHook};
-	if (gamutOverlay)
-	{
-		baseParams.hooks = kGamutHooks;
-		baseParams.num_hooks = 1;
-	}
+	const pl_render_params baseParams = makeStillRenderParams(downscaler, gamutOverlay);
 
 	for (const TileDraw & tile : tiles)
 	{
@@ -575,28 +591,7 @@ bool VulkanRenderer::renderFrame(int reqW, int reqH, Downscaler downscaler, bool
 		srcFrame.repr.alpha = tile.texture->hasAlpha ? PL_ALPHA_INDEPENDENT : PL_ALPHA_NONE;
 		srcFrame.repr.bits.sample_depth = tile.texture->srcBits;
 		srcFrame.repr.bits.color_depth = tile.texture->srcBits;
-		if (tile.iccProfile && !tile.iccProfile->isEmpty())
-		{
-			srcFrame.color = pl_color_space_srgb;
-			srcFrame.profile.data = tile.iccProfile->constData();
-			srcFrame.profile.len = static_cast<size_t>(tile.iccProfile->size());
-			srcFrame.profile.signature = tile.iccSignature;
-		}
-		else if (tile.srcIsLinear)
-		{
-			srcFrame.color.primaries = tile.srcIsDisplayP3 ? PL_COLOR_PRIM_DISPLAY_P3 : PL_COLOR_PRIM_BT_709;
-			srcFrame.color.transfer = PL_COLOR_TRC_LINEAR;
-			if (tile.hdrPeakScale > 1.01f)
-			{
-				// Report true HDR signal peak so libplacebo tone-maps smoothly to SDR displays
-				// and passes full dynamic range through on HDR displays.
-				srcFrame.color.hdr.max_luma = PL_COLOR_SDR_WHITE * tile.hdrPeakScale;
-			}
-		}
-		else
-		{
-			srcFrame.color = pl_color_space_srgb;
-		}
+		configureTileSrcColor(srcFrame, tile);
 		srcFrame.crop = {tile.srcX0, tile.srcY0, tile.srcX1, tile.srcY1};
 
 		dstFrame.crop = swFrame.flipped ? pl_rect2df{tile.dstX0, totalH - tile.dstY0, tile.dstX1, totalH - tile.dstY1}

@@ -412,7 +412,7 @@ void Canvas::renderFrame()
 		if (it == m_items.end()) continue;
 		PhotoItem & item = it->second;
 
-		if (item.texDirty && !item.pendingImage.isNull())
+		if (item.texDirty && !item.pendingImage.isEmpty())
 		{
 			if (m_renderer.uploadTexture(item.pendingImage, item.gpuTex))
 			{
