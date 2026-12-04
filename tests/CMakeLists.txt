@@ -57,6 +57,7 @@ target_link_libraries(test_display_fidelity PRIVATE
     Qt6::Test
     PkgConfig::LCMS2
     PkgConfig::LIBJXL
+    PkgConfig::LIBJPEG
     PkgConfig::LIBPNG
     PkgConfig::LIBAVIF
 )
