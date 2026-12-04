@@ -45,6 +45,8 @@ release date.
 - Images too large to fit in memory fail to load with an error instead of crashing Clona.
 - Reading XMP metadata from several images at once no longer races inside Exiv2.
 - Quitting Clona while the EXIF panel is still reading a file can no longer crash it.
+- Setting up color management no longer handles Qt's pending window events in the middle of drawing the
+  first frame, which could redraw recursively and hang when the window's scale or screen changed at that moment.
 - Clona starts on systems whose only Vulkan driver is a software one, such as Mesa's lavapipe,
   instead of failing to create a Vulkan device.
 - The live Gentoo ebuild (`clona-9999`) lists the native codec libraries it needs.

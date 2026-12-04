@@ -42,7 +42,10 @@ bool isSupported(uint32_t mask, uint32_t value) noexcept
 
 struct WaylandColorManager::Impl
 {
-	UniqueWaylandPtr<wl_registry, wl_registry_destroy> registry;
+	// Private event queue for the handshake, so that roundtrips dispatch only our objects and never Qt's events
+	// (which Qt delivers synchronously, e.g. expose, and would re-enter the renderer). Declared first: it must
+	// outlive every proxy assigned to it.
+	UniqueWaylandPtr<wl_event_queue, wl_event_queue_destroy> queue;
 	UniqueWaylandPtr<wp_color_manager_v1, wp_color_manager_v1_destroy> manager;
 	UniqueWaylandPtr<wp_color_management_surface_v1, wp_color_management_surface_v1_destroy> cmSurface;
 	UniqueWaylandPtr<wp_color_management_surface_feedback_v1, wp_color_management_surface_feedback_v1_destroy>
@@ -174,7 +177,14 @@ struct WaylandColorManager::Impl
 
 		// Fetch initial display luminance synchronously before the first frame is presented.
 		startPreferredLuminanceQuery(/*notify=*/false);
-		wl_display_roundtrip(display);
+		wl_display_roundtrip_queue(display, queue.get());
+
+		// Later preferred_changed events go to the default queue, where Qt dispatches them on the GUI thread
+		// (queries started from them inherit it). Events already queued stay on our queue, so dispatch them.
+		wl_proxy_set_queue(reinterpret_cast<wl_proxy *>(cmFeedback.get()), nullptr);
+		if (pendingPref) wl_proxy_set_queue(reinterpret_cast<wl_proxy *>(pendingPref.get()), nullptr);
+		if (pendingInfo) wl_proxy_set_queue(reinterpret_cast<wl_proxy *>(pendingInfo.get()), nullptr);
+		wl_display_dispatch_queue_pending(display, queue.get());
 	}
 
 	/// Step 1: Enumerate Wayland globals via wl_registry and bind wp_color_manager_v1.
@@ -194,7 +204,17 @@ struct WaylandColorManager::Impl
 		    .done = [](void *, wp_color_manager_v1 *) {},
 		};
 
-		registry.reset(wl_display_get_registry(display));
+		queue.reset(wl_display_create_queue(display));
+		if (!queue) return;
+		// Objects inherit the queue of the proxy that created them, so creating the registry through a wrapper
+		// assigned to our queue puts the manager and everything made from it on our queue too.
+		auto * wrapped = static_cast<wl_display *>(wl_proxy_create_wrapper(display));
+		if (!wrapped) return;
+		wl_proxy_set_queue(reinterpret_cast<wl_proxy *>(wrapped), queue.get());
+		UniqueWaylandPtr<wl_registry, wl_registry_destroy> registry{wl_display_get_registry(wrapped)};
+		wl_proxy_wrapper_destroy(wrapped);
+		if (!registry) return;
+
 		static constexpr wl_registry_listener kRegListener{
 		    .global =
 		        [](void * data, wl_registry * reg, uint32_t name, const char * iface, uint32_t ver)
@@ -210,9 +230,11 @@ struct WaylandColorManager::Impl
 		    .global_remove = [](void *, wl_registry *, uint32_t) {},
 		};
 		wl_registry_add_listener(registry.get(), &kRegListener, this);
-		wl_display_roundtrip(display);
+		wl_display_roundtrip_queue(display, queue.get());
+		// The bound manager stays valid without the registry, whose later events nobody would dispatch.
+		registry.reset();
 		// The supported_* events (and done) are sent in response to the bind, so they need one more roundtrip.
-		if (manager) wl_display_roundtrip(display);
+		if (manager) wl_display_roundtrip_queue(display, queue.get());
 	}
 };
 
@@ -309,7 +331,7 @@ bool WaylandColorManager::attach(wl_display * display, wl_surface * surface, Sur
 	    .ready2 = nullptr,
 	};
 	wp_image_description_v1_add_listener(desc.get(), &kDescListener, &state);
-	wl_display_roundtrip(display);
+	wl_display_roundtrip_queue(display, m_impl->queue.get());
 
 	// Step 5: Attach the validated image description with Relative Colorimetric intent and commit.
 	if (state.ready && !state.failed)
