@@ -101,7 +101,8 @@ public:
 		doc.primary.allocate(w, h, (bitDepth == 16) ? PixelFormat::Rgba16 : PixelFormat::Rgba8, hasAlpha);
 
 		std::vector<png_bytep> rows(static_cast<size_t>(h));
-		for (int y = 0; y < h; ++y) rows[y] = doc.primary.scanLine(y);
+		for (int y = 0; y < h; ++y)
+			rows[y] = doc.primary.scanLine(y);
 		png_read_image(png, rows.data());
 
 		png_charp iccName = nullptr;

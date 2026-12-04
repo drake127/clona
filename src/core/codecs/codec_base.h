@@ -24,9 +24,8 @@ public:
 	[[nodiscard]] virtual std::expected<ImageProbeInfo, std::string> probe(std::span<const uint8_t> bytes,
 	                                                                       const QString & path) const = 0;
 
-	[[nodiscard]] virtual std::expected<ImageDocument, std::string> decode(std::span<const uint8_t> bytes,
-	                                                                       const QString & path, int maxDimension,
-	                                                                       bool decodeGainMap) const = 0;
+	[[nodiscard]] virtual std::expected<ImageDocument, std::string>
+	decode(std::span<const uint8_t> bytes, const QString & path, int maxDimension, bool decodeGainMap) const = 0;
 
 	// --- Shared utilities for concrete codec implementations ---
 

@@ -78,7 +78,8 @@ int FormatCodec::readJpegExifOrientationFast(std::span<const uint8_t> bytes)
 	while (pos + 4 <= bytes.size())
 	{
 		if (bytes[pos] != 0xFF) break;
-		while (pos < bytes.size() && bytes[pos] == 0xFF) ++pos;
+		while (pos < bytes.size() && bytes[pos] == 0xFF)
+			++pos;
 		if (pos >= bytes.size()) break;
 		const uint8_t marker = bytes[pos++];
 		if (marker == 0xDA || marker == 0xD9) break;

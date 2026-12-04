@@ -69,17 +69,16 @@ std::expected<ImageDocument, std::string> ImageCodec::decode(const QString & pat
 const QStringList & ImageCodec::supportedReadExtensions()
 {
 	static const QStringList kExts = {
-	    QStringLiteral("jpg"), QStringLiteral("jpeg"), QStringLiteral("png"),
-	    QStringLiteral("webp"), QStringLiteral("svg"), QStringLiteral("svgz"),
+	    QStringLiteral("jpg"),  QStringLiteral("jpeg"), QStringLiteral("png"),
+	    QStringLiteral("webp"), QStringLiteral("svg"),  QStringLiteral("svgz"),
 	};
 	return kExts;
 }
 
 QString ImageCodec::openFileDialogFilter()
 {
-	return QStringLiteral(
-	    "Images (*.jpg *.jpeg *.png *.webp *.svg *.svgz);;"
-	    "JPEG (*.jpg *.jpeg);;PNG (*.png);;WebP (*.webp);;SVG (*.svg *.svgz);;All Files (*)");
+	return QStringLiteral("Images (*.jpg *.jpeg *.png *.webp *.svg *.svgz);;"
+	                      "JPEG (*.jpg *.jpeg);;PNG (*.png);;WebP (*.webp);;SVG (*.svg *.svgz);;All Files (*)");
 }
 
 } // namespace clona
