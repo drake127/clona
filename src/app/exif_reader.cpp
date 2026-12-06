@@ -28,7 +28,8 @@ QString firstNonEmpty(const Exiv2::ExifData & exif, std::initializer_list<const 
 {
 	for (const char * k : keys)
 	{
-		if (QString val = findExifKey(exif, k); !val.isEmpty()) return val;
+		if (QString val = findExifKey(exif, k); !val.isEmpty())
+			return val;
 	}
 	return {};
 }
@@ -38,7 +39,8 @@ QString firstNonEmpty(const Exiv2::ExifData & exif, std::initializer_list<const 
 ExifSummary readExifMetadata(const QString & path)
 {
 	ExifSummary out;
-	if (path.isEmpty()) return out;
+	if (path.isEmpty())
+		return out;
 
 	const QFileInfo fi(path);
 	out.fileName = fi.fileName();

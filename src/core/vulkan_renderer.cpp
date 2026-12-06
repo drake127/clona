@@ -196,7 +196,8 @@ pl_color_transfer toPlacebo(TransferFunction transfer) noexcept
 void configureTileSrcColor(pl_frame & srcFrame, const TileDraw & tile) noexcept
 {
 	srcFrame.color = pl_color_space_srgb;
-	if (!tile.color) return;
+	if (!tile.color)
+		return;
 	if (const auto * icc = std::get_if<IccProfile>(tile.color))
 	{
 		srcFrame.profile.data = icc->bytes.data();
@@ -230,9 +231,11 @@ pl_color_space outputColor(const OutputDescription & output) noexcept
 bool surfaceSupportsPassThrough(VkPhysicalDevice physDevice, VkSurfaceKHR surface)
 {
 	uint32_t count = 0;
-	if (vkGetPhysicalDeviceSurfaceFormatsKHR(physDevice, surface, &count, nullptr) != VK_SUCCESS) return false;
+	if (vkGetPhysicalDeviceSurfaceFormatsKHR(physDevice, surface, &count, nullptr) != VK_SUCCESS)
+		return false;
 	std::vector<VkSurfaceFormatKHR> formats(count);
-	if (vkGetPhysicalDeviceSurfaceFormatsKHR(physDevice, surface, &count, formats.data()) != VK_SUCCESS) return false;
+	if (vkGetPhysicalDeviceSurfaceFormatsKHR(physDevice, surface, &count, formats.data()) != VK_SUCCESS)
+		return false;
 	return std::ranges::any_of(formats, [](const VkSurfaceFormatKHR & f)
 	                           { return f.colorSpace == VK_COLOR_SPACE_PASS_THROUGH_EXT; });
 }
@@ -346,7 +349,8 @@ float tilePeakNits(const TileDraw & tile) noexcept
 {
 	pl_frame frame{};
 	configureTileSrcColor(frame, tile);
-	if (frame.profile.len > 0) return PL_COLOR_SDR_WHITE;
+	if (frame.profile.len > 0)
+		return PL_COLOR_SDR_WHITE;
 	float peak = PL_COLOR_SDR_WHITE;
 	pl_nominal_luma_params params{};
 	params.color = &frame.color;
@@ -424,18 +428,21 @@ struct VulkanRenderer::Impl
 		vkParams.surface = presentSurface;
 		vkParams.allow_software = true;
 		vk = pl_vulkan_create(log, &vkParams);
-		if (!vk) return fail("Failed to create a Vulkan device.");
+		if (!vk)
+			return fail("Failed to create a Vulkan device.");
 		std::println(stderr, "clona: Vulkan device {}", describeDevice(vk->phys_device));
 
 		// Persistent disk cache for compiled SPIR-V shaders and 65^3 GPU ICC 3D LUTs.
 		initCache();
 		renderer = pl_renderer_create(log, vk->gpu);
 		dispatch = pl_dispatch_create(log, vk->gpu);
-		if (!renderer || !dispatch) return fail("Failed to create the libplacebo renderer.");
+		if (!renderer || !dispatch)
+			return fail("Failed to create the libplacebo renderer.");
 		frameFmt = pl_find_fmt(vk->gpu, PL_FMT_FLOAT, 4, 16, 16,
 		                       static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_SAMPLEABLE |
 		                                                PL_FMT_CAP_BLENDABLE | PL_FMT_CAP_BLITTABLE));
-		if (!frameFmt) return fail("The Vulkan device cannot compose frames in a half-float texture.");
+		if (!frameFmt)
+			return fail("The Vulkan device cannot compose frames in a half-float texture.");
 		return true;
 	}
 
@@ -444,7 +451,8 @@ struct VulkanRenderer::Impl
 		pl_cache_params cacheParams = pl_cache_default_params;
 		cacheParams.log = log;
 		cache = pl_cache_create(&cacheParams);
-		if (!cache) return;
+		if (!cache)
+			return;
 		if (!cachePath.empty())
 		{
 			if (FILE * f = std::fopen(cachePath.c_str(), "rb"))
@@ -543,7 +551,8 @@ struct VulkanRenderer::Impl
 		bool allDrawn = true;
 		for (const TileDraw & tile : tiles)
 		{
-			if (!tile.texture || !*tile.texture) continue;
+			if (!tile.texture || !*tile.texture)
+				continue;
 
 			pl_render_params params = baseParams;
 			params.upscaler = tile.nearestUpscale ? &pl_filter_nearest : &pl_filter_ewa_lanczossharp;
@@ -685,8 +694,10 @@ struct VulkanRenderer::Impl
 		bool adapting = false;
 		const auto startAdapting = [&]
 		{
-			if (adapting) return true;
-			if (!ensureFrameTex(adaptedTex, w, h)) return false;
+			if (adapting)
+				return true;
+			if (!ensureFrameTex(adaptedTex, w, h))
+				return false;
 			pl_tex_blit_params blit{};
 			blit.src = sceneTex;
 			blit.dst = adaptedTex;
@@ -697,21 +708,27 @@ struct VulkanRenderer::Impl
 
 		for (const TileDraw & tile : tiles)
 		{
-			if (!tile.texture || !*tile.texture) continue;
+			if (!tile.texture || !*tile.texture)
+				continue;
 			const pl_rect2d rect = tilePixelRect(tile, w, h);
-			if (rect.x1 <= rect.x0 || rect.y1 <= rect.y0) continue;
+			if (rect.x1 <= rect.x0 || rect.y1 <= rect.y0)
+				continue;
 			if (hasGainMap(tile))
 			{
 				// The weighted rendition stays within the display's headroom.
 				const float weight = gainMapWeight(*tile.gainMapParams, std::log2(headroom));
-				if (weight <= 0.0f) continue;
-				if (!startAdapting()) return nullptr;
+				if (weight <= 0.0f)
+					continue;
+				if (!startAdapting())
+					return nullptr;
 				applyGainMap(tile, rect, weight);
 				continue;
 			}
 			const float peakNits = tilePeakNits(tile);
-			if (peakNits <= displayPeakNits * 1.001f) continue;
-			if (!startAdapting()) return nullptr;
+			if (peakNits <= displayPeakNits * 1.001f)
+				continue;
+			if (!startAdapting())
+				return nullptr;
 			allDrawn = toneMapRect(rect, peakNits, displayPeakNits) && allDrawn;
 		}
 		return adapting ? adaptedTex : sceneTex;
@@ -725,7 +742,8 @@ struct VulkanRenderer::Impl
 	{
 		const int w = target.planes[0].texture->params.w;
 		const int h = target.planes[0].texture->params.h;
-		if (!dispatch || !ensureFrameTex(sceneTex, w, h)) return false;
+		if (!dispatch || !ensureFrameTex(sceneTex, w, h))
+			return false;
 
 		bool allDrawn = composeScene(downscaler, highlight, tiles);
 		pl_tex shown = sceneTex;
@@ -733,7 +751,8 @@ struct VulkanRenderer::Impl
 		if (displayPeakNits)
 		{
 			shown = adaptToDisplay(*displayPeakNits, tiles, allDrawn);
-			if (!shown) return false;
+			if (!shown)
+				return false;
 			shownPeakNits = *displayPeakNits;
 		}
 
@@ -768,18 +787,21 @@ std::string VulkanRenderer::initError() const
 
 void VulkanRenderer::setDisplayColorEventCallback(DisplayColorBackend::EventCallback cb)
 {
-	if (!m_impl) return;
+	if (!m_impl)
+		return;
 	m_impl->wlcm.setEventCallback(std::move(cb));
 }
 
 void VulkanRenderer::shutdown() noexcept
 {
-	if (m_impl) m_impl->destroy();
+	if (m_impl)
+		m_impl->destroy();
 }
 
 uint64_t VulkanRenderer::computeIccSignature(std::span<const uint8_t> icc) noexcept
 {
-	if (icc.empty()) return 0;
+	if (icc.empty())
+		return 0;
 	pl_icc_profile prof{icc.data(), icc.size(), 0};
 	pl_icc_profile_compute_signature(&prof);
 	return prof.signature;
@@ -792,8 +814,10 @@ const char * VulkanRenderer::libplaceboVersion() noexcept
 
 bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const std::string & cacheFilePath)
 {
-	if (m_impl->renderer) return true;
-	if (m_impl->initFailed || !wlDisplay || !wlSurface) return false;
+	if (m_impl->renderer)
+		return true;
+	if (m_impl->initFailed || !wlDisplay || !wlSurface)
+		return false;
 
 	m_impl->wlDisplay = wlDisplay;
 	m_impl->wlSurface = wlSurface;
@@ -826,7 +850,8 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 	instParams.opt_extensions = kOptExts;
 	instParams.num_opt_extensions = static_cast<int>(std::size(kOptExts));
 	m_impl->inst = pl_vk_inst_create(m_impl->log, &instParams);
-	if (!m_impl->inst) return fail("Failed to create a Vulkan instance.");
+	if (!m_impl->inst)
+		return fail("Failed to create a Vulkan instance.");
 
 	// Step 2: Bind Vulkan VkSurfaceKHR directly to Qt's Wayland wl_surface.
 	VkWaylandSurfaceCreateInfoKHR surfInfo{};
@@ -839,7 +864,8 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 	}
 
 	// Step 3: Create the libplacebo Vulkan device that can present to the surface, with its cache and renderer.
-	if (!m_impl->createDevice(m_impl->surface)) return false;
+	if (!m_impl->createDevice(m_impl->surface))
+		return false;
 
 	// Step 4: WaylandColorManager owns the surface's wp_color_management_surface_v1. With any swapchain color space
 	// other than PASS_THROUGH, Mesa's WSI creates its own one for the same wl_surface (e.g. to tag sRGB on compositors
@@ -859,7 +885,8 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 	swParams.color_bits = 16;
 	swParams.alpha_bits = 0;
 	m_impl->swapchain = pl_vulkan_create_swapchain(m_impl->vk, &swParams);
-	if (!m_impl->swapchain) return fail("Failed to create a Vulkan swapchain.");
+	if (!m_impl->swapchain)
+		return fail("Failed to create a Vulkan swapchain.");
 	// An empty color space requests VK_COLOR_SPACE_PASS_THROUGH_EXT (applied before the first VkSwapchainKHR).
 	constexpr pl_color_space kPassThrough{};
 	pl_swapchain_colorspace_hint(m_impl->swapchain, &kPassThrough);
@@ -885,8 +912,10 @@ bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const 
 
 bool VulkanRenderer::initHeadless(const std::string & cacheFilePath)
 {
-	if (m_impl->renderer) return true;
-	if (m_impl->initFailed) return false;
+	if (m_impl->renderer)
+		return true;
+	if (m_impl->initFailed)
+		return false;
 
 	m_impl->cachePath = cacheFilePath;
 
@@ -894,14 +923,16 @@ bool VulkanRenderer::initHeadless(const std::string & cacheFilePath)
 
 	pl_vk_inst_params instParams = pl_vk_inst_default_params;
 	m_impl->inst = pl_vk_inst_create(m_impl->log, &instParams);
-	if (!m_impl->inst) return m_impl->fail("Failed to create a Vulkan instance.");
+	if (!m_impl->inst)
+		return m_impl->fail("Failed to create a Vulkan instance.");
 
 	return m_impl->createDevice(VK_NULL_HANDLE);
 }
 
 bool VulkanRenderer::uploadTexture(const ImageBuffer & img, GpuTexture & inOut)
 {
-	if (!m_impl->vk || img.isEmpty()) return false;
+	if (!m_impl->vk || img.isEmpty())
+		return false;
 
 	pl_plane_data data{};
 	data.width = img.width;
@@ -982,17 +1013,20 @@ bool VulkanRenderer::renderFrame(int reqW, int reqH, Downscaler downscaler, bool
                                  const HighlightRect & highlight, std::span<const TileDraw> tiles,
                                  FrameMetrics & outMetrics)
 {
-	if (!m_impl->renderer || !m_impl->swapchain) return false;
+	if (!m_impl->renderer || !m_impl->swapchain)
+		return false;
 
 	if (reqW != m_impl->lastReqW || reqH != m_impl->lastReqH || pl_vulkan_swapchain_suboptimal(m_impl->swapchain))
 	{
-		if (!pl_swapchain_resize(m_impl->swapchain, &reqW, &reqH)) return false;
+		if (!pl_swapchain_resize(m_impl->swapchain, &reqW, &reqH))
+			return false;
 		m_impl->lastReqW = reqW;
 		m_impl->lastReqH = reqH;
 	}
 
 	pl_swapchain_frame swFrame{};
-	if (!pl_swapchain_start_frame(m_impl->swapchain, &swFrame)) return false;
+	if (!pl_swapchain_start_frame(m_impl->swapchain, &swFrame))
+		return false;
 
 	const int totalW = swFrame.fbo->params.w;
 	const int totalH = swFrame.fbo->params.h;
@@ -1035,13 +1069,15 @@ bool VulkanRenderer::renderOffscreen(std::span<const TileDraw> tiles, int width,
                                      const std::optional<DisplayLuminance> & display, bool encodeOutput,
                                      Downscaler downscaler, bool gamutOverlay)
 {
-	if (!m_impl->renderer || !m_impl->vk || width <= 0 || height <= 0 || (encodeOutput && !display)) return false;
+	if (!m_impl->renderer || !m_impl->vk || width <= 0 || height <= 0 || (encodeOutput && !display))
+		return false;
 
 	// The encoded output is what a 16-bit swapchain gets; the scene and the adapted image are 16-bit float.
 	pl_gpu gpu = m_impl->vk->gpu;
 	pl_fmt fmt = pl_find_fmt(gpu, encodeOutput ? PL_FMT_UNORM : PL_FMT_FLOAT, 4, 16, 16,
 	                         static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_HOST_READABLE));
-	if (!fmt) return false;
+	if (!fmt)
+		return false;
 
 	pl_tex_params tp{};
 	tp.w = width;
@@ -1050,7 +1086,8 @@ bool VulkanRenderer::renderOffscreen(std::span<const TileDraw> tiles, int width,
 	tp.renderable = true;
 	tp.host_readable = true;
 	pl_tex dstTex = pl_tex_create(gpu, &tp);
-	if (!dstTex) return false;
+	if (!dstTex)
+		return false;
 
 	std::optional<float> displayPeakNits;
 	pl_frame dstFrame = textureFrame(dstTex, sceneColor(kPqPeakNits));

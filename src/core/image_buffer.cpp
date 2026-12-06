@@ -21,7 +21,8 @@ struct CmsProfileDeleter
 {
 	void operator()(cmsHPROFILE p) const noexcept
 	{
-		if (p) cmsCloseProfile(p);
+		if (p)
+			cmsCloseProfile(p);
 	}
 };
 
@@ -29,7 +30,8 @@ struct CmsTransformDeleter
 {
 	void operator()(cmsHTRANSFORM t) const noexcept
 	{
-		if (t) cmsDeleteTransform(t);
+		if (t)
+			cmsDeleteTransform(t);
 	}
 };
 
@@ -90,7 +92,8 @@ ImageBuffer ImageBuffer::copyRect(const PixelRect & rect) const
 	const int x1 = std::clamp(rect.x + rect.width, x0, width);
 	const int y1 = std::clamp(rect.y + rect.height, y0, height);
 	ImageBuffer dst;
-	if (x1 == x0 || y1 == y0) return dst;
+	if (x1 == x0 || y1 == y0)
+		return dst;
 	dst.allocate(x1 - x0, y1 - y0, format, hasAlpha);
 	const size_t offset = static_cast<size_t>(x0) * static_cast<size_t>(bpp());
 	for (int y = y0; y < y1; ++y)
@@ -102,9 +105,11 @@ ImageBuffer ImageBuffer::copyRect(const PixelRect & rect) const
 
 ImageBuffer ImageBuffer::downscaleToMaxDim(int maxDimension) const
 {
-	if (isEmpty() || maxDimension <= 0) return *this;
+	if (isEmpty() || maxDimension <= 0)
+		return *this;
 	const int longest = std::max(width, height);
-	if (longest <= maxDimension) return *this;
+	if (longest <= maxDimension)
+		return *this;
 
 	const double scale = static_cast<double>(maxDimension) / static_cast<double>(longest);
 	const int dstW = std::max(1, static_cast<int>(std::lround(width * scale)));
@@ -156,7 +161,8 @@ ImageBuffer ImageBuffer::downscaleToMaxDim(int maxDimension) const
 
 ImageBuffer ImageBuffer::convertToRgba8() const
 {
-	if (isEmpty() || format == PixelFormat::Rgba8) return *this;
+	if (isEmpty() || format == PixelFormat::Rgba8)
+		return *this;
 	ImageBuffer dst;
 	dst.allocate(width, height, PixelFormat::Rgba8, hasAlpha);
 	const int srcBpp = bpp();
@@ -173,7 +179,8 @@ ImageBuffer ImageBuffer::convertToRgba8() const
 				const float v = std::clamp(sampleChannelF32(s, format, c), 0.0f, 1.0f);
 				d[c] = static_cast<uint8_t>(std::lround(v * 255.0f));
 			}
-			if (!hasAlpha) d[3] = 255;
+			if (!hasAlpha)
+				d[3] = 255;
 		}
 	}
 	return dst;
@@ -181,7 +188,8 @@ ImageBuffer ImageBuffer::convertToRgba8() const
 
 ImageBuffer ImageBuffer::convertToRgba16() const
 {
-	if (isEmpty() || format == PixelFormat::Rgba16) return *this;
+	if (isEmpty() || format == PixelFormat::Rgba16)
+		return *this;
 	ImageBuffer dst;
 	dst.allocate(width, height, PixelFormat::Rgba16, hasAlpha);
 	const int srcBpp = bpp();
@@ -198,7 +206,8 @@ ImageBuffer ImageBuffer::convertToRgba16() const
 				const float v = std::clamp(sampleChannelF32(s, format, c), 0.0f, 1.0f);
 				d[c] = static_cast<uint16_t>(std::lround(v * 65535.0f));
 			}
-			if (!hasAlpha) d[3] = 65535;
+			if (!hasAlpha)
+				d[3] = 65535;
 		}
 	}
 	return dst;
@@ -206,7 +215,8 @@ ImageBuffer ImageBuffer::convertToRgba16() const
 
 ImageBuffer ImageBuffer::convertToRgba16F() const
 {
-	if (isEmpty() || format == PixelFormat::Rgba16F) return *this;
+	if (isEmpty() || format == PixelFormat::Rgba16F)
+		return *this;
 	ImageBuffer dst;
 	dst.allocate(width, height, PixelFormat::Rgba16F, hasAlpha);
 	const int srcBpp = bpp();
@@ -222,7 +232,8 @@ ImageBuffer ImageBuffer::convertToRgba16F() const
 			{
 				d[c] = sampleChannelF32(s, format, c);
 			}
-			if (!hasAlpha) d[3] = 1.0f;
+			if (!hasAlpha)
+				d[3] = 1.0f;
 		}
 		qFloatToFloat16(reinterpret_cast<qfloat16 *>(dst.scanLine(y)), rowFlt.data(),
 		                static_cast<qsizetype>(rowFlt.size()));
@@ -232,7 +243,8 @@ ImageBuffer ImageBuffer::convertToRgba16F() const
 
 ImageBuffer ImageBuffer::convertToGray8() const
 {
-	if (isEmpty() || format == PixelFormat::Gray8) return *this;
+	if (isEmpty() || format == PixelFormat::Gray8)
+		return *this;
 	ImageBuffer dst;
 	dst.allocate(width, height, PixelFormat::Gray8, false);
 	const int srcBpp = bpp();
@@ -259,20 +271,24 @@ ImageBuffer ImageBuffer::convertToGray8() const
 
 std::string describeIccProfile(std::span<const uint8_t> icc)
 {
-	if (icc.empty()) return {};
+	if (icc.empty())
+		return {};
 	UniqueProfile prof(cmsOpenProfileFromMem(icc.data(), static_cast<cmsUInt32Number>(icc.size())));
-	if (!prof) return {};
+	if (!prof)
+		return {};
 
 	char buf[256]{};
 	const cmsUInt32Number len = cmsGetProfileInfoASCII(prof.get(), cmsInfoDescription, "en", "US", buf, sizeof(buf));
-	if (len == 0) return {};
+	if (len == 0)
+		return {};
 	buf[sizeof(buf) - 1] = '\0';
 	return std::string(buf);
 }
 
 ColorPrimaries detectPrimariesFromIcc(std::span<const uint8_t> icc)
 {
-	if (icc.empty()) return ColorPrimaries::Bt709;
+	if (icc.empty())
+		return ColorPrimaries::Bt709;
 	const std::string desc = describeIccProfile(icc);
 	if (desc.find("2020") != std::string::npos || desc.find("Rec2020") != std::string::npos ||
 	    desc.find("ProPhoto") != std::string::npos || desc.find("Adobe") != std::string::npos)
@@ -294,25 +310,31 @@ ColorPrimaries detectPrimariesFromIcc(std::span<const uint8_t> icc)
 	// - AdobeRGB:      minVal ≈ -0.398 (green primary)
 	// - BT.2020:       minVal ≈ -0.588 (green primary)
 	UniqueProfile src(cmsOpenProfileFromMem(icc.data(), static_cast<cmsUInt32Number>(icc.size())));
-	if (!src) return ColorPrimaries::Bt709;
+	if (!src)
+		return ColorPrimaries::Bt709;
 	constexpr cmsCIExyY kD65 = {0.3127, 0.3290, 1.0};
 	constexpr cmsCIExyYTRIPLE kBt709 = {{0.640, 0.330, 1.0}, {0.300, 0.600, 1.0}, {0.150, 0.060, 1.0}};
 	cmsToneCurve * linCurve = cmsBuildGamma(nullptr, 1.0);
-	if (!linCurve) return ColorPrimaries::Bt709;
+	if (!linCurve)
+		return ColorPrimaries::Bt709;
 	cmsToneCurve * curves[3] = {linCurve, linCurve, linCurve};
 	UniqueProfile linBt709(cmsCreateRGBProfile(&kD65, &kBt709, curves));
 	cmsFreeToneCurve(linCurve);
-	if (!linBt709) return ColorPrimaries::Bt709;
+	if (!linBt709)
+		return ColorPrimaries::Bt709;
 	UniqueTransform xf(cmsCreateTransform(src.get(), TYPE_RGB_FLT, linBt709.get(), TYPE_RGB_FLT,
 	                                      INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_NOOPTIMIZE));
-	if (!xf) return ColorPrimaries::Bt709;
+	if (!xf)
+		return ColorPrimaries::Bt709;
 
 	const float testRgb[9] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
 	float outRgb[9]{};
 	cmsDoTransform(xf.get(), testRgb, outRgb, 3);
 	const float minVal = *std::min_element(outRgb, outRgb + 9);
-	if (minVal < -0.30f) return ColorPrimaries::Bt2020;
-	if (minVal < -0.05f) return ColorPrimaries::DisplayP3;
+	if (minVal < -0.30f)
+		return ColorPrimaries::Bt2020;
+	if (minVal < -0.05f)
+		return ColorPrimaries::DisplayP3;
 	return ColorPrimaries::Bt709;
 }
 
@@ -377,7 +399,8 @@ std::string describeColor(const ColorInfo & color)
 {
 	if (const auto * icc = std::get_if<IccProfile>(&color))
 	{
-		if (std::string desc = describeIccProfile(icc->bytes); !desc.empty()) return desc;
+		if (std::string desc = describeIccProfile(icc->bytes); !desc.empty())
+			return desc;
 		return primariesName(detectPrimariesFromIcc(icc->bytes));
 	}
 	const auto & parametric = std::get<ParametricColor>(color);

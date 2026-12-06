@@ -21,7 +21,8 @@ namespace
 QIcon loadDisplayP3AppIcon()
 {
 	QSvgRenderer svg(QStringLiteral(":/icons/clona.svg"));
-	if (!svg.isValid()) return QIcon(QStringLiteral(":/icons/clona.svg"));
+	if (!svg.isValid())
+		return QIcon(QStringLiteral(":/icons/clona.svg"));
 
 	QIcon icon;
 	for (int sz : {16, 24, 32, 48, 64, 128})

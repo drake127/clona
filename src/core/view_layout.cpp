@@ -8,7 +8,8 @@ namespace clona
 
 float LayoutResult::targetScrollForIndex(int fileIndex, float currentScrollY, int fbHeight) const noexcept
 {
-	if (maxScrollY <= 0.0f || cols <= 0 || rowStride <= 0.0f) return 0.0f;
+	if (maxScrollY <= 0.0f || cols <= 0 || rowStride <= 0.0f)
+		return 0.0f;
 	const int row = std::max(fileIndex, 0) / cols;
 	const float rowTop = static_cast<float>(row) * rowStride;
 	const float rowBottom = rowTop + rowStride;
@@ -96,7 +97,8 @@ LayoutResult computeLayout(const LayoutInput & in)
 		for (int c = 0; c < out.cols; ++c)
 		{
 			const int fidx = r * out.cols + c;
-			if (fidx >= in.totalFiles) break;
+			if (fidx >= in.totalFiles)
+				break;
 			out.cells.push_back(LayoutCell{
 			    .fileIndex = fidx,
 			    .rect = {static_cast<float>(c) * (cellW + gap), y, cellW, cellH},

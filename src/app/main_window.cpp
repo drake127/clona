@@ -35,7 +35,8 @@ namespace
 
 void syncActionGroup(QActionGroup * group, int value)
 {
-	if (!group) return;
+	if (!group)
+		return;
 	for (QAction * act : group->actions())
 	{
 		if (act->data().toInt() == value)
@@ -86,12 +87,14 @@ MainWindow::MainWindow(const QStringList & initialArgs, QWidget * parent) : QMai
 		        const bool isBrowse = (m == ViewMode::Browse);
 		        m_tileSizeLabel->setVisible(isBrowse);
 		        m_tileSizeSlider->setVisible(isBrowse);
-		        if (!isBrowse) m_scrollBar->hide();
+		        if (!isBrowse)
+			        m_scrollBar->hide();
 	        });
 	connect(m_canvas, &Canvas::browseTileSizeChanged, this,
 	        [this](int px)
 	        {
-		        if (m_tileSizeSlider->value() != px) m_tileSizeSlider->setValue(px);
+		        if (m_tileSizeSlider->value() != px)
+			        m_tileSizeSlider->setValue(px);
 	        });
 	connect(m_canvas, &Canvas::scrollStateChanged, this,
 	        [this](int val, int max, int pageStep)
@@ -107,12 +110,14 @@ MainWindow::MainWindow(const QStringList & initialArgs, QWidget * parent) : QMai
 	connect(m_canvas, &Canvas::gamutOverlayChanged, this,
 	        [this](bool enabled)
 	        {
-		        if (m_gamutAct) m_gamutAct->setChecked(enabled);
+		        if (m_gamutAct)
+			        m_gamutAct->setChecked(enabled);
 	        });
 	connect(m_canvas, &Canvas::ultraHdrChanged, this,
 	        [this](bool enabled)
 	        {
-		        if (m_ultraHdrAct) m_ultraHdrAct->setChecked(enabled);
+		        if (m_ultraHdrAct)
+			        m_ultraHdrAct->setChecked(enabled);
 	        });
 	connect(m_canvas, &Canvas::fullscreenToggleRequested, this, &MainWindow::toggleFullscreen);
 	connect(m_canvas, &Canvas::exitFullscreenRequested, this, &MainWindow::exitFullscreen);
@@ -180,7 +185,8 @@ void MainWindow::setupFolderDock()
 	        [this](const QModelIndex & idx)
 	        {
 		        const QString dir = m_fsModel->filePath(idx);
-		        if (dir.isEmpty()) return;
+		        if (dir.isEmpty())
+			        return;
 		        auto [files, startIdx] = buildFileList({dir});
 		        m_canvas->setFiles(std::move(files), startIdx);
 		        m_canvasContainer->setFocus();
@@ -213,7 +219,8 @@ void MainWindow::setupExifDock()
 	connect(m_exifDock, &QDockWidget::visibilityChanged, this,
 	        [this](bool visible)
 	        {
-		        if (visible) requestExifRefresh(m_canvas->activeFilePath());
+		        if (visible)
+			        requestExifRefresh(m_canvas->activeFilePath());
 	        });
 }
 
@@ -401,7 +408,8 @@ void MainWindow::loadSettings()
 
 	const bool uhdr = s.value(QStringLiteral("view/ultraHdr"), true).toBool();
 	m_canvas->setUltraHdrEnabled(uhdr);
-	if (m_ultraHdrAct) m_ultraHdrAct->setChecked(uhdr);
+	if (m_ultraHdrAct)
+		m_ultraHdrAct->setChecked(uhdr);
 }
 
 void MainWindow::saveSettings() const
@@ -421,7 +429,8 @@ void MainWindow::saveSettings() const
 void MainWindow::syncFolderTree(const QString & dirPath)
 {
 	const QModelIndex idx = m_fsModel->index(dirPath);
-	if (!idx.isValid()) return;
+	if (!idx.isValid())
+		return;
 	m_folderTree->setCurrentIndex(idx);
 	m_folderTree->scrollTo(idx, QAbstractItemView::PositionAtCenter);
 }
@@ -429,7 +438,8 @@ void MainWindow::syncFolderTree(const QString & dirPath)
 void MainWindow::requestExifRefresh(const QString & path)
 {
 	m_pendingExifPath = path;
-	if (!m_exifDock || !m_exifDock->isVisible()) return;
+	if (!m_exifDock || !m_exifDock->isVisible())
+		return;
 	if (path.isEmpty())
 	{
 		applyExifSummary({});
@@ -446,7 +456,8 @@ void MainWindow::requestExifRefresh(const QString & path)
 		        this,
 		        [this, path, s = std::move(summary)]()
 		        {
-			        if (m_pendingExifPath == path) applyExifSummary(s);
+			        if (m_pendingExifPath == path)
+				        applyExifSummary(s);
 		        },
 		        Qt::QueuedConnection);
 	    }));
@@ -463,7 +474,8 @@ void MainWindow::applyExifSummary(const ExifSummary & s)
 
 	auto addRow = [&](const QString & label, const QString & val)
 	{
-		if (val.isEmpty()) return;
+		if (val.isEmpty())
+			return;
 		html += QStringLiteral("<tr><td class='k'>%1</td><td class='v'>%2</td></tr>")
 		            .arg(label.toHtmlEscaped(), val.toHtmlEscaped());
 	};
@@ -491,7 +503,8 @@ void MainWindow::openFileDialog()
 {
 	const QString file =
 	    QFileDialog::getOpenFileName(this, tr("Open Image"), m_canvas->currentDirectory(), imageFileDialogFilter());
-	if (file.isEmpty()) return;
+	if (file.isEmpty())
+		return;
 	auto [files, startIdx] = buildFileList({file});
 	m_canvas->setFiles(std::move(files), startIdx);
 	syncFolderTree(m_canvas->currentDirectory());
@@ -501,7 +514,8 @@ void MainWindow::openFileDialog()
 void MainWindow::openDirectoryDialog()
 {
 	const QString dir = QFileDialog::getExistingDirectory(this, tr("Open Directory"), m_canvas->currentDirectory());
-	if (dir.isEmpty()) return;
+	if (dir.isEmpty())
+		return;
 	auto [files, startIdx] = buildFileList({dir});
 	m_canvas->setFiles(std::move(files), startIdx);
 	syncFolderTree(dir);
@@ -600,7 +614,8 @@ void MainWindow::toggleFullscreen()
 
 void MainWindow::exitFullscreen()
 {
-	if (!isFullScreen()) return;
+	if (!isFullScreen())
+		return;
 	menuBar()->show();
 	statusBar()->show();
 	showNormal();

@@ -19,7 +19,8 @@ namespace
 Orientation webpOrientation(const WebPDemuxer * demux) noexcept
 {
 	WebPChunkIterator chunk{};
-	if (!WebPDemuxGetChunk(demux, "EXIF", 1, &chunk)) return Orientation::Normal;
+	if (!WebPDemuxGetChunk(demux, "EXIF", 1, &chunk))
+		return Orientation::Normal;
 	const int value = (chunk.chunk.bytes && chunk.chunk.size > 0)
 	                      ? FormatCodec::readExifOrientation({chunk.chunk.bytes, chunk.chunk.size})
 	                      : 1;
@@ -52,7 +53,8 @@ public:
 	{
 		WebPData wdata{bytes.data(), bytes.size()};
 		std::unique_ptr<WebPDemuxer, decltype(&WebPDemuxDelete)> demux(WebPDemux(&wdata), WebPDemuxDelete);
-		if (!demux) return std::unexpected("WebPDemux failed.");
+		if (!demux)
+			return std::unexpected("WebPDemux failed.");
 
 		const int w = static_cast<int>(WebPDemuxGetI(demux.get(), WEBP_FF_CANVAS_WIDTH));
 		const int h = static_cast<int>(WebPDemuxGetI(demux.get(), WEBP_FF_CANVAS_HEIGHT));
@@ -77,7 +79,8 @@ public:
 		}
 		doc.geometry.orientation = webpOrientation(demux.get());
 
-		if (maxDimension > 0) doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
+		if (maxDimension > 0)
+			doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
 		return doc;
 	}
 
@@ -100,7 +103,8 @@ public:
 			webpSize =
 			    WebPEncodeRGBA(src.rawData(), src.width, src.height, static_cast<int>(src.strideBytes), q, &webpOut);
 		}
-		if (!webpOut || webpSize == 0) return std::unexpected("WebPEncode failed.");
+		if (!webpOut || webpSize == 0)
+			return std::unexpected("WebPEncode failed.");
 
 		std::vector<uint8_t> finalBytes(webpOut, webpOut + webpSize);
 		WebPFree(webpOut);
@@ -123,7 +127,8 @@ public:
 		}
 
 		auto wr = writeWholeFile(dstPath, finalBytes);
-		if (!wr) return wr;
+		if (!wr)
+			return wr;
 		writeExiv2MetadataToFile(dstPath, meta);
 		return {};
 	}

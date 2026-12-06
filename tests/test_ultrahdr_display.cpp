@@ -67,7 +67,8 @@ constexpr std::array<std::array<float, 3>, kNumPatches> kGmPatchesRgb = {{
 
 UniqueProfile createSrgbOrP3Profile(bool displayP3)
 {
-	if (!displayP3) return UniqueProfile(cmsCreate_sRGBProfile());
+	if (!displayP3)
+		return UniqueProfile(cmsCreate_sRGBProfile());
 	constexpr cmsCIExyY kD65 = {0.3127, 0.3290, 1.0};
 	constexpr cmsCIExyYTRIPLE kP3 = {{0.680, 0.320, 1.0}, {0.265, 0.690, 1.0}, {0.150, 0.060, 1.0}};
 	constexpr cmsFloat64Number kSrgbParams[5] = {2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045};
@@ -90,9 +91,11 @@ UniqueProfile createLinearProfile(ColorPrimaries prim)
 std::vector<uint8_t> serializeProfile(cmsHPROFILE prof)
 {
 	cmsUInt32Number sz = 0;
-	if (!prof || !cmsSaveProfileToMem(prof, nullptr, &sz) || sz == 0) return {};
+	if (!prof || !cmsSaveProfileToMem(prof, nullptr, &sz) || sz == 0)
+		return {};
 	std::vector<uint8_t> out(sz);
-	if (!cmsSaveProfileToMem(prof, out.data(), &sz)) return {};
+	if (!cmsSaveProfileToMem(prof, out.data(), &sz))
+		return {};
 	out.resize(sz);
 	return out;
 }
@@ -315,7 +318,8 @@ std::vector<uint8_t> encodeNakedJxlCodestream(int w, int h, bool gray, const std
                                               std::span<const uint8_t> jhgmBoxPayload = {})
 {
 	auto enc = JxlEncoderMake(nullptr);
-	if (!enc) return {};
+	if (!enc)
+		return {};
 	if (useContainer)
 	{
 		JxlEncoderUseBoxes(enc.get());
@@ -328,17 +332,20 @@ std::vector<uint8_t> encodeNakedJxlCodestream(int w, int h, bool gray, const std
 	info.bits_per_sample = 8;
 	info.num_color_channels = gray ? 1 : 3;
 	info.uses_original_profile = JXL_TRUE;
-	if (JxlEncoderSetBasicInfo(enc.get(), &info) != JXL_ENC_SUCCESS) return {};
+	if (JxlEncoderSetBasicInfo(enc.get(), &info) != JXL_ENC_SUCCESS)
+		return {};
 
 	if (!icc.empty())
 	{
-		if (JxlEncoderSetICCProfile(enc.get(), icc.data(), icc.size()) != JXL_ENC_SUCCESS) return {};
+		if (JxlEncoderSetICCProfile(enc.get(), icc.data(), icc.size()) != JXL_ENC_SUCCESS)
+			return {};
 	}
 	else
 	{
 		JxlColorEncoding ce{};
 		JxlColorEncodingSetToSRGB(&ce, gray ? JXL_TRUE : JXL_FALSE);
-		if (JxlEncoderSetColorEncoding(enc.get(), &ce) != JXL_ENC_SUCCESS) return {};
+		if (JxlEncoderSetColorEncoding(enc.get(), &ce) != JXL_ENC_SUCCESS)
+			return {};
 	}
 
 	JxlEncoderFrameSettings * opts = JxlEncoderFrameSettingsCreate(enc.get(), nullptr);
@@ -348,7 +355,8 @@ std::vector<uint8_t> encodeNakedJxlCodestream(int w, int h, bool gray, const std
 	fmt.num_channels = gray ? 1 : 3;
 	fmt.data_type = JXL_TYPE_UINT8;
 	fmt.endianness = JXL_NATIVE_ENDIAN;
-	if (JxlEncoderAddImageFrame(opts, &fmt, pixels.data(), pixels.size()) != JXL_ENC_SUCCESS) return {};
+	if (JxlEncoderAddImageFrame(opts, &fmt, pixels.data(), pixels.size()) != JXL_ENC_SUCCESS)
+		return {};
 
 	if (useContainer && !jhgmBoxPayload.empty())
 	{
@@ -395,12 +403,14 @@ bool writeAvifUltraHdr(const QString & path, const std::vector<uint8_t> & icc, c
 
 	std::unique_ptr<avifImage, decltype(&avifImageDestroy)> img(
 	    avifImageCreate(kImgW, kImgH, 8, AVIF_PIXEL_FORMAT_YUV444), avifImageDestroy);
-	if (!img) return false;
+	if (!img)
+		return false;
 	img->colorPrimaries = AVIF_COLOR_PRIMARIES_SMPTE432;
 	img->transferCharacteristics = AVIF_TRANSFER_CHARACTERISTICS_SRGB;
 	img->matrixCoefficients = AVIF_MATRIX_COEFFICIENTS_IDENTITY;
 	img->yuvRange = AVIF_RANGE_FULL;
-	if (!icc.empty() && avifImageSetProfileICC(img.get(), icc.data(), icc.size()) != AVIF_RESULT_OK) return false;
+	if (!icc.empty() && avifImageSetProfileICC(img.get(), icc.data(), icc.size()) != AVIF_RESULT_OK)
+		return false;
 
 	const std::vector<uint8_t> baseRgb = makeBaseRgb8();
 	avifRGBImage rgb{};
@@ -409,10 +419,12 @@ bool writeAvifUltraHdr(const QString & path, const std::vector<uint8_t> & icc, c
 	rgb.depth = 8;
 	rgb.pixels = const_cast<uint8_t *>(baseRgb.data());
 	rgb.rowBytes = static_cast<uint32_t>(kImgW * 3);
-	if (avifImageRGBToYUV(img.get(), &rgb) != AVIF_RESULT_OK) return false;
+	if (avifImageRGBToYUV(img.get(), &rgb) != AVIF_RESULT_OK)
+		return false;
 
 	img->gainMap = avifGainMapCreate();
-	if (!img->gainMap) return false;
+	if (!img->gainMap)
+		return false;
 	for (int c = 0; c < 3; ++c)
 	{
 		img->gainMap->gainMapMin[c] = toSignedFrac(gp.gainMapMin[c]);
@@ -428,9 +440,11 @@ bool writeAvifUltraHdr(const QString & path, const std::vector<uint8_t> & icc, c
 	int gmW = 0, gmH = 0;
 	const std::vector<uint8_t> gmGray = makeGainMapPixels(false, false, gmW, gmH);
 	img->gainMap->image = avifImageCreate(gmW, gmH, 8, AVIF_PIXEL_FORMAT_YUV400);
-	if (!img->gainMap->image) return false;
+	if (!img->gainMap->image)
+		return false;
 	img->gainMap->image->yuvRange = AVIF_RANGE_FULL;
-	if (avifImageAllocatePlanes(img->gainMap->image, AVIF_PLANES_YUV) != AVIF_RESULT_OK) return false;
+	if (avifImageAllocatePlanes(img->gainMap->image, AVIF_PLANES_YUV) != AVIF_RESULT_OK)
+		return false;
 	for (int y = 0; y < gmH; ++y)
 	{
 		std::memcpy(img->gainMap->image->yuvPlanes[AVIF_CHAN_Y] + y * img->gainMap->image->yuvRowBytes[AVIF_CHAN_Y],
@@ -438,7 +452,8 @@ bool writeAvifUltraHdr(const QString & path, const std::vector<uint8_t> & icc, c
 	}
 
 	std::unique_ptr<avifEncoder, decltype(&avifEncoderDestroy)> enc(avifEncoderCreate(), avifEncoderDestroy);
-	if (!enc) return false;
+	if (!enc)
+		return false;
 	enc->quality = AVIF_QUALITY_LOSSLESS;
 	enc->qualityGainMap = AVIF_QUALITY_LOSSLESS;
 	enc->speed = 10;

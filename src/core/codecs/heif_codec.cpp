@@ -22,7 +22,8 @@ using DecodingOptionsPtr = std::unique_ptr<heif_decoding_options, decltype(&heif
 DecodingOptionsPtr storedPixelsOptions()
 {
 	DecodingOptionsPtr options(heif_decoding_options_alloc(), heif_decoding_options_free);
-	if (options) options->ignore_transformations = 1;
+	if (options)
+		options->ignore_transformations = 1;
 	return options;
 }
 
@@ -32,7 +33,8 @@ std::optional<ImageGeometry> readTransformations(heif_context * ctx, heif_item_i
                                                  std::vector<std::string> & ignored)
 {
 	const int count = heif_item_get_transformation_properties(ctx, id, nullptr, 0);
-	if (count <= 0) return std::nullopt;
+	if (count <= 0)
+		return std::nullopt;
 	std::vector<heif_property_id> props(static_cast<size_t>(count));
 	heif_item_get_transformation_properties(ctx, id, props.data(), count);
 
@@ -92,8 +94,10 @@ std::optional<ImageGeometry> readTransformations(heif_context * ctx, heif_item_i
 /// Whether two images present their stored pixels alike, comparing crops relative to their sizes.
 bool presentsAlike(const ImageGeometry & a, int aw, int ah, const ImageGeometry & b, int bw, int bh)
 {
-	if (a.orientation != b.orientation || a.crop.has_value() != b.crop.has_value()) return false;
-	if (!a.crop) return true;
+	if (a.orientation != b.orientation || a.crop.has_value() != b.crop.has_value())
+		return false;
+	if (!a.crop)
+		return true;
 	const auto close = [](double u, double v) { return std::abs(u - v) <= 0.01; };
 	return close(double(a.crop->x) / aw, double(b.crop->x) / bw) &&
 	       close(double(a.crop->y) / ah, double(b.crop->y) / bh) &&
@@ -109,7 +113,8 @@ public:
 	                                                 const QString & /*path*/) const override
 	{
 		std::unique_ptr<heif_context, decltype(&heif_context_free)> ctx(heif_context_alloc(), heif_context_free);
-		if (!ctx) return std::unexpected("Failed to allocate heif_context.");
+		if (!ctx)
+			return std::unexpected("Failed to allocate heif_context.");
 		if (heif_context_read_from_memory_without_copy(ctx.get(), bytes.data(), bytes.size(), nullptr).code !=
 		    heif_error_Ok)
 		{
@@ -157,7 +162,8 @@ public:
 	                                                 int maxDimension, bool decodeGainMap) const override
 	{
 		std::unique_ptr<heif_context, decltype(&heif_context_free)> ctx(heif_context_alloc(), heif_context_free);
-		if (!ctx) return std::unexpected("Failed to allocate heif_context.");
+		if (!ctx)
+			return std::unexpected("Failed to allocate heif_context.");
 		if (heif_context_read_from_memory_without_copy(ctx.get(), bytes.data(), bytes.size(), nullptr).code !=
 		    heif_error_Ok)
 		{
@@ -177,7 +183,8 @@ public:
 		const bool use16 = (bpp > 8);
 
 		const DecodingOptionsPtr decOpts = storedPixelsOptions();
-		if (!decOpts) return std::unexpected("Failed to allocate heif_decoding_options.");
+		if (!decOpts)
+			return std::unexpected("Failed to allocate heif_decoding_options.");
 
 		heif_image * hImg = nullptr;
 		const heif_chroma chroma = use16 ? heif_chroma_interleaved_RRGGBBAA_LE : heif_chroma_interleaved_RGBA;
@@ -191,7 +198,8 @@ public:
 		const uint8_t * plane = heif_image_get_plane_readonly(hImg, heif_channel_interleaved, &stride);
 		const int w = heif_image_get_width(hImg, heif_channel_interleaved);
 		const int h = heif_image_get_height(hImg, heif_channel_interleaved);
-		if (!plane || w <= 0 || h <= 0) return std::unexpected("HEIF decoded plane is empty.");
+		if (!plane || w <= 0 || h <= 0)
+			return std::unexpected("HEIF decoded plane is empty.");
 
 		ImageDocument doc;
 		if (auto geometry = readTransformations(ctx.get(), heif_image_handle_get_item_id(handle), w, h, doc.ignored))
@@ -334,7 +342,8 @@ public:
 	                                        const PreparedMetadata & meta) const override
 	{
 		std::unique_ptr<heif_context, decltype(&heif_context_free)> ctx(heif_context_alloc(), heif_context_free);
-		if (!ctx) return std::unexpected("Failed to allocate heif_context.");
+		if (!ctx)
+			return std::unexpected("Failed to allocate heif_context.");
 
 		heif_encoder * encoder = nullptr;
 		if (heif_context_get_encoder_for_format(ctx.get(), heif_compression_HEVC, &encoder).code != heif_error_Ok ||
@@ -392,7 +401,8 @@ public:
 		// libheif writes 'irot'/'imir' for the orientation; the pixels are encoded as stored.
 		std::unique_ptr<heif_encoding_options, decltype(&heif_encoding_options_free)> encOpts(
 		    heif_encoding_options_alloc(), heif_encoding_options_free);
-		if (!encOpts) return std::unexpected("Failed to allocate heif_encoding_options.");
+		if (!encOpts)
+			return std::unexpected("Failed to allocate heif_encoding_options.");
 		encOpts->image_orientation = static_cast<heif_orientation>(doc.geometry.orientation);
 
 		heif_image_handle * outHandle = nullptr;

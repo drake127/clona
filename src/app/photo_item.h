@@ -80,7 +80,8 @@ struct PhotoItem
 	/// Computes physical pixel scale (image px -> physical display px) inside @p rect.
 	[[nodiscard]] float effectiveScale(const CellRect & rect, bool oneToOne, float zoom) const noexcept
 	{
-		if (imgWidth <= 0 || imgHeight <= 0 || rect.w <= 0.0f || rect.h <= 0.0f) return 1.0f;
+		if (imgWidth <= 0 || imgHeight <= 0 || rect.w <= 0.0f || rect.h <= 0.0f)
+			return 1.0f;
 		const float fit = std::min(rect.w / static_cast<float>(imgWidth), rect.h / static_cast<float>(imgHeight));
 		return (oneToOne ? 1.0f : fit) * zoom;
 	}
@@ -92,7 +93,8 @@ struct PhotoItem
 	                                                    bool isActiveTile, float paddingPx = 0.0f,
 	                                                    bool applyGainMap = false) const noexcept
 	{
-		if (!gpuTex || imgWidth <= 0 || imgHeight <= 0) return std::nullopt;
+		if (!gpuTex || imgWidth <= 0 || imgHeight <= 0)
+			return std::nullopt;
 
 		const CellRect inner{
 		    rect.x + paddingPx,
@@ -123,7 +125,8 @@ struct PhotoItem
 		const float clipX1 = std::clamp(dx1, visX0, visX1);
 		const float clipY0 = std::clamp(dy0, visY0, visY1);
 		const float clipY1 = std::clamp(dy1, visY0, visY1);
-		if (clipX1 <= clipX0 || clipY1 <= clipY0) return std::nullopt;
+		if (clipX1 <= clipX0 || clipY1 <= clipY0)
+			return std::nullopt;
 
 		const bool useGm = applyGainMap && gainMapParams.has_value() && static_cast<bool>(gainMapTex);
 		const RectF visible{((clipX0 - dx0) / drawW) * w, ((clipY0 - dy0) / drawH) * h, ((clipX1 - dx0) / drawW) * w,

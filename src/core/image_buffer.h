@@ -124,7 +124,8 @@ struct ImageBuffer
 	{
 		const size_t stride = (w > 0) ? static_cast<size_t>(w) * static_cast<size_t>(bytesPerPixel(fmt)) : 0;
 		const size_t rows = (h > 0) ? static_cast<size_t>(h) : 0;
-		if (rows != 0 && stride > std::numeric_limits<size_t>::max() / rows) throw std::bad_array_new_length();
+		if (rows != 0 && stride > std::numeric_limits<size_t>::max() / rows)
+			throw std::bad_array_new_length();
 		const size_t bytes = stride * rows;
 		data = (bytes > 0) ? std::make_shared_for_overwrite<uint8_t[]>(bytes) : nullptr;
 		width = w;

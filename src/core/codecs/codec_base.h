@@ -38,7 +38,8 @@ template <typename T> [[nodiscard]] std::optional<T> parseNumber(std::string_vie
 {
 	T value{};
 	const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), value);
-	if (ec != std::errc{} || ptr != s.data() + s.size()) return std::nullopt;
+	if (ec != std::errc{} || ptr != s.data() + s.size())
+		return std::nullopt;
 	return value;
 }
 

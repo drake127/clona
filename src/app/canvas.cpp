@@ -70,7 +70,8 @@ void Canvas::setFiles(std::vector<QString> files, int startIndex)
 
 void Canvas::setViewMode(ViewMode mode)
 {
-	if (m_viewMode == mode) return;
+	if (m_viewMode == mode)
+		return;
 	m_viewMode = mode;
 	m_scrollAnimating = false;
 	resetView();
@@ -93,7 +94,8 @@ void Canvas::toggleBrowseMode()
 void Canvas::setBrowseTileSize(int logicalPx)
 {
 	const int clamped = std::clamp(logicalPx, kMinTileSize, kMaxTileSize);
-	if (m_browseTileSize == clamped) return;
+	if (m_browseTileSize == clamped)
+		return;
 	m_browseTileSize = clamped;
 	emit browseTileSizeChanged(m_browseTileSize);
 	if (m_viewMode == ViewMode::Browse)
@@ -109,10 +111,12 @@ void Canvas::setBrowseTileSize(int logicalPx)
 
 void Canvas::setScrollY(int physicalPx)
 {
-	if (m_viewMode != ViewMode::Browse) return;
+	if (m_viewMode != ViewMode::Browse)
+		return;
 	m_scrollAnimating = false;
 	const float clamped = std::clamp(static_cast<float>(physicalPx), 0.0f, m_layout.maxScrollY);
-	if (qFuzzyCompare(clamped + 1.0f, m_scrollY + 1.0f)) return;
+	if (qFuzzyCompare(clamped + 1.0f, m_scrollY + 1.0f))
+		return;
 	m_scrollY = m_scrollTarget = clamped;
 	syncVisibleItems();
 	scheduleRender();
@@ -120,7 +124,8 @@ void Canvas::setScrollY(int physicalPx)
 
 void Canvas::setGamutOverlay(bool enabled)
 {
-	if (m_gamutOverlay == enabled) return;
+	if (m_gamutOverlay == enabled)
+		return;
 	m_gamutOverlay = enabled;
 	emit gamutOverlayChanged(m_gamutOverlay);
 	emit statusChanged();
@@ -134,7 +139,8 @@ void Canvas::toggleGamutOverlay()
 
 void Canvas::setUltraHdrEnabled(bool enabled)
 {
-	if (m_ultraHdrEnabled == enabled) return;
+	if (m_ultraHdrEnabled == enabled)
+		return;
 	m_ultraHdrEnabled = enabled;
 	emit ultraHdrChanged(m_ultraHdrEnabled);
 	emit statusChanged();
@@ -159,7 +165,8 @@ void Canvas::startScrollAnimation(float targetScrollY)
 
 void Canvas::advanceScrollAnimation()
 {
-	if (!m_scrollAnimating) return;
+	if (!m_scrollAnimating)
+		return;
 	const float elapsed = static_cast<float>(m_scrollAnimTimer.elapsed());
 	const float t = std::clamp(elapsed / kScrollAnimDurationMs, 0.0f, 1.0f);
 	// Cubic ease-out: fast responsive start, smooth deceleration onto the target row.
@@ -186,7 +193,8 @@ void Canvas::emitScrollState()
 
 void Canvas::setUpscaler(Upscaler mode)
 {
-	if (m_upscaler == mode) return;
+	if (m_upscaler == mode)
+		return;
 	m_upscaler = mode;
 	emit upscalerChanged(m_upscaler);
 	emit statusChanged();
@@ -200,7 +208,8 @@ void Canvas::togglePixelized()
 
 void Canvas::setDownscaler(Downscaler filter)
 {
-	if (m_downscaler == filter) return;
+	if (m_downscaler == filter)
+		return;
 	m_downscaler = filter;
 	emit statusChanged();
 	scheduleRender();
@@ -243,7 +252,8 @@ void Canvas::zoomBy(float factor)
 
 bool Canvas::useNearestUpscale(float scale) const noexcept
 {
-	if (m_viewMode == ViewMode::Browse) return false;
+	if (m_viewMode == ViewMode::Browse)
+		return false;
 	switch (m_upscaler)
 	{
 	case Upscaler::Nearest:
@@ -274,10 +284,13 @@ std::pair<int, int> Canvas::desiredPhysicalSize() const noexcept
 
 int Canvas::desiredMaxDimBucket() const noexcept
 {
-	if (m_viewMode != ViewMode::Browse) return 0; // Full native resolution in Single & Filmstrip.
+	if (m_viewMode != ViewMode::Browse)
+		return 0; // Full native resolution in Single & Filmstrip.
 	const float physTile = m_browseTileSize * effectiveDpr();
-	if (physTile <= 480.0f) return 512;
-	if (physTile <= 960.0f) return 1024;
+	if (physTile <= 480.0f)
+		return 512;
+	if (physTile <= 960.0f)
+		return 1024;
 	return 2048;
 }
 
@@ -288,7 +301,8 @@ const LayoutCell * Canvas::cellAtWidgetPos(QPointF pos) const noexcept
 	const float py = static_cast<float>(pos.y()) * dpr;
 	for (const LayoutCell & cell : m_layout.cells)
 	{
-		if (cell.rect.contains(px, py)) return &cell;
+		if (cell.rect.contains(px, py))
+			return &cell;
 	}
 	return nullptr;
 }
@@ -299,14 +313,18 @@ const LayoutCell * Canvas::cellAtWidgetPos(QPointF pos) const noexcept
 
 bool Canvas::ensureRendererReady()
 {
-	if (m_renderer.isReady()) return true;
-	if (m_renderer.initFailed() || !isExposed()) return false;
+	if (m_renderer.isReady())
+		return true;
+	if (m_renderer.initFailed() || !isExposed())
+		return false;
 
 	auto * pni = QGuiApplication::platformNativeInterface();
-	if (!pni) return false;
+	if (!pni)
+		return false;
 	auto * wlDisplay = static_cast<wl_display *>(pni->nativeResourceForIntegration("wl_display"));
 	auto * wlSurface = static_cast<wl_surface *>(pni->nativeResourceForWindow("surface", this));
-	if (!wlDisplay || !wlSurface) return false;
+	if (!wlDisplay || !wlSurface)
+		return false;
 
 	const QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
 	const std::string cacheFile =
@@ -314,7 +332,8 @@ bool Canvas::ensureRendererReady()
 
 	if (!m_renderer.init(wlDisplay, wlSurface, cacheFile))
 	{
-		if (m_renderer.initFailed()) emit rendererFailed(QString::fromStdString(m_renderer.initError()));
+		if (m_renderer.initFailed())
+			emit rendererFailed(QString::fromStdString(m_renderer.initError()));
 		return false;
 	}
 
@@ -322,12 +341,14 @@ bool Canvas::ensureRendererReady()
 	m_renderer.setDisplayColorEventCallback(
 	    [self](const DisplayColorEvent &)
 	    {
-		    if (!self) return;
+		    if (!self)
+			    return;
 		    QMetaObject::invokeMethod(
 		        self,
 		        [self]
 		        {
-			        if (!self) return;
+			        if (!self)
+				        return;
 			        self->scheduleRender();
 			        emit self->statusChanged();
 		        },
@@ -350,7 +371,8 @@ void Canvas::releaseRenderer()
 
 void Canvas::scheduleRender()
 {
-	if (!isExposed() || m_renderScheduled) return;
+	if (!isExposed() || m_renderScheduled)
+		return;
 	m_renderScheduled = true;
 	requestUpdate();
 }
@@ -375,7 +397,8 @@ bool Canvas::event(QEvent * e)
 	if (e->type() == QEvent::UpdateRequest)
 	{
 		m_renderScheduled = false;
-		if (isExposed()) renderFrame();
+		if (isExposed())
+			renderFrame();
 		return true;
 	}
 	// The Vulkan swapchain and the color management objects must go before the wl_surface they are built on.
@@ -396,7 +419,8 @@ bool Canvas::event(QEvent * e)
 
 void Canvas::renderFrame()
 {
-	if (!ensureRendererReady()) return;
+	if (!ensureRendererReady())
+		return;
 
 	if (m_scrollAnimating)
 	{
@@ -425,10 +449,12 @@ void Canvas::renderFrame()
 				highlight = {true, cell.rect.x, hy0, cell.rect.w, hy1 - hy0};
 			}
 		}
-		if (cell.fileIndex < 0 || cell.fileIndex >= static_cast<int>(m_files.size())) continue;
+		if (cell.fileIndex < 0 || cell.fileIndex >= static_cast<int>(m_files.size()))
+			continue;
 
 		auto it = m_items.find(m_files[cell.fileIndex]);
-		if (it == m_items.end()) continue;
+		if (it == m_items.end())
+			continue;
 		PhotoItem & item = it->second;
 
 		if (item.texDirty && !item.pendingImage.isEmpty())
@@ -481,7 +507,8 @@ void Canvas::applyZoom(float factor, QPointF anchorWidgetPos)
 {
 	const float newZoom = std::clamp(m_zoom * factor, kMinZoom, kMaxZoom);
 	const float actualFactor = newZoom / m_zoom;
-	if (qFuzzyCompare(actualFactor, 1.0f)) return;
+	if (qFuzzyCompare(actualFactor, 1.0f))
+		return;
 
 	const float dpr = effectiveDpr();
 	const LayoutCell * cell = cellAtWidgetPos(anchorWidgetPos);
@@ -504,7 +531,8 @@ void Canvas::applyZoom(float factor, QPointF anchorWidgetPos)
 void Canvas::wheelEvent(QWheelEvent * e)
 {
 	const int dy = e->angleDelta().y();
-	if (dy == 0) return;
+	if (dy == 0)
+		return;
 
 	if (m_viewMode == ViewMode::Browse)
 	{
@@ -527,7 +555,8 @@ void Canvas::wheelEvent(QWheelEvent * e)
 
 void Canvas::mouseDoubleClickEvent(QMouseEvent * e)
 {
-	if (e->button() != Qt::LeftButton) return;
+	if (e->button() != Qt::LeftButton)
+		return;
 
 	if (m_viewMode == ViewMode::Browse)
 	{
@@ -556,7 +585,8 @@ void Canvas::mousePressEvent(QMouseEvent * e)
 
 void Canvas::mouseMoveEvent(QMouseEvent * e)
 {
-	if (m_viewMode == ViewMode::Browse) return;
+	if (m_viewMode == ViewMode::Browse)
+		return;
 	if (e->buttons() & Qt::LeftButton)
 	{
 		const QPointF delta = e->position() - m_lastPos;
@@ -571,11 +601,14 @@ void Canvas::mouseMoveEvent(QMouseEvent * e)
 
 void Canvas::mouseReleaseEvent(QMouseEvent * e)
 {
-	if (e->button() != Qt::LeftButton) return;
-	if ((e->position() - m_pressPos).manhattanLength() >= 6.0) return;
+	if (e->button() != Qt::LeftButton)
+		return;
+	if ((e->position() - m_pressPos).manhattanLength() >= 6.0)
+		return;
 
 	const LayoutCell * cell = cellAtWidgetPos(e->position());
-	if (!cell || cell->fileIndex < 0) return;
+	if (!cell || cell->fileIndex < 0)
+		return;
 
 	if (cell->fileIndex != m_index)
 	{
@@ -598,7 +631,8 @@ void Canvas::keyPressEvent(QKeyEvent * e)
 		break;
 	case Qt::Key_Return:
 	case Qt::Key_Enter:
-		if (m_viewMode == ViewMode::Browse && !m_files.empty()) setViewMode(ViewMode::Single);
+		if (m_viewMode == ViewMode::Browse && !m_files.empty())
+			setViewMode(ViewMode::Single);
 		break;
 	case Qt::Key_Tab:
 	case Qt::Key_B:
@@ -608,10 +642,12 @@ void Canvas::keyPressEvent(QKeyEvent * e)
 		emit fullscreenToggleRequested();
 		break;
 	case Qt::Key_Up:
-		if (m_viewMode == ViewMode::Browse) stepRow(-1);
+		if (m_viewMode == ViewMode::Browse)
+			stepRow(-1);
 		break;
 	case Qt::Key_Down:
-		if (m_viewMode == ViewMode::Browse) stepRow(+1);
+		if (m_viewMode == ViewMode::Browse)
+			stepRow(+1);
 		break;
 	case Qt::Key_Space:
 	case Qt::Key_J:
@@ -642,7 +678,8 @@ void Canvas::keyPressEvent(QKeyEvent * e)
 
 void Canvas::stepImage(int delta)
 {
-	if (m_files.empty()) return;
+	if (m_files.empty())
+		return;
 	const int n = static_cast<int>(m_files.size());
 	m_index = (m_index + delta % n + n) % n;
 	resetView();
@@ -658,21 +695,24 @@ void Canvas::stepImage(int delta)
 
 void Canvas::stepRow(int rowDelta)
 {
-	if (m_files.empty()) return;
+	if (m_files.empty())
+		return;
 	const int step = rowDelta * std::max(m_layout.cols, 1);
 	jumpTo(m_index + step);
 }
 
 void Canvas::stepPage(int pageDelta)
 {
-	if (m_files.empty()) return;
+	if (m_files.empty())
+		return;
 	const int step = pageDelta * std::max(m_layout.pageSize, 1);
 	jumpTo(m_index + step);
 }
 
 void Canvas::jumpTo(int idx)
 {
-	if (m_files.empty()) return;
+	if (m_files.empty())
+		return;
 	m_index = std::clamp(idx, 0, static_cast<int>(m_files.size()) - 1);
 	resetView();
 	if (m_viewMode == ViewMode::Browse)
@@ -687,18 +727,21 @@ void Canvas::jumpTo(int idx)
 
 void Canvas::jumpToLast()
 {
-	if (!m_files.empty()) jumpTo(static_cast<int>(m_files.size()) - 1);
+	if (!m_files.empty())
+		jumpTo(static_cast<int>(m_files.size()) - 1);
 }
 
 void Canvas::deleteActiveFile(bool permanent)
 {
-	if (m_files.empty() || m_index < 0 || m_index >= static_cast<int>(m_files.size())) return;
+	if (m_files.empty() || m_index < 0 || m_index >= static_cast<int>(m_files.size()))
+		return;
 
 	const QString path = m_files[m_index];
 	const bool ok = permanent ? QFile::remove(path) : QFile::moveToTrash(path);
 	std::println(stderr, "clona: {}: {}", ok ? (permanent ? "removed permanently" : "moved to trash") : "delete failed",
 	             path.toStdString());
-	if (!ok) return;
+	if (!ok)
+		return;
 
 	m_cache.invalidate(path);
 	if (auto it = m_items.find(path); it != m_items.end())
@@ -767,7 +810,8 @@ void Canvas::syncVisibleItems()
 	QPointer<Canvas> self(this);
 	for (const LayoutCell & cell : m_layout.cells)
 	{
-		if (cell.fileIndex < 0 || cell.fileIndex >= static_cast<int>(m_files.size())) continue;
+		if (cell.fileIndex < 0 || cell.fileIndex >= static_cast<int>(m_files.size()))
+			continue;
 		const QString & path = m_files[cell.fileIndex];
 		if (auto it = m_items.find(path); it != m_items.end() && it->second.maxDimBucket == targetDim)
 		{
@@ -785,17 +829,20 @@ void Canvas::syncVisibleItems()
 		}
 
 		item.loading = !static_cast<bool>(item.gpuTex);
-		if (item.loading) item.sourceCS = QStringLiteral("Loading...");
+		if (item.loading)
+			item.sourceCS = QStringLiteral("Loading...");
 		const int prio = cell.isActive ? 20 : 10;
 		m_cache.requestAsync(path, targetDim, prio,
 		                     [self](const QString & p, int dim, auto res)
 		                     {
-			                     if (!self) return;
+			                     if (!self)
+				                     return;
 			                     QMetaObject::invokeMethod(
 			                         self,
 			                         [self, p, dim, r = std::move(res)]() mutable
 			                         {
-				                         if (self) self->onImageDecoded(p, dim, std::move(r));
+				                         if (self)
+					                         self->onImageDecoded(p, dim, std::move(r));
 			                         },
 			                         Qt::QueuedConnection);
 		                     });
@@ -816,7 +863,8 @@ void Canvas::syncVisibleItems()
 void Canvas::onImageDecoded(const QString & path, int maxDim, std::expected<DecodedImage, std::string> result)
 {
 	auto it = m_items.find(path);
-	if (it == m_items.end() || it->second.maxDimBucket != maxDim) return;
+	if (it == m_items.end() || it->second.maxDimBucket != maxDim)
+		return;
 
 	PhotoItem & item = it->second;
 	if (result)
@@ -842,7 +890,8 @@ void Canvas::onImageDecoded(const QString & path, int maxDim, std::expected<Deco
 void Canvas::prefetchNeighbors()
 {
 	const int n = static_cast<int>(m_files.size());
-	if (n <= 1 || m_layout.cells.empty()) return;
+	if (n <= 1 || m_layout.cells.empty())
+		return;
 
 	const int targetDim = desiredMaxDimBucket();
 	if (m_viewMode == ViewMode::Browse)
@@ -865,7 +914,8 @@ void Canvas::prefetchNeighbors()
 	for (int off : offsets)
 	{
 		const int idx = m_index + off;
-		if (idx < 0 || idx >= n) continue;
+		if (idx < 0 || idx >= n)
+			continue;
 		if (!m_cache.get(m_files[idx], 0))
 		{
 			m_cache.requestAsync(m_files[idx], 0, /*priority=*/-10, nullptr);
@@ -882,7 +932,8 @@ void Canvas::updateDirectoryWatcher()
 	if (!m_files.empty() && m_index < static_cast<int>(m_files.size()))
 	{
 		const QString dir = QFileInfo(m_files[m_index]).absolutePath();
-		if (!dir.isEmpty()) m_dirWatcher.addPath(dir);
+		if (!dir.isEmpty())
+			m_dirWatcher.addPath(dir);
 	}
 }
 
@@ -892,7 +943,8 @@ void Canvas::onDirectoryChanged(const QString & dirPath)
 	    (!m_files.empty() && m_index < static_cast<int>(m_files.size())) ? m_files[m_index] : QString();
 
 	auto [newFiles, unused] = buildFileList({dirPath});
-	if (newFiles == m_files) return;
+	if (newFiles == m_files)
+		return;
 
 	int newIdx = 0;
 	if (!currentPath.isEmpty())

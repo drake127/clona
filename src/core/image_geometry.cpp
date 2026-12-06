@@ -9,7 +9,8 @@ namespace clona
 
 std::optional<Orientation> orientationFromExif(int value) noexcept
 {
-	if (value < 1 || value > 8) return std::nullopt;
+	if (value < 1 || value > 8)
+		return std::nullopt;
 	return static_cast<Orientation>(value);
 }
 
@@ -49,7 +50,8 @@ Orientation composeOrientations(Orientation first, Orientation second) noexcept
 	{
 		const auto candidate = static_cast<Orientation>(value);
 		const OrientationSteps c = orientationSteps(candidate);
-		if (c.mirror == mirror && c.clockwiseTurns == turns) return candidate;
+		if (c.mirror == mirror && c.clockwiseTurns == turns)
+			return candidate;
 	}
 	return Orientation::Normal;
 }
@@ -65,7 +67,8 @@ struct Size
 
 Size croppedSize(const ImageGeometry & geometry, int storedWidth, int storedHeight) noexcept
 {
-	if (geometry.crop) return {geometry.crop->width, geometry.crop->height};
+	if (geometry.crop)
+		return {geometry.crop->width, geometry.crop->height};
 	return {storedWidth, storedHeight};
 }
 
@@ -107,7 +110,8 @@ StoredSampling mapDisplayRectToStored(const ImageGeometry & geometry, int stored
 			y = prevY;
 			std::swap(width, height);
 		}
-		if (steps.mirror) x = cw - x;
+		if (steps.mirror)
+			x = cw - x;
 		return std::pair{x, y};
 	};
 
@@ -119,7 +123,8 @@ StoredSampling mapDisplayRectToStored(const ImageGeometry & geometry, int stored
 
 	RectF crop{offsetX + std::min(ax, bx), offsetY + std::min(ay, by), offsetX + std::max(ax, bx),
 	           offsetY + std::max(ay, by)};
-	if (steps.mirror) std::swap(crop.x0, crop.x1);
+	if (steps.mirror)
+		std::swap(crop.x0, crop.x1);
 	return {crop, steps.clockwiseTurns};
 }
 
@@ -138,7 +143,8 @@ void cropDisplayed(ImageGeometry & geometry, int storedWidth, int storedHeight, 
 
 void scaleCrop(ImageGeometry & geometry, int fromWidth, int fromHeight, int toWidth, int toHeight) noexcept
 {
-	if (!geometry.crop || fromWidth <= 0 || fromHeight <= 0) return;
+	if (!geometry.crop || fromWidth <= 0 || fromHeight <= 0)
+		return;
 	const double sx = static_cast<double>(toWidth) / fromWidth;
 	const double sy = static_cast<double>(toHeight) / fromHeight;
 	const PixelRect c = *geometry.crop;

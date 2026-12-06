@@ -39,12 +39,14 @@ using TexGuard = ScopedGpuTex;
 bool writePng16(const QString & path, int w, int h, const std::vector<uint16_t> & rgb16)
 {
 	FILE * fp = std::fopen(path.toStdString().c_str(), "wb");
-	if (!fp) return false;
+	if (!fp)
+		return false;
 	png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
 	png_infop info = png ? png_create_info_struct(png) : nullptr;
 	if (!png || !info || setjmp(png_jmpbuf(png)))
 	{
-		if (png) png_destroy_write_struct(&png, &info);
+		if (png)
+			png_destroy_write_struct(&png, &info);
 		std::fclose(fp);
 		return false;
 	}
@@ -75,7 +77,8 @@ bool writeJxlUint16(const QString & path, int w, int h, int bitDepth, const std:
                     const JxlColorEncoding * colorEncoding = nullptr)
 {
 	auto enc = JxlEncoderMake(nullptr);
-	if (!enc) return false;
+	if (!enc)
+		return false;
 	JxlBasicInfo info{};
 	JxlEncoderInitBasicInfo(&info);
 	info.xsize = static_cast<uint32_t>(w);
@@ -83,11 +86,13 @@ bool writeJxlUint16(const QString & path, int w, int h, int bitDepth, const std:
 	info.bits_per_sample = static_cast<uint32_t>(bitDepth);
 	info.num_color_channels = 3;
 	info.uses_original_profile = JXL_TRUE;
-	if (JxlEncoderSetBasicInfo(enc.get(), &info) != JXL_ENC_SUCCESS) return false;
+	if (JxlEncoderSetBasicInfo(enc.get(), &info) != JXL_ENC_SUCCESS)
+		return false;
 
 	JxlColorEncoding ce{};
 	JxlColorEncodingSetToSRGB(&ce, JXL_FALSE);
-	if (JxlEncoderSetColorEncoding(enc.get(), colorEncoding ? colorEncoding : &ce) != JXL_ENC_SUCCESS) return false;
+	if (JxlEncoderSetColorEncoding(enc.get(), colorEncoding ? colorEncoding : &ce) != JXL_ENC_SUCCESS)
+		return false;
 
 	JxlEncoderFrameSettings * opts = JxlEncoderFrameSettingsCreate(enc.get(), nullptr);
 	JxlEncoderSetFrameLossless(opts, JXL_TRUE);
@@ -125,7 +130,8 @@ bool writeJxlUint16(const QString & path, int w, int h, int bitDepth, const std:
 bool writeJpegSolid(const QString & path, int w, int h, uint8_t r, uint8_t g, uint8_t b)
 {
 	FILE * fp = std::fopen(path.toStdString().c_str(), "wb");
-	if (!fp) return false;
+	if (!fp)
+		return false;
 	jpeg_compress_struct cinfo{};
 	jpeg_error_mgr jerr{};
 	cinfo.err = jpeg_std_error(&jerr);
@@ -670,7 +676,8 @@ private slots:
 		for (const std::string & guess : docRes->guesses)
 			guesses << QString::fromStdString(guess);
 		QCOMPARE(guesses, expectedGuesses);
-		if (maxCll == 0) return;
+		if (maxCll == 0)
+			return;
 
 		// The display shows the whole range of the image, so nothing is tone-mapped and SDR white stays 1.0.
 		TexGuard tex{m_renderer, {}};

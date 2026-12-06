@@ -55,11 +55,13 @@ std::vector<uint8_t> extractJpegIcc(j_decompress_ptr cinfo)
 			}
 		}
 	}
-	if (total == 0) return {};
+	if (total == 0)
+		return {};
 	std::vector<uint8_t> icc;
 	for (int i = 1; i <= total; ++i)
 	{
-		if (chunks[i].empty()) return {};
+		if (chunks[i].empty())
+			return {};
 		icc.insert(icc.end(), chunks[i].begin(), chunks[i].end());
 	}
 	return icc;
@@ -75,7 +77,8 @@ std::vector<uint8_t> extractJpegIcc(j_decompress_ptr cinfo)
 bool jpegReadHeader(jpeg_decompress_struct & cinfo, std::span<const uint8_t> bytes, int maxDimension,
                     bool asGray) noexcept
 {
-	if (setjmp(reinterpret_cast<JpegErrorMgr *>(cinfo.err)->env)) return false;
+	if (setjmp(reinterpret_cast<JpegErrorMgr *>(cinfo.err)->env))
+		return false;
 
 	jpeg_create_decompress(&cinfo);
 	jpeg_save_markers(&cinfo, JPEG_APP0 + 2, 0xFFFF);
@@ -110,7 +113,8 @@ bool jpegReadHeader(jpeg_decompress_struct & cinfo, std::span<const uint8_t> byt
 /// Decodes all scanlines into caller-owned memory with @p stride bytes per row. Returns false on libjpeg error.
 bool jpegReadPixels(jpeg_decompress_struct & cinfo, uint8_t * dst, size_t stride) noexcept
 {
-	if (setjmp(reinterpret_cast<JpegErrorMgr *>(cinfo.err)->env)) return false;
+	if (setjmp(reinterpret_cast<JpegErrorMgr *>(cinfo.err)->env))
+		return false;
 
 	jpeg_start_decompress(&cinfo);
 	while (cinfo.output_scanline < cinfo.output_height)
@@ -141,7 +145,8 @@ std::expected<ImageDocument, std::string> decodeJpegRawBytes(std::span<const uin
 	doc.primary.allocate(static_cast<int>(cinfo.output_width), static_cast<int>(cinfo.output_height),
 	                     outGray ? PixelFormat::Gray8 : PixelFormat::Rgba8, false);
 	// APP2 markers are saved while reading the header and freed by jpeg_finish_decompress().
-	if (std::vector<uint8_t> icc = extractJpegIcc(&cinfo); !icc.empty()) doc.color = IccProfile{std::move(icc)};
+	if (std::vector<uint8_t> icc = extractJpegIcc(&cinfo); !icc.empty())
+		doc.color = IccProfile{std::move(icc)};
 
 	if (!jpegReadPixels(cinfo, doc.primary.rawData(), doc.primary.strideBytes))
 	{
@@ -164,7 +169,8 @@ std::optional<ExtractedJpegGainMap> extractJpegGainMapInfo(std::span<const uint8
 
 	auto loadPrimXmp = [&]()
 	{
-		if (havePrimXmp) return;
+		if (havePrimXmp)
+			return;
 		havePrimXmp = true;
 		try
 		{
@@ -181,13 +187,15 @@ std::optional<ExtractedJpegGainMap> extractJpegGainMapInfo(std::span<const uint8
 
 	auto tryParseSpan = [&](std::span<const uint8_t> span) -> std::optional<ExtractedJpegGainMap>
 	{
-		if (auto iso = parseJpegIsoApp2(span)) return ExtractedJpegGainMap{*iso, span};
+		if (auto iso = parseJpegIsoApp2(span))
+			return ExtractedJpegGainMap{*iso, span};
 		try
 		{
 			if (auto gmImg = Exiv2::ImageFactory::open(span.data(), span.size()))
 			{
 				gmImg->readMetadata();
-				if (auto xmp = FormatCodec::parseHdrgmXmp(gmImg->xmpData())) return ExtractedJpegGainMap{*xmp, span};
+				if (auto xmp = FormatCodec::parseHdrgmXmp(gmImg->xmpData()))
+					return ExtractedJpegGainMap{*xmp, span};
 			}
 		}
 		catch (...)
@@ -198,7 +206,8 @@ std::optional<ExtractedJpegGainMap> extractJpegGainMapInfo(std::span<const uint8
 
 	if (gmSpan)
 	{
-		if (auto res = tryParseSpan(*gmSpan)) return res;
+		if (auto res = tryParseSpan(*gmSpan))
+			return res;
 	}
 
 	// Fallback to XMP GContainer:Directory
@@ -209,13 +218,16 @@ std::optional<ExtractedJpegGainMap> extractJpegGainMapInfo(std::span<const uint8
 		const auto sub = bytes.subspan(bytes.size() - static_cast<size_t>(gmLen));
 		if (sub.size() >= 4 && sub[0] == 0xFF && sub[1] == 0xD8)
 		{
-			if (auto res = tryParseSpan(sub)) return res;
-			if (auto xmp = FormatCodec::parseHdrgmXmp(primXmp)) return ExtractedJpegGainMap{*xmp, sub};
+			if (auto res = tryParseSpan(sub))
+				return res;
+			if (auto xmp = FormatCodec::parseHdrgmXmp(primXmp))
+				return ExtractedJpegGainMap{*xmp, sub};
 		}
 	}
 	if (gmSpan)
 	{
-		if (auto xmp = FormatCodec::parseHdrgmXmp(primXmp)) return ExtractedJpegGainMap{*xmp, *gmSpan};
+		if (auto xmp = FormatCodec::parseHdrgmXmp(primXmp))
+			return ExtractedJpegGainMap{*xmp, *gmSpan};
 	}
 	return std::nullopt;
 }
@@ -241,7 +253,8 @@ void jpegDestinationInit(j_compress_ptr cinfo) noexcept
 	JpegMemoryDestination & d = jpegDestination(cinfo);
 	constexpr size_t kInitialCapacity = 64 * 1024;
 	d.buffer = static_cast<unsigned char *>(std::malloc(kInitialCapacity));
-	if (!d.buffer) ERREXIT1(cinfo, JERR_OUT_OF_MEMORY, 0); // longjmps, never returns.
+	if (!d.buffer)
+		ERREXIT1(cinfo, JERR_OUT_OF_MEMORY, 0); // longjmps, never returns.
 	d.capacity = kInitialCapacity;
 	d.pub.next_output_byte = d.buffer;
 	d.pub.free_in_buffer = d.capacity;
@@ -251,7 +264,8 @@ boolean jpegDestinationGrow(j_compress_ptr cinfo) noexcept
 {
 	JpegMemoryDestination & d = jpegDestination(cinfo);
 	auto * grown = static_cast<unsigned char *>(std::realloc(d.buffer, d.capacity * 2));
-	if (!grown) ERREXIT1(cinfo, JERR_OUT_OF_MEMORY, 1); // longjmps; d.buffer stays valid and owned.
+	if (!grown)
+		ERREXIT1(cinfo, JERR_OUT_OF_MEMORY, 1); // longjmps; d.buffer stays valid and owned.
 	d.buffer = grown;
 	d.pub.next_output_byte = grown + d.capacity;
 	d.pub.free_in_buffer = d.capacity;
@@ -265,7 +279,8 @@ void jpegDestinationTerm(j_compress_ptr /*cinfo*/) noexcept {}
 bool jpegCompress(jpeg_compress_struct & cinfo, JpegMemoryDestination & dest, const ImageBuffer & src, bool isGray,
                   int quality, bool progressive, std::span<const std::vector<uint8_t>> iccMarkers) noexcept
 {
-	if (setjmp(reinterpret_cast<JpegErrorMgr *>(cinfo.err)->env)) return false;
+	if (setjmp(reinterpret_cast<JpegErrorMgr *>(cinfo.err)->env))
+		return false;
 
 	jpeg_create_compress(&cinfo);
 	cinfo.dest = &dest.pub;
@@ -276,7 +291,8 @@ bool jpegCompress(jpeg_compress_struct & cinfo, JpegMemoryDestination & dest, co
 
 	jpeg_set_defaults(&cinfo);
 	jpeg_set_quality(&cinfo, quality, TRUE);
-	if (progressive) jpeg_simple_progression(&cinfo);
+	if (progressive)
+		jpeg_simple_progression(&cinfo);
 
 	jpeg_start_compress(&cinfo, TRUE);
 	for (const std::vector<uint8_t> & marker : iccMarkers)
@@ -361,10 +377,12 @@ public:
 		int h = static_cast<int>(cinfo.image_height);
 
 		const int orient = readJpegExifOrientationFast(bytes);
-		if (orient >= 5 && orient <= 8) std::swap(w, h);
+		if (orient >= 5 && orient <= 8)
+			std::swap(w, h);
 
 		ImageProbeInfo info{w, h, std::nullopt, "JPEG"};
-		if (auto gm = extractJpegGainMapInfo(bytes)) info.gainMap = gm->params;
+		if (auto gm = extractJpegGainMapInfo(bytes))
+			info.gainMap = gm->params;
 		return info;
 	}
 
@@ -372,11 +390,13 @@ public:
 	                                                 int maxDimension, bool decodeGainMap) const override
 	{
 		auto docRes = decodeJpegRawBytes(bytes, maxDimension, false);
-		if (!docRes) return std::unexpected(docRes.error());
+		if (!docRes)
+			return std::unexpected(docRes.error());
 
 		const int primOrient = readJpegExifOrientationFast(bytes);
 		docRes->geometry.orientation = orientationFromExif(primOrient).value_or(Orientation::Normal);
-		if (maxDimension > 0) docRes->primary = docRes->primary.downscaleToMaxDim(maxDimension);
+		if (maxDimension > 0)
+			docRes->primary = docRes->primary.downscaleToMaxDim(maxDimension);
 
 		if (decodeGainMap)
 		{
@@ -406,7 +426,8 @@ public:
 	{
 		const std::span<const uint8_t> icc = settings.stripIcc ? std::span<const uint8_t>{} : iccBytes(doc.color);
 		auto primRes = encodeJpegToMemory(doc.primary, icc, settings.jpegQuality, settings.jpegProgressive);
-		if (!primRes) return std::unexpected(primRes.error());
+		if (!primRes)
+			return std::unexpected(primRes.error());
 
 		std::vector<uint8_t> primaryBytes = std::move(*primRes);
 		std::vector<uint8_t> gmBytes;
@@ -414,7 +435,8 @@ public:
 		if (doc.gainMap)
 		{
 			auto gmEnc = encodeJpegToMemory(doc.gainMap->image, {}, 95, false);
-			if (!gmEnc) return std::unexpected(gmEnc.error());
+			if (!gmEnc)
+				return std::unexpected(gmEnc.error());
 			gmBytes = std::move(*gmEnc);
 
 			try
@@ -446,7 +468,8 @@ public:
 			}
 
 			auto iso = serializeIso214961(doc.gainMap->params);
-			if (!iso) return std::unexpected(iso.error());
+			if (!iso)
+				return std::unexpected(iso.error());
 			injectJpegApp2Segment(gmBytes, buildJpegIsoApp2Payload(*iso));
 		}
 
@@ -457,8 +480,10 @@ public:
 				if (auto primImg = Exiv2::ImageFactory::open(primaryBytes.data(), primaryBytes.size()))
 				{
 					primImg->readMetadata();
-					if (meta.valid && !meta.exif.empty()) primImg->setExifData(meta.exif);
-					if (meta.valid && !meta.iptc.empty()) primImg->setIptcData(meta.iptc);
+					if (meta.valid && !meta.exif.empty())
+						primImg->setExifData(meta.exif);
+					if (meta.valid && !meta.iptc.empty())
+						primImg->setIptcData(meta.iptc);
 					Exiv2::XmpData xmp = meta.valid ? meta.xmp : Exiv2::XmpData{};
 					if (!gmBytes.empty())
 					{
@@ -470,7 +495,8 @@ public:
 						xmp["Xmp.Container.Directory[2]/Container:Item/Item:Semantic"] = "GainMap";
 						xmp["Xmp.Container.Directory[2]/Container:Item/Item:Length"] = formatNumber(gmBytes.size());
 					}
-					if (!xmp.empty()) primImg->setXmpData(xmp);
+					if (!xmp.empty())
+						primImg->setXmpData(xmp);
 					primImg->writeMetadata();
 					auto & io = primImg->io();
 					primaryBytes.resize(io.size());

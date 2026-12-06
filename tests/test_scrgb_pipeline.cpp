@@ -107,11 +107,14 @@ UniqueProfile createTestProfile(TestColorSpace cs)
 
 std::vector<uint8_t> serializeProfile(cmsHPROFILE prof)
 {
-	if (!prof) return {};
+	if (!prof)
+		return {};
 	cmsUInt32Number sz = 0;
-	if (!cmsSaveProfileToMem(prof, nullptr, &sz) || sz == 0) return {};
+	if (!cmsSaveProfileToMem(prof, nullptr, &sz) || sz == 0)
+		return {};
 	std::vector<uint8_t> out(sz);
-	if (!cmsSaveProfileToMem(prof, out.data(), &sz)) return {};
+	if (!cmsSaveProfileToMem(prof, out.data(), &sz))
+		return {};
 	out.resize(sz);
 	return out;
 }
@@ -171,7 +174,8 @@ bool writeJpegTestPattern(const QString & path, const std::vector<uint8_t> & icc
 	}
 
 	FILE * fp = std::fopen(path.toStdString().c_str(), "wb");
-	if (!fp) return false;
+	if (!fp)
+		return false;
 
 	jpeg_compress_struct cinfo{};
 	jpeg_error_mgr jerr{};
@@ -215,13 +219,15 @@ bool writePngTestPattern(const QString & path, int bitDepth, const std::vector<u
 	const int h = kPatchSize;
 
 	FILE * fp = std::fopen(path.toStdString().c_str(), "wb");
-	if (!fp) return false;
+	if (!fp)
+		return false;
 
 	png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
 	png_infop info = png ? png_create_info_struct(png) : nullptr;
 	if (!png || !info)
 	{
-		if (png) png_destroy_write_struct(&png, &info);
+		if (png)
+			png_destroy_write_struct(&png, &info);
 		std::fclose(fp);
 		return false;
 	}
@@ -297,7 +303,8 @@ bool writeJxlTestPattern(const QString & path, int bitDepth, const std::vector<u
 	const int h = kPatchSize;
 
 	auto enc = JxlEncoderMake(nullptr);
-	if (!enc) return false;
+	if (!enc)
+		return false;
 
 	JxlBasicInfo info{};
 	JxlEncoderInitBasicInfo(&info);
@@ -307,21 +314,25 @@ bool writeJxlTestPattern(const QString & path, int bitDepth, const std::vector<u
 	info.num_color_channels = 3;
 	info.num_extra_channels = 0;
 	info.uses_original_profile = JXL_TRUE;
-	if (JxlEncoderSetBasicInfo(enc.get(), &info) != JXL_ENC_SUCCESS) return false;
+	if (JxlEncoderSetBasicInfo(enc.get(), &info) != JXL_ENC_SUCCESS)
+		return false;
 
 	if (!icc.empty())
 	{
-		if (JxlEncoderSetICCProfile(enc.get(), icc.data(), icc.size()) != JXL_ENC_SUCCESS) return false;
+		if (JxlEncoderSetICCProfile(enc.get(), icc.data(), icc.size()) != JXL_ENC_SUCCESS)
+			return false;
 	}
 	else
 	{
 		JxlColorEncoding colorEnc{};
 		JxlColorEncodingSetToSRGB(&colorEnc, JXL_FALSE);
-		if (JxlEncoderSetColorEncoding(enc.get(), &colorEnc) != JXL_ENC_SUCCESS) return false;
+		if (JxlEncoderSetColorEncoding(enc.get(), &colorEnc) != JXL_ENC_SUCCESS)
+			return false;
 	}
 
 	JxlEncoderFrameSettings * opts = JxlEncoderFrameSettingsCreate(enc.get(), nullptr);
-	if (!opts) return false;
+	if (!opts)
+		return false;
 	JxlEncoderSetFrameLossless(opts, JXL_TRUE);
 
 	JxlPixelFormat fmt{};
@@ -349,7 +360,8 @@ bool writeJxlTestPattern(const QString & path, int bitDepth, const std::vector<u
 				}
 			}
 		}
-		if (JxlEncoderAddImageFrame(opts, &fmt, pixels.data(), pixels.size()) != JXL_ENC_SUCCESS) return false;
+		if (JxlEncoderAddImageFrame(opts, &fmt, pixels.data(), pixels.size()) != JXL_ENC_SUCCESS)
+			return false;
 	}
 	else
 	{

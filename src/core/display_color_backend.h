@@ -43,7 +43,8 @@ struct OutputDescription
 [[nodiscard]] inline OutputDescription outputDescriptionFor(const DisplayLuminance & display) noexcept
 {
 	const float headroom = display.headroomRatio();
-	if (headroom <= 1.01f) return {};
+	if (headroom <= 1.01f)
+		return {};
 	return {OutputSignal::Pq, std::round(kSdrWhiteNits * headroom)};
 }
 

@@ -29,7 +29,8 @@ struct JhgmBoxReader
 
 	void flush(JxlDecoder * dec)
 	{
-		if (!active) return;
+		if (!active)
+			return;
 		const size_t rem = JxlDecoderReleaseBoxBuffer(dec);
 		if (rem <= chunk.size())
 		{
@@ -52,7 +53,8 @@ struct JhgmBoxReader
 
 	void onNeedMoreOutput(JxlDecoder * dec)
 	{
-		if (!active) return;
+		if (!active)
+			return;
 		flush(dec);
 		active = true;
 		chunk.resize(65536);
@@ -70,9 +72,12 @@ std::expected<std::vector<uint8_t>, std::string> drainEncoder(JxlEncoder * enc)
 		size_t availOut = chunk.size();
 		const JxlEncoderStatus st = JxlEncoderProcessOutput(enc, &nextOut, &availOut);
 		const size_t written = static_cast<size_t>(nextOut - chunk.data());
-		if (written > 0) out.insert(out.end(), chunk.data(), chunk.data() + written);
-		if (st == JXL_ENC_SUCCESS) break;
-		if (st != JXL_ENC_NEED_MORE_OUTPUT) return std::unexpected("libjxl encoding error.");
+		if (written > 0)
+			out.insert(out.end(), chunk.data(), chunk.data() + written);
+		if (st == JXL_ENC_SUCCESS)
+			break;
+		if (st != JXL_ENC_NEED_MORE_OUTPUT)
+			return std::unexpected("libjxl encoding error.");
 	}
 	return out;
 }
@@ -80,7 +85,8 @@ std::expected<std::vector<uint8_t>, std::string> drainEncoder(JxlEncoder * enc)
 /// @p enc as a parametric description, if it is one Clona can display that way.
 std::optional<ParametricColor> parametricColor(const JxlColorEncoding & enc)
 {
-	if (enc.color_space != JXL_COLOR_SPACE_RGB && enc.color_space != JXL_COLOR_SPACE_GRAY) return std::nullopt;
+	if (enc.color_space != JXL_COLOR_SPACE_RGB && enc.color_space != JXL_COLOR_SPACE_GRAY)
+		return std::nullopt;
 	ParametricColor color;
 	// Gray is the same with any primaries of its white point.
 	const bool rgb = (enc.color_space == JXL_COLOR_SPACE_RGB);
@@ -131,7 +137,8 @@ std::expected<ImageDocument, std::string> decodeJxlBytes(std::span<const uint8_t
                                                          bool decodeGainMap, bool asGray = false)
 {
 	auto dec = JxlDecoderMake(nullptr);
-	if (!dec) return std::unexpected("Failed to create JxlDecoder.");
+	if (!dec)
+		return std::unexpected("Failed to create JxlDecoder.");
 
 	const size_t jxlThreads =
 	    (maxDimension > 0)
@@ -171,8 +178,10 @@ std::expected<ImageDocument, std::string> decodeJxlBytes(std::span<const uint8_t
 	for (;;)
 	{
 		const JxlDecoderStatus status = JxlDecoderProcessInput(dec.get());
-		if (status == JXL_DEC_ERROR) return std::unexpected("libjxl decoding error.");
-		if (status == JXL_DEC_NEED_MORE_INPUT) return std::unexpected("Truncated JPEG XL input.");
+		if (status == JXL_DEC_ERROR)
+			return std::unexpected("libjxl decoding error.");
+		if (status == JXL_DEC_NEED_MORE_INPUT)
+			return std::unexpected("Truncated JPEG XL input.");
 		if (status == JXL_DEC_BASIC_INFO)
 		{
 			if (JxlDecoderGetBasicInfo(dec.get(), &info) != JXL_DEC_SUCCESS)
@@ -194,7 +203,8 @@ std::expected<ImageDocument, std::string> decodeJxlBytes(std::span<const uint8_t
 			{
 				ParametricColor color = *parametric;
 				// For PQ the bound on the brightest pixel; what it means for linear values is not defined.
-				if (color.transfer == TransferFunction::Pq) color.hdr.maxCllNits = info.intensity_target;
+				if (color.transfer == TransferFunction::Pq)
+					color.hdr.maxCllNits = info.intensity_target;
 				doc.color = color;
 			}
 			else
@@ -212,7 +222,8 @@ std::expected<ImageDocument, std::string> decodeJxlBytes(std::span<const uint8_t
 						icc.clear();
 					}
 				}
-				if (!icc.empty()) doc.color = IccProfile{std::move(icc)};
+				if (!icc.empty())
+					doc.color = IccProfile{std::move(icc)};
 				const bool hdr = encoded && (enc.transfer_function == JXL_TRANSFER_FUNCTION_PQ ||
 				                             enc.transfer_function == JXL_TRANSFER_FUNCTION_HLG);
 				if (hdr)
@@ -229,7 +240,8 @@ std::expected<ImageDocument, std::string> decodeJxlBytes(std::span<const uint8_t
 		}
 		else if (status == JXL_DEC_NEED_IMAGE_OUT_BUFFER)
 		{
-			if (!haveInfo) return std::unexpected("JXL image frame before basic info.");
+			if (!haveInfo)
+				return std::unexpected("JXL image frame before basic info.");
 			const bool hasAlpha = (info.alpha_bits > 0);
 			PixelFormat dstFmt = PixelFormat::Rgba8;
 			JxlPixelFormat jxlFmt{};
@@ -275,7 +287,8 @@ std::expected<ImageDocument, std::string> decodeJxlBytes(std::span<const uint8_t
 		}
 	}
 
-	if (doc.primary.isEmpty()) return std::unexpected("JXL contained no image frame.");
+	if (doc.primary.isEmpty())
+		return std::unexpected("JXL contained no image frame.");
 	FormatCodec::recordUnknownHdrPeak(doc);
 
 	if (decodeGainMap && !jhgm.data.empty())
@@ -301,14 +314,16 @@ std::expected<ImageDocument, std::string> decodeJxlBytes(std::span<const uint8_t
 		}
 	}
 
-	if (maxDimension > 0) doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
+	if (maxDimension > 0)
+		doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
 	return doc;
 }
 
 std::expected<std::vector<uint8_t>, std::string> encodeJxlGainMapCodestream(const ImageBuffer & gmImg)
 {
 	auto enc = JxlEncoderMake(nullptr);
-	if (!enc) return std::unexpected("Failed to create JxlEncoder for gain map.");
+	if (!enc)
+		return std::unexpected("Failed to create JxlEncoder for gain map.");
 
 	const bool isGray = (gmImg.format == PixelFormat::Gray8);
 	const ImageBuffer src = isGray ? gmImg : gmImg.convertToRgba8();
@@ -364,7 +379,8 @@ public:
 	                                                 const QString & /*path*/) const override
 	{
 		auto dec = JxlDecoderMake(nullptr);
-		if (!dec) return std::unexpected("Failed to create JxlDecoder.");
+		if (!dec)
+			return std::unexpected("Failed to create JxlDecoder.");
 		JxlDecoderSetDecompressBoxes(dec.get(), JXL_TRUE);
 		if (JxlDecoderSubscribeEvents(dec.get(), JXL_DEC_BASIC_INFO | JXL_DEC_BOX) != JXL_DEC_SUCCESS)
 		{
@@ -410,7 +426,8 @@ public:
 		}
 		if (!jhgm.data.empty())
 		{
-			if (auto parsed = parseJhgmBox(jhgm.data)) out.gainMap = parseIso214961(parsed->isoMetadata);
+			if (auto parsed = parseJhgmBox(jhgm.data))
+				out.gainMap = parseIso214961(parsed->isoMetadata);
 		}
 		return out;
 	}
@@ -426,7 +443,8 @@ public:
 	                                        const PreparedMetadata & meta) const override
 	{
 		auto enc = JxlEncoderMake(nullptr);
-		if (!enc) return std::unexpected("Failed to create libjxl encoder.");
+		if (!enc)
+			return std::unexpected("Failed to create libjxl encoder.");
 
 		auto runner = JxlThreadParallelRunnerMake(nullptr, JxlThreadParallelRunnerDefaultNumWorkerThreads());
 		if (JxlEncoderSetParallelRunner(enc.get(), JxlThreadParallelRunner, runner.get()) != JXL_ENC_SUCCESS)
@@ -467,7 +485,8 @@ public:
 			basicInfo.bits_per_sample = 8;
 			basicInfo.alpha_bits = useAlpha ? 8 : 0;
 			pixFmt.data_type = JXL_TYPE_UINT8;
-			if (!useAlpha) tightBuf = stripAlphaToRgb8(converted);
+			if (!useAlpha)
+				tightBuf = stripAlphaToRgb8(converted);
 		}
 		else if (lossless)
 		{
@@ -475,7 +494,8 @@ public:
 			basicInfo.bits_per_sample = 16;
 			basicInfo.alpha_bits = useAlpha ? 16 : 0;
 			pixFmt.data_type = JXL_TYPE_UINT16;
-			if (!useAlpha) tightBuf = stripAlphaToRgb16(converted);
+			if (!useAlpha)
+				tightBuf = stripAlphaToRgb16(converted);
 		}
 		else
 		{
@@ -485,7 +505,8 @@ public:
 			basicInfo.alpha_bits = useAlpha ? 16 : 0;
 			basicInfo.alpha_exponent_bits = useAlpha ? 5 : 0;
 			pixFmt.data_type = JXL_TYPE_FLOAT16;
-			if (!useAlpha) tightBuf = stripAlphaToRgb16(converted);
+			if (!useAlpha)
+				tightBuf = stripAlphaToRgb16(converted);
 		}
 		const void * pixelPtr = useAlpha ? converted.rawData() : tightBuf.data();
 		const size_t pixelBytes = useAlpha ? converted.sizeInBytes() : tightBuf.size();
@@ -569,9 +590,11 @@ public:
 			if (doc.gainMap)
 			{
 				auto gmCodeRes = encodeJxlGainMapCodestream(doc.gainMap->image);
-				if (!gmCodeRes) return std::unexpected(gmCodeRes.error());
+				if (!gmCodeRes)
+					return std::unexpected(gmCodeRes.error());
 				auto iso = serializeIso214961(doc.gainMap->params);
-				if (!iso) return std::unexpected(iso.error());
+				if (!iso)
+					return std::unexpected(iso.error());
 				const std::vector<uint8_t> jhgmBuf = serializeJhgmBox(*iso, *gmCodeRes);
 				if (JxlEncoderAddBox(enc.get(), "jhgm", jhgmBuf.data(), jhgmBuf.size(), JXL_FALSE) != JXL_ENC_SUCCESS)
 				{
@@ -583,7 +606,8 @@ public:
 		JxlEncoderCloseInput(enc.get());
 
 		auto outBytes = drainEncoder(enc.get());
-		if (!outBytes) return std::unexpected(outBytes.error());
+		if (!outBytes)
+			return std::unexpected(outBytes.error());
 		return writeWholeFile(dstPath, *outBytes);
 	}
 };

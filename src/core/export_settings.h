@@ -148,12 +148,18 @@ struct ExportSettings
 [[nodiscard]] inline ExportFormat formatFromExtension(const QString & suffix)
 {
 	const QString ext = suffix.toLower();
-	if (ext == QStringLiteral("jxl")) return ExportFormat::Jxl;
-	if (ext == QStringLiteral("jpg") || ext == QStringLiteral("jpeg")) return ExportFormat::Jpeg;
-	if (ext == QStringLiteral("png")) return ExportFormat::Png;
-	if (ext == QStringLiteral("heic") || ext == QStringLiteral("heif")) return ExportFormat::Heic;
-	if (ext == QStringLiteral("avif")) return ExportFormat::Avif;
-	if (ext == QStringLiteral("webp")) return ExportFormat::Webp;
+	if (ext == QStringLiteral("jxl"))
+		return ExportFormat::Jxl;
+	if (ext == QStringLiteral("jpg") || ext == QStringLiteral("jpeg"))
+		return ExportFormat::Jpeg;
+	if (ext == QStringLiteral("png"))
+		return ExportFormat::Png;
+	if (ext == QStringLiteral("heic") || ext == QStringLiteral("heif"))
+		return ExportFormat::Heic;
+	if (ext == QStringLiteral("avif"))
+		return ExportFormat::Avif;
+	if (ext == QStringLiteral("webp"))
+		return ExportFormat::Webp;
 	return ExportFormat::SameAsSource;
 }
 

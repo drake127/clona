@@ -44,7 +44,8 @@ GainMapParams fromAvifGainMap(const avifGainMap & gm)
 ImageBuffer avifImageToBuffer(const avifImage * avif, bool preferGray = false)
 {
 	ImageBuffer out;
-	if (!avif || avif->width == 0 || avif->height == 0) return out;
+	if (!avif || avif->width == 0 || avif->height == 0)
+		return out;
 
 	if (preferGray && avif->yuvFormat == AVIF_PIXEL_FORMAT_YUV400 && avif->yuvPlanes[AVIF_CHAN_Y])
 	{
@@ -80,7 +81,8 @@ ImageBuffer avifImageToBuffer(const avifImage * avif, bool preferGray = false)
 	rgb.depth = use16 ? 16 : 8;
 	rgb.pixels = out.rawData();
 	rgb.rowBytes = static_cast<uint32_t>(out.strideBytes);
-	if (avifImageYUVToRGB(avif, &rgb) != AVIF_RESULT_OK) return {};
+	if (avifImageYUVToRGB(avif, &rgb) != AVIF_RESULT_OK)
+		return {};
 	return out;
 }
 
@@ -146,7 +148,8 @@ void writeOrientation(avifImage & img, Orientation orientation) noexcept
 		{
 			const Orientation candidate = composeOrientations(
 			    orientationForIrot(angle), mirror ? Orientation::MirrorHorizontal : Orientation::Normal);
-			if (candidate != orientation) continue;
+			if (candidate != orientation)
+				continue;
 			if (angle != 0)
 			{
 				img.transformFlags |= AVIF_TRANSFORM_IROT;
@@ -171,7 +174,8 @@ public:
 	                                                 const QString & /*path*/) const override
 	{
 		std::unique_ptr<avifDecoder, decltype(&avifDecoderDestroy)> dec(avifDecoderCreate(), avifDecoderDestroy);
-		if (!dec) return std::unexpected("Failed to create avifDecoder.");
+		if (!dec)
+			return std::unexpected("Failed to create avifDecoder.");
 
 		dec->imageContentToDecode = AVIF_IMAGE_CONTENT_ALL;
 		if (avifDecoderSetIOMemory(dec.get(), bytes.data(), bytes.size()) != AVIF_RESULT_OK ||
@@ -185,7 +189,8 @@ public:
 		const int w = static_cast<int>(dec->image->width);
 		const int h = static_cast<int>(dec->image->height);
 		ImageProbeInfo info{geometry.displayWidth(w, h), geometry.displayHeight(w, h), std::nullopt, "AVIF"};
-		if (dec->image->gainMap) info.gainMap = fromAvifGainMap(*dec->image->gainMap);
+		if (dec->image->gainMap)
+			info.gainMap = fromAvifGainMap(*dec->image->gainMap);
 		return info;
 	}
 
@@ -193,7 +198,8 @@ public:
 	                                                 int maxDimension, bool decodeGainMap) const override
 	{
 		std::unique_ptr<avifDecoder, decltype(&avifDecoderDestroy)> dec(avifDecoderCreate(), avifDecoderDestroy);
-		if (!dec) return std::unexpected("Failed to create avifDecoder.");
+		if (!dec)
+			return std::unexpected("Failed to create avifDecoder.");
 
 		dec->maxThreads = 4;
 		dec->imageContentToDecode = decodeGainMap ? (AVIF_IMAGE_CONTENT_COLOR_AND_ALPHA | AVIF_IMAGE_CONTENT_GAIN_MAP)
@@ -207,7 +213,8 @@ public:
 
 		ImageDocument doc;
 		doc.primary = avifImageToBuffer(dec->image, false);
-		if (doc.primary.isEmpty()) return std::unexpected("AVIF YUV->RGB conversion failed.");
+		if (doc.primary.isEmpty())
+			return std::unexpected("AVIF YUV->RGB conversion failed.");
 		// libavif leaves the pixels as stored; a gain map must have the same transformations as its image.
 		doc.geometry = readTransformations(*dec->image, doc.ignored);
 
@@ -230,7 +237,8 @@ public:
 		{
 			GainMapParams params = fromAvifGainMap(*dec->image->gainMap);
 			ImageBuffer gmImg = avifImageToBuffer(dec->image->gainMap->image, !params.isMultichannel);
-			if (!gmImg.isEmpty()) doc.gainMap = GainMapData{params, std::move(gmImg), {}};
+			if (!gmImg.isEmpty())
+				doc.gainMap = GainMapData{params, std::move(gmImg), {}};
 		}
 
 		if (maxDimension > 0)
@@ -254,7 +262,8 @@ public:
 		    avifImageCreate(static_cast<uint32_t>(doc.primary.width), static_cast<uint32_t>(doc.primary.height), depth,
 			                lossless ? AVIF_PIXEL_FORMAT_YUV444 : AVIF_PIXEL_FORMAT_YUV420),
 		    avifImageDestroy);
-		if (!img) return std::unexpected("Failed to allocate avifImage.");
+		if (!img)
+			return std::unexpected("Failed to allocate avifImage.");
 
 		img->yuvRange = AVIF_RANGE_FULL;
 		img->matrixCoefficients = lossless ? AVIF_MATRIX_COEFFICIENTS_IDENTITY : AVIF_MATRIX_COEFFICIENTS_BT601;
@@ -297,7 +306,8 @@ public:
 		if (doc.gainMap)
 		{
 			avifGainMap * gm = avifGainMapCreate();
-			if (!gm) return std::unexpected("avifGainMapCreate failed.");
+			if (!gm)
+				return std::unexpected("avifGainMapCreate failed.");
 			img->gainMap = gm;
 
 			const GainMapParams & p = doc.gainMap->params;
@@ -311,14 +321,16 @@ public:
 				                avifDoubleToSignedFraction(p.offsetSdr[c], &gm->baseOffset[c]) &&
 				                avifDoubleToSignedFraction(p.offsetHdr[c], &gm->alternateOffset[c]);
 			}
-			if (!representable) return std::unexpected("Gain map parameters cannot be stored as AVIF fractions.");
+			if (!representable)
+				return std::unexpected("Gain map parameters cannot be stored as AVIF fractions.");
 			gm->useBaseColorSpace = p.useBaseColorSpace ? AVIF_TRUE : AVIF_FALSE;
 
 			const bool isGray = (doc.gainMap->image.format == PixelFormat::Gray8);
 			gm->image = avifImageCreate(static_cast<uint32_t>(doc.gainMap->image.width),
 			                            static_cast<uint32_t>(doc.gainMap->image.height), 8,
 			                            isGray ? AVIF_PIXEL_FORMAT_YUV400 : AVIF_PIXEL_FORMAT_YUV444);
-			if (!gm->image) return std::unexpected("Failed to allocate AVIF gain map image.");
+			if (!gm->image)
+				return std::unexpected("Failed to allocate AVIF gain map image.");
 			gm->image->yuvRange = AVIF_RANGE_FULL;
 			gm->image->colorPrimaries = AVIF_COLOR_PRIMARIES_UNSPECIFIED;
 			gm->image->transferCharacteristics = AVIF_TRANSFER_CHARACTERISTICS_UNSPECIFIED;
@@ -354,7 +366,8 @@ public:
 		}
 
 		std::unique_ptr<avifEncoder, decltype(&avifEncoderDestroy)> enc(avifEncoderCreate(), avifEncoderDestroy);
-		if (!enc) return std::unexpected("avifEncoderCreate failed.");
+		if (!enc)
+			return std::unexpected("avifEncoderCreate failed.");
 		enc->maxThreads = 4;
 		enc->speed = 6;
 		enc->quality = lossless ? AVIF_QUALITY_LOSSLESS : std::clamp(settings.avifQuality, 0, 100);

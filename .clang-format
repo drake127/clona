@@ -11,7 +11,7 @@ ColumnLimit: 120
 
 # Braces on new line (Allman)
 BreakBeforeBraces: Allman
-AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortIfStatementsOnASingleLine: Never
 AllowShortFunctionsOnASingleLine: Inline
 AllowShortEnumsOnASingleLine: true
 AllowShortBlocksOnASingleLine: Empty

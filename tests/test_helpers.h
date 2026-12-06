@@ -28,7 +28,8 @@ struct CmsProfileDeleter
 {
 	void operator()(cmsHPROFILE p) const noexcept
 	{
-		if (p) cmsCloseProfile(p);
+		if (p)
+			cmsCloseProfile(p);
 	}
 };
 
@@ -36,7 +37,8 @@ struct CmsTransformDeleter
 {
 	void operator()(cmsHTRANSFORM t) const noexcept
 	{
-		if (t) cmsDeleteTransform(t);
+		if (t)
+			cmsDeleteTransform(t);
 	}
 };
 
@@ -44,7 +46,8 @@ struct CmsToneCurveDeleter
 {
 	void operator()(cmsToneCurve * c) const noexcept
 	{
-		if (c) cmsFreeToneCurve(c);
+		if (c)
+			cmsFreeToneCurve(c);
 	}
 };
 
@@ -68,9 +71,11 @@ inline std::vector<uint8_t> createDisplayP3Icc()
 	cmsToneCurve * curves[3] = {trc.get(), trc.get(), trc.get()};
 	UniqueProfile prof(cmsCreateRGBProfile(&kD65, &kP3, curves));
 	cmsUInt32Number sz = 0;
-	if (!prof || !cmsSaveProfileToMem(prof.get(), nullptr, &sz) || sz == 0) return {};
+	if (!prof || !cmsSaveProfileToMem(prof.get(), nullptr, &sz) || sz == 0)
+		return {};
 	std::vector<uint8_t> out(sz);
-	if (!cmsSaveProfileToMem(prof.get(), out.data(), &sz)) return {};
+	if (!cmsSaveProfileToMem(prof.get(), out.data(), &sz))
+		return {};
 	out.resize(sz);
 	return out;
 }
@@ -99,7 +104,8 @@ inline bool renderTile(VulkanRenderer & renderer, const TileDraw & tile, ImageBu
                        bool gamutOverlay = false, int dstW = 0, int dstH = 0,
                        Downscaler downscaler = Downscaler::Hermite)
 {
-	if (!tile.texture || !*tile.texture) return false;
+	if (!tile.texture || !*tile.texture)
+		return false;
 	const bool hasCrop = tile.srcX0 != tile.srcX1 || tile.srcY0 != tile.srcY1;
 	TileDraw placed = tile;
 	if (!hasCrop)
@@ -131,7 +137,8 @@ inline std::array<float, 4> readFp16Pixel(const ImageBuffer & buf, int x, int y)
 inline bool writeBytesFile(const QString & path, std::span<const uint8_t> data)
 {
 	QFile f(path);
-	if (!f.open(QIODevice::WriteOnly)) return false;
+	if (!f.open(QIODevice::WriteOnly))
+		return false;
 	return f.write(reinterpret_cast<const char *>(data.data()), static_cast<qint64>(data.size())) ==
 	       static_cast<qint64>(data.size());
 }
@@ -146,7 +153,8 @@ inline bool writeAvifCicp(const QString & path, int w, int h, int bitDepth, avif
 	    avifImageCreate(static_cast<uint32_t>(w), static_cast<uint32_t>(h), static_cast<uint32_t>(bitDepth),
 		                AVIF_PIXEL_FORMAT_YUV444),
 	    avifImageDestroy);
-	if (!img) return false;
+	if (!img)
+		return false;
 	img->colorPrimaries = primaries;
 	img->transferCharacteristics = transfer;
 	img->matrixCoefficients = AVIF_MATRIX_COEFFICIENTS_IDENTITY;
@@ -159,10 +167,12 @@ inline bool writeAvifCicp(const QString & path, int w, int h, int bitDepth, avif
 	rgb.depth = 16;
 	rgb.pixels = reinterpret_cast<uint8_t *>(const_cast<uint16_t *>(rgb16.data()));
 	rgb.rowBytes = static_cast<uint32_t>(w * 6);
-	if (avifImageRGBToYUV(img.get(), &rgb) != AVIF_RESULT_OK) return false;
+	if (avifImageRGBToYUV(img.get(), &rgb) != AVIF_RESULT_OK)
+		return false;
 
 	std::unique_ptr<avifEncoder, decltype(&avifEncoderDestroy)> enc(avifEncoderCreate(), avifEncoderDestroy);
-	if (!enc) return false;
+	if (!enc)
+		return false;
 	enc->quality = AVIF_QUALITY_LOSSLESS;
 	enc->speed = 10;
 	avifRWData outData = AVIF_DATA_EMPTY;

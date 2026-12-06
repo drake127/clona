@@ -39,7 +39,8 @@ void pushS32BE(std::vector<uint8_t> & out, int32_t v)
 bool pushSignedRat(std::vector<uint8_t> & out, float value)
 {
 	avifSignedFraction f{};
-	if (!avifDoubleToSignedFraction(value, &f)) return false;
+	if (!avifDoubleToSignedFraction(value, &f))
+		return false;
 	pushS32BE(out, f.n);
 	pushU32BE(out, f.d);
 	return true;
@@ -48,7 +49,8 @@ bool pushSignedRat(std::vector<uint8_t> & out, float value)
 bool pushUnsignedRat(std::vector<uint8_t> & out, float value)
 {
 	avifUnsignedFraction f{};
-	if (!avifDoubleToUnsignedFraction(value, &f)) return false;
+	if (!avifDoubleToUnsignedFraction(value, &f))
+		return false;
 	pushU32BE(out, f.n);
 	pushU32BE(out, f.d);
 	return true;
@@ -63,14 +65,16 @@ struct ByteReader
 
 	bool readU8(uint8_t & v) noexcept
 	{
-		if (!has(1)) return false;
+		if (!has(1))
+			return false;
 		v = data[pos++];
 		return true;
 	}
 
 	bool readU16BE(uint16_t & v) noexcept
 	{
-		if (!has(2)) return false;
+		if (!has(2))
+			return false;
 		v = static_cast<uint16_t>((static_cast<uint16_t>(data[pos]) << 8) | data[pos + 1]);
 		pos += 2;
 		return true;
@@ -78,7 +82,8 @@ struct ByteReader
 
 	bool readU32BE(uint32_t & v) noexcept
 	{
-		if (!has(4)) return false;
+		if (!has(4))
+			return false;
 		v = (static_cast<uint32_t>(data[pos]) << 24) | (static_cast<uint32_t>(data[pos + 1]) << 16) |
 		    (static_cast<uint32_t>(data[pos + 2]) << 8) | static_cast<uint32_t>(data[pos + 3]);
 		pos += 4;
@@ -88,7 +93,8 @@ struct ByteReader
 	bool readS32BE(int32_t & v) noexcept
 	{
 		uint32_t u = 0;
-		if (!readU32BE(u)) return false;
+		if (!readU32BE(u))
+			return false;
 		v = static_cast<int32_t>(u);
 		return true;
 	}
@@ -97,7 +103,8 @@ struct ByteReader
 	{
 		int32_t n = 0;
 		uint32_t d = 0;
-		if (!readS32BE(n) || !readU32BE(d) || d == 0) return false;
+		if (!readS32BE(n) || !readU32BE(d) || d == 0)
+			return false;
 		out = static_cast<float>(static_cast<double>(n) / static_cast<double>(d));
 		return true;
 	}
@@ -106,7 +113,8 @@ struct ByteReader
 	{
 		uint32_t n = 0;
 		uint32_t d = 0;
-		if (!readU32BE(n) || !readU32BE(d) || d == 0) return false;
+		if (!readU32BE(n) || !readU32BE(d) || d == 0)
+			return false;
 		out = static_cast<float>(static_cast<double>(n) / static_cast<double>(d));
 		return true;
 	}
@@ -129,16 +137,19 @@ uint32_t readU32Endian(const uint8_t * p, bool bigEndian) noexcept
 /// Finds the byte offset right after SOI and any leading APP0/APP1 markers where new APP2 segments belong.
 size_t findApp2InsertPos(std::span<const uint8_t> jpeg)
 {
-	if (jpeg.size() < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8) return 0;
+	if (jpeg.size() < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8)
+		return 0;
 	size_t pos = 2;
 	while (pos + 4 <= jpeg.size() && jpeg[pos] == 0xFF)
 	{
 		const uint8_t marker = jpeg[pos + 1];
-		if (marker == 0xDA || marker == 0xD9) break; // SOS / EOI
-		if (marker == 0xE0 || marker == 0xE1)        // Keep APP0 (JFIF) and APP1 (EXIF/XMP) ahead of APP2.
+		if (marker == 0xDA || marker == 0xD9)
+			break;                            // SOS / EOI
+		if (marker == 0xE0 || marker == 0xE1) // Keep APP0 (JFIF) and APP1 (EXIF/XMP) ahead of APP2.
 		{
 			const uint16_t segLen = static_cast<uint16_t>((static_cast<uint16_t>(jpeg[pos + 2]) << 8) | jpeg[pos + 3]);
-			if (segLen < 2 || pos + 2 + segLen > jpeg.size()) break;
+			if (segLen < 2 || pos + 2 + segLen > jpeg.size())
+				break;
 			pos += 2 + segLen;
 			continue;
 		}
@@ -221,18 +232,22 @@ std::expected<std::vector<uint8_t>, std::string> serializeIso214961(const GainMa
 	pushU16BE(out, 0); // writer_version
 
 	uint8_t flags = 0;
-	if (p.isMultichannel) flags |= 0x80u;
-	if (p.useBaseColorSpace) flags |= 0x40u;
+	if (p.isMultichannel)
+		flags |= 0x80u;
+	if (p.useBaseColorSpace)
+		flags |= 0x40u;
 	out.push_back(flags);
 
 	const char * invalid = nullptr;
 	const auto pushSigned = [&](float v, const char * name)
 	{
-		if (!pushSignedRat(out, v) && !invalid) invalid = name;
+		if (!pushSignedRat(out, v) && !invalid)
+			invalid = name;
 	};
 	const auto pushUnsigned = [&](float v, const char * name)
 	{
-		if (!pushUnsignedRat(out, v) && !invalid) invalid = name;
+		if (!pushUnsignedRat(out, v) && !invalid)
+			invalid = name;
 	};
 
 	pushUnsigned(p.hdrCapacityMin, "base_hdr_headroom");
@@ -266,14 +281,18 @@ std::optional<GainMapParams> parseIso214961(std::span<const uint8_t> data)
 	ByteReader r{data, 0};
 	uint16_t minVer = 0;
 	uint16_t writerVer = 0;
-	if (!r.readU16BE(minVer) || !r.readU16BE(writerVer)) return std::nullopt;
-	if (minVer != 0) return std::nullopt;
+	if (!r.readU16BE(minVer) || !r.readU16BE(writerVer))
+		return std::nullopt;
+	if (minVer != 0)
+		return std::nullopt;
 
 	// Version-only header (4 bytes, found in primary JPEG APP2) has no gain map parameters.
-	if (!r.has(1)) return std::nullopt;
+	if (!r.has(1))
+		return std::nullopt;
 
 	uint8_t flags = 0;
-	if (!r.readU8(flags)) return std::nullopt;
+	if (!r.readU8(flags))
+		return std::nullopt;
 
 	GainMapParams p;
 	p.isMultichannel = (flags & 0x80u) != 0;
@@ -308,7 +327,8 @@ std::optional<GainMapParams> parseIso214961(std::span<const uint8_t> data)
 	}
 
 	const float maxGain = std::max({p.gainMapMax[0], p.gainMapMax[1], p.gainMapMax[2]});
-	if (maxGain <= 0.001f && p.hdrCapacityMax <= 0.001f) return std::nullopt;
+	if (maxGain <= 0.001f && p.hdrCapacityMax <= 0.001f)
+		return std::nullopt;
 	return p;
 }
 
@@ -324,22 +344,29 @@ std::vector<uint8_t> buildJpegIsoApp2Payload(std::span<const uint8_t> isoBlob)
 
 std::optional<GainMapParams> parseJpegIsoApp2(std::span<const uint8_t> jpegBytes)
 {
-	if (jpegBytes.size() < 4 || jpegBytes[0] != 0xFF || jpegBytes[1] != 0xD8) return std::nullopt;
+	if (jpegBytes.size() < 4 || jpegBytes[0] != 0xFF || jpegBytes[1] != 0xD8)
+		return std::nullopt;
 	size_t pos = 2;
 	while (pos + 4 <= jpegBytes.size())
 	{
-		if (jpegBytes[pos] != 0xFF) break;
+		if (jpegBytes[pos] != 0xFF)
+			break;
 		while (pos < jpegBytes.size() && jpegBytes[pos] == 0xFF)
 			++pos;
-		if (pos >= jpegBytes.size()) break;
+		if (pos >= jpegBytes.size())
+			break;
 		const uint8_t marker = jpegBytes[pos++];
-		if (marker == 0xDA || marker == 0xD9) break; // SOS / EOI
-		if (marker == 0xD8 || (marker >= 0xD0 && marker <= 0xD7) || marker == 0x01) continue;
-		if (pos + 2 > jpegBytes.size()) break;
+		if (marker == 0xDA || marker == 0xD9)
+			break; // SOS / EOI
+		if (marker == 0xD8 || (marker >= 0xD0 && marker <= 0xD7) || marker == 0x01)
+			continue;
+		if (pos + 2 > jpegBytes.size())
+			break;
 
 		const uint16_t segLen =
 		    static_cast<uint16_t>((static_cast<uint16_t>(jpegBytes[pos]) << 8) | jpegBytes[pos + 1]);
-		if (segLen < 2 || pos + segLen > jpegBytes.size()) break;
+		if (segLen < 2 || pos + segLen > jpegBytes.size())
+			break;
 
 		if (marker == 0xE2 && static_cast<size_t>(segLen - 2) > kIsoUrnPrefixLen)
 		{
@@ -359,22 +386,29 @@ std::optional<GainMapParams> parseJpegIsoApp2(std::span<const uint8_t> jpegBytes
 
 std::optional<std::span<const uint8_t>> parseJpegMpfSecondary(std::span<const uint8_t> jpegBytes)
 {
-	if (jpegBytes.size() < 4 || jpegBytes[0] != 0xFF || jpegBytes[1] != 0xD8) return std::nullopt;
+	if (jpegBytes.size() < 4 || jpegBytes[0] != 0xFF || jpegBytes[1] != 0xD8)
+		return std::nullopt;
 	size_t pos = 2;
 	while (pos + 4 <= jpegBytes.size())
 	{
-		if (jpegBytes[pos] != 0xFF) break;
+		if (jpegBytes[pos] != 0xFF)
+			break;
 		while (pos < jpegBytes.size() && jpegBytes[pos] == 0xFF)
 			++pos;
-		if (pos >= jpegBytes.size()) break;
+		if (pos >= jpegBytes.size())
+			break;
 		const uint8_t marker = jpegBytes[pos++];
-		if (marker == 0xDA || marker == 0xD9) break;
-		if (marker == 0xD8 || (marker >= 0xD0 && marker <= 0xD7) || marker == 0x01) continue;
-		if (pos + 2 > jpegBytes.size()) break;
+		if (marker == 0xDA || marker == 0xD9)
+			break;
+		if (marker == 0xD8 || (marker >= 0xD0 && marker <= 0xD7) || marker == 0x01)
+			continue;
+		if (pos + 2 > jpegBytes.size())
+			break;
 
 		const uint16_t segLen =
 		    static_cast<uint16_t>((static_cast<uint16_t>(jpegBytes[pos]) << 8) | jpegBytes[pos + 1]);
-		if (segLen < 2 || pos + segLen > jpegBytes.size()) break;
+		if (segLen < 2 || pos + segLen > jpegBytes.size())
+			break;
 
 		if (marker == 0xE2 && segLen >= 2 + 12)
 		{
@@ -384,14 +418,18 @@ std::optional<std::span<const uint8_t>> parseJpegMpfSecondary(std::span<const ui
 			{
 				const size_t tiffBase = payloadStart + 4;
 				const auto tiff = payload.subspan(4);
-				if (tiff.size() < 8) break;
+				if (tiff.size() < 8)
+					break;
 				const bool bigEndian = (tiff[0] == 'M' && tiff[1] == 'M');
 				const bool littleEndian = (tiff[0] == 'I' && tiff[1] == 'I');
-				if (!bigEndian && !littleEndian) break;
-				if (readU16Endian(tiff.data() + 2, bigEndian) != 0x002A) break;
+				if (!bigEndian && !littleEndian)
+					break;
+				if (readU16Endian(tiff.data() + 2, bigEndian) != 0x002A)
+					break;
 
 				const uint32_t ifdOffset = readU32Endian(tiff.data() + 4, bigEndian);
-				if (ifdOffset > tiff.size() - 2) break;
+				if (ifdOffset > tiff.size() - 2)
+					break;
 				const uint16_t numEntries = readU16Endian(tiff.data() + ifdOffset, bigEndian);
 
 				uint32_t numImages = 0;
@@ -401,11 +439,13 @@ std::optional<std::span<const uint8_t>> parseJpegMpfSecondary(std::span<const ui
 				for (uint16_t i = 0; i < numEntries; ++i)
 				{
 					const size_t ePos = ifdOffset + 2 + static_cast<size_t>(i) * 12;
-					if (ePos + 12 > tiff.size()) break;
+					if (ePos + 12 > tiff.size())
+						break;
 					const uint16_t tag = readU16Endian(tiff.data() + ePos, bigEndian);
 					const uint32_t cnt = readU32Endian(tiff.data() + ePos + 4, bigEndian);
 					const uint32_t val = readU32Endian(tiff.data() + ePos + 8, bigEndian);
-					if (tag == 0xB001) numImages = val;
+					if (tag == 0xB001)
+						numImages = val;
 					if (tag == 0xB002)
 					{
 						mpEntryCount = cnt;
@@ -424,7 +464,8 @@ std::optional<std::span<const uint8_t>> parseJpegMpfSecondary(std::span<const ui
 						const size_t mpPos = mpEntryOffset + idx * 16;
 						const uint32_t imgSize = readU32Endian(tiff.data() + mpPos + 4, bigEndian);
 						const uint32_t imgOff = readU32Endian(tiff.data() + mpPos + 8, bigEndian);
-						if (imgSize < 64 || imgOff == 0 || imgOff > jpegBytes.size() - tiffBase) continue;
+						if (imgSize < 64 || imgOff == 0 || imgOff > jpegBytes.size() - tiffBase)
+							continue;
 						const size_t absOff = tiffBase + imgOff;
 						if (imgSize <= jpegBytes.size() - absOff && jpegBytes[absOff] == 0xFF &&
 						    jpegBytes[absOff + 1] == 0xD8)
@@ -442,9 +483,11 @@ std::optional<std::span<const uint8_t>> parseJpegMpfSecondary(std::span<const ui
 
 void injectJpegApp2Segment(std::vector<uint8_t> & jpegBytes, std::span<const uint8_t> payload)
 {
-	if (payload.size() + 2 > 0xFFFF) return;
+	if (payload.size() + 2 > 0xFFFF)
+		return;
 	const size_t insertPos = findApp2InsertPos(jpegBytes);
-	if (insertPos == 0) return;
+	if (insertPos == 0)
+		return;
 
 	std::vector<uint8_t> seg;
 	seg.reserve(4 + payload.size());
@@ -458,7 +501,8 @@ void injectJpegApp2Segment(std::vector<uint8_t> & jpegBytes, std::span<const uin
 
 void injectJpegUltraHdrApp2(std::vector<uint8_t> & primaryJpeg, size_t gainMapSize)
 {
-	if (primaryJpeg.size() < 4 || gainMapSize == 0) return;
+	if (primaryJpeg.size() < 4 || gainMapSize == 0)
+		return;
 
 	// 1. Insert ISO/IEC 21496-1 version-only APP2 segment first.
 	const auto isoVerPayload = buildJpegIsoApp2Payload(serializeIso214961VersionOnly());
@@ -466,7 +510,8 @@ void injectJpegUltraHdrApp2(std::vector<uint8_t> & primaryJpeg, size_t gainMapSi
 
 	// 2. Insert MPF APP2 segment pointing to the secondary Gain Map JPEG appended right after primary EOI.
 	const size_t mpfInsertPos = findApp2InsertPos(primaryJpeg);
-	if (mpfInsertPos == 0) return;
+	if (mpfInsertPos == 0)
+		return;
 
 	// MPF payload is always 86 bytes -> total APP2 segment size is 4 + 86 = 90 bytes.
 	constexpr size_t kMpfPayloadLen = 86;
@@ -491,8 +536,10 @@ void injectJpegUltraHdrApp2(std::vector<uint8_t> & primaryJpeg, size_t gainMapSi
 
 std::vector<uint8_t> serializeJhgmBox(std::span<const uint8_t> isoMetadata, std::span<const uint8_t> gainMapCodestream)
 {
-	if (isoMetadata.size() > 0xFFFFu) return {};
-	if (gainMapCodestream.size() > std::numeric_limits<size_t>::max() - 8u - isoMetadata.size()) return {};
+	if (isoMetadata.size() > 0xFFFFu)
+		return {};
+	if (gainMapCodestream.size() > std::numeric_limits<size_t>::max() - 8u - isoMetadata.size())
+		return {};
 
 	const std::array<uint8_t, 3> header{
 	    0, // jhgm_version = 0
@@ -515,27 +562,34 @@ std::optional<ParsedJhgmBox> parseJhgmBox(std::span<const uint8_t> boxBytes)
 	// Layout (libjxl lib/extras/gain_map.cc): u8 jhgm_version, u16 BE metadata size, ISO 21496-1 metadata,
 	// u8 color_encoding_size, bit-packed JxlColorEncoding, u32 BE alt_icc_size, compressed alt ICC,
 	// naked JXL gain map codestream (rest of the box). Sizes are untrusted: compare as `n > size - pos`.
-	if (boxBytes.size() < 3 || boxBytes[0] != 0) return std::nullopt; // jhgm_version must be 0
+	if (boxBytes.size() < 3 || boxBytes[0] != 0)
+		return std::nullopt; // jhgm_version must be 0
 	size_t pos = 1;
 
 	const uint16_t metaSize = static_cast<uint16_t>((static_cast<uint16_t>(boxBytes[1]) << 8) | boxBytes[2]);
 	pos += 2;
-	if (metaSize > boxBytes.size() - pos) return std::nullopt;
+	if (metaSize > boxBytes.size() - pos)
+		return std::nullopt;
 	const auto isoMeta = boxBytes.subspan(pos, metaSize);
 	pos += metaSize;
 
-	if (pos >= boxBytes.size()) return std::nullopt;
+	if (pos >= boxBytes.size())
+		return std::nullopt;
 	const size_t colorEncodingSize = boxBytes[pos++];
-	if (colorEncodingSize > boxBytes.size() - pos) return std::nullopt;
+	if (colorEncodingSize > boxBytes.size() - pos)
+		return std::nullopt;
 	pos += colorEncodingSize;
 
-	if (boxBytes.size() - pos < 4) return std::nullopt;
+	if (boxBytes.size() - pos < 4)
+		return std::nullopt;
 	const uint32_t altIccSize = readU32Endian(boxBytes.data() + pos, true);
 	pos += 4;
-	if (altIccSize > boxBytes.size() - pos) return std::nullopt;
+	if (altIccSize > boxBytes.size() - pos)
+		return std::nullopt;
 	pos += altIccSize;
 
-	if (boxBytes.size() - pos < 2) return std::nullopt; // Gain map codestream (at least its signature).
+	if (boxBytes.size() - pos < 2)
+		return std::nullopt; // Gain map codestream (at least its signature).
 	return ParsedJhgmBox{isoMeta, boxBytes.subspan(pos)};
 }
 

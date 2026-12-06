@@ -23,7 +23,8 @@ template <auto DestroyFn> struct WaylandDeleter
 {
 	template <typename T> void operator()(T * ptr) const noexcept
 	{
-		if (ptr) DestroyFn(ptr);
+		if (ptr)
+			DestroyFn(ptr);
 	}
 };
 
@@ -32,7 +33,8 @@ template <typename T, auto DestroyFn> using UniqueWaylandPtr = std::unique_ptr<T
 // Sets bit @p value of @p mask for the wp_color_manager_v1 supported_* events (all enum values are below 32).
 void addSupported(uint32_t & mask, uint32_t value) noexcept
 {
-	if (value < 32) mask |= 1u << value;
+	if (value < 32)
+		mask |= 1u << value;
 }
 
 bool isSupported(uint32_t mask, uint32_t value) noexcept
@@ -75,7 +77,8 @@ struct WaylandColorManager::Impl
 	/// Starts an asynchronous query of the compositor's preferred output luminance (SDR vs HDR headroom).
 	void startPreferredLuminanceQuery(bool notify)
 	{
-		if (!cmFeedback) return;
+		if (!cmFeedback)
+			return;
 
 		// Cancel any previous in-flight query cleanly before issuing a new one.
 		pendingInfo.reset();
@@ -86,7 +89,8 @@ struct WaylandColorManager::Impl
 		notifyOnDone = notify;
 
 		pendingPref.reset(wp_color_management_surface_feedback_v1_get_preferred_parametric(cmFeedback.get()));
-		if (!pendingPref) return;
+		if (!pendingPref)
+			return;
 
 		// Note: get_information is valid immediately on preferred descriptions returned by feedback.
 		pendingInfo.reset(wp_image_description_v1_get_information(pendingPref.get()));
@@ -122,7 +126,8 @@ struct WaylandColorManager::Impl
 		    .icc_file =
 		        [](void *, wp_image_description_info_v1 *, int32_t fd, uint32_t)
 		    {
-			    if (fd >= 0) ::close(fd);
+			    if (fd >= 0)
+				    ::close(fd);
 		    },
 		    .primaries = [](void *, wp_image_description_info_v1 *, int32_t, int32_t, int32_t, int32_t, int32_t,
 			                int32_t, int32_t, int32_t) {},
@@ -133,11 +138,13 @@ struct WaylandColorManager::Impl
 		        [](void * d, wp_image_description_info_v1 *, uint32_t minLum, uint32_t maxLum, uint32_t refLum)
 		    {
 			    auto * self = static_cast<Impl *>(d);
-			    if (refLum > 0) self->pendingLum.referenceNits = static_cast<float>(refLum);
+			    if (refLum > 0)
+				    self->pendingLum.referenceNits = static_cast<float>(refLum);
 			    if (!self->pendingGotTargetLum)
 			    {
 				    self->pendingLum.minNits = static_cast<float>(minLum) * 0.0001f;
-				    if (maxLum > 0) self->pendingLum.maxNits = static_cast<float>(maxLum);
+				    if (maxLum > 0)
+					    self->pendingLum.maxNits = static_cast<float>(maxLum);
 			    }
 			    self->pendingGotLum = true;
 		    },
@@ -164,9 +171,11 @@ struct WaylandColorManager::Impl
 	/// Subscribes to live compositor preferred_changed events (HDR toggle, SDR brightness, monitor switch).
 	void attachSurfaceFeedback(wl_display * display, wl_surface * surface)
 	{
-		if (!manager || !display || !surface || cmFeedback) return;
+		if (!manager || !display || !surface || cmFeedback)
+			return;
 		cmFeedback.reset(wp_color_manager_v1_get_surface_feedback(manager.get(), surface));
-		if (!cmFeedback) return;
+		if (!cmFeedback)
+			return;
 
 		static constexpr wp_color_management_surface_feedback_v1_listener kFeedbackListener{
 		    .preferred_changed = [](void * d, wp_color_management_surface_feedback_v1 *, uint32_t)
@@ -183,15 +192,18 @@ struct WaylandColorManager::Impl
 		// Later preferred_changed events go to the default queue, where Qt dispatches them on the GUI thread
 		// (queries started from them inherit it). Events already queued stay on our queue, so dispatch them.
 		wl_proxy_set_queue(reinterpret_cast<wl_proxy *>(cmFeedback.get()), nullptr);
-		if (pendingPref) wl_proxy_set_queue(reinterpret_cast<wl_proxy *>(pendingPref.get()), nullptr);
-		if (pendingInfo) wl_proxy_set_queue(reinterpret_cast<wl_proxy *>(pendingInfo.get()), nullptr);
+		if (pendingPref)
+			wl_proxy_set_queue(reinterpret_cast<wl_proxy *>(pendingPref.get()), nullptr);
+		if (pendingInfo)
+			wl_proxy_set_queue(reinterpret_cast<wl_proxy *>(pendingInfo.get()), nullptr);
 		wl_display_dispatch_queue_pending(display, queue.get());
 	}
 
 	/// Step 1: Enumerate Wayland globals via wl_registry and bind wp_color_manager_v1.
 	void bind(wl_display * display)
 	{
-		if (!display || manager) return;
+		if (!display || manager)
+			return;
 
 		static constexpr wp_color_manager_v1_listener kManagerListener{
 		    .supported_intent = [](void * d, wp_color_manager_v1 *, uint32_t v)
@@ -206,15 +218,18 @@ struct WaylandColorManager::Impl
 		};
 
 		queue.reset(wl_display_create_queue(display));
-		if (!queue) return;
+		if (!queue)
+			return;
 		// Objects inherit the queue of the proxy that created them, so creating the registry through a wrapper
 		// assigned to our queue puts the manager and everything made from it on our queue too.
 		auto * wrapped = static_cast<wl_display *>(wl_proxy_create_wrapper(display));
-		if (!wrapped) return;
+		if (!wrapped)
+			return;
 		wl_proxy_set_queue(reinterpret_cast<wl_proxy *>(wrapped), queue.get());
 		UniqueWaylandPtr<wl_registry, wl_registry_destroy> registry{wl_display_get_registry(wrapped)};
 		wl_proxy_wrapper_destroy(wrapped);
-		if (!registry) return;
+		if (!registry)
+			return;
 
 		static constexpr wl_registry_listener kRegListener{
 		    .global =
@@ -235,7 +250,8 @@ struct WaylandColorManager::Impl
 		// The bound manager stays valid without the registry, whose later events nobody would dispatch.
 		registry.reset();
 		// The supported_* events (and done) are sent in response to the bind, so they need one more roundtrip.
-		if (manager) wl_display_roundtrip_queue(display, queue.get());
+		if (manager)
+			wl_display_roundtrip_queue(display, queue.get());
 	}
 };
 
@@ -255,7 +271,8 @@ DisplayLuminance WaylandColorManager::displayLuminance() const noexcept
 
 void WaylandColorManager::reset() noexcept
 {
-	if (!m_impl) return;
+	if (!m_impl)
+		return;
 	// The old state is destroyed in reverse member order, so the event queue goes last, after its proxies.
 	const Impl old = std::exchange(*m_impl, Impl{});
 }
@@ -268,13 +285,16 @@ void WaylandColorManager::setEventCallback(EventCallback cb)
 std::string WaylandColorManager::missingSupport(wl_display * display)
 {
 	m_impl->bind(display);
-	if (!m_impl->manager) return "wp_color_manager_v1";
+	if (!m_impl->manager)
+		return "wp_color_manager_v1";
 
 	std::string missing;
 	const auto require = [&missing](bool supported, const char * name)
 	{
-		if (supported) return;
-		if (!missing.empty()) missing += ", ";
+		if (supported)
+			return;
+		if (!missing.empty())
+			missing += ", ";
 		missing += name;
 	};
 	// Everything attach() and the surface feedback request for the SDR and the PQ output.
@@ -291,7 +311,8 @@ std::string WaylandColorManager::missingSupport(wl_display * display)
 
 void WaylandColorManager::trackSurface(wl_display * display, wl_surface * surface)
 {
-	if (!display || !surface || m_impl->cmSurface || !missingSupport(display).empty()) return;
+	if (!display || !surface || m_impl->cmSurface || !missingSupport(display).empty())
+		return;
 
 	// Step 2: Wrap the Qt-owned wl_surface once and subscribe to live compositor luminance feedback.
 	m_impl->cmSurface.reset(wp_color_manager_v1_get_surface(m_impl->manager.get(), surface));
@@ -300,7 +321,8 @@ void WaylandColorManager::trackSurface(wl_display * display, wl_surface * surfac
 
 bool WaylandColorManager::attach(wl_display * display, wl_surface * surface, const OutputDescription & output)
 {
-	if (!display || !surface) return false;
+	if (!display || !surface)
+		return false;
 
 	if (const std::string missing = missingSupport(display); !missing.empty())
 	{
@@ -318,7 +340,8 @@ bool WaylandColorManager::attach(wl_display * display, wl_surface * surface, con
 	wp_image_description_creator_params_v1_set_primaries_named(creator, WP_COLOR_MANAGER_V1_PRIMARIES_BT2020);
 	wp_image_description_creator_params_v1_set_tf_named(creator, isPq ? WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ
 	                                                                  : WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22);
-	if (isPq) wp_image_description_creator_params_v1_set_max_cll(creator, static_cast<uint32_t>(output.peakNits));
+	if (isPq)
+		wp_image_description_creator_params_v1_set_max_cll(creator, static_cast<uint32_t>(output.peakNits));
 	UniqueWaylandPtr<wp_image_description_v1, wp_image_description_v1_destroy> desc{
 	    wp_image_description_creator_params_v1_create(creator)};
 

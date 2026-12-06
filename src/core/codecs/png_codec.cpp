@@ -49,7 +49,8 @@ void pngReadCallback(png_structp pngPtr, png_bytep outBytes, png_size_t byteCoun
 /// Reads the header and configures RGBA8/RGBA16 output transforms. Returns false on libpng error.
 bool pngReadHeader(png_structp png, png_infop info, PngMemReader & reader, bool & hasAlpha) noexcept
 {
-	if (setjmp(png_jmpbuf(png))) return false;
+	if (setjmp(png_jmpbuf(png)))
+		return false;
 
 	png_set_read_fn(png, &reader, pngReadCallback);
 	png_read_info(png, info);
@@ -58,15 +59,20 @@ bool pngReadHeader(png_structp png, png_infop info, PngMemReader & reader, bool 
 	const int colorType = png_get_color_type(png, info);
 	hasAlpha = (colorType & PNG_COLOR_MASK_ALPHA) != 0 || png_get_valid(png, info, PNG_INFO_tRNS) != 0;
 
-	if (colorType == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png);
-	if (colorType == PNG_COLOR_TYPE_GRAY && bitDepth < 8) png_set_expand_gray_1_2_4_to_8(png);
-	if (png_get_valid(png, info, PNG_INFO_tRNS)) png_set_tRNS_to_alpha(png);
-	if (colorType == PNG_COLOR_TYPE_GRAY || colorType == PNG_COLOR_TYPE_GRAY_ALPHA) png_set_gray_to_rgb(png);
+	if (colorType == PNG_COLOR_TYPE_PALETTE)
+		png_set_palette_to_rgb(png);
+	if (colorType == PNG_COLOR_TYPE_GRAY && bitDepth < 8)
+		png_set_expand_gray_1_2_4_to_8(png);
+	if (png_get_valid(png, info, PNG_INFO_tRNS))
+		png_set_tRNS_to_alpha(png);
+	if (colorType == PNG_COLOR_TYPE_GRAY || colorType == PNG_COLOR_TYPE_GRAY_ALPHA)
+		png_set_gray_to_rgb(png);
 	if (!(colorType & PNG_COLOR_MASK_ALPHA) && !png_get_valid(png, info, PNG_INFO_tRNS))
 	{
 		png_set_filler(png, 0xFFFF, PNG_FILLER_AFTER);
 	}
-	if (bitDepth == 16) png_set_swap(png);
+	if (bitDepth == 16)
+		png_set_swap(png);
 
 	png_read_update_info(png, info);
 	return true;
@@ -83,7 +89,8 @@ Orientation pngOrientation(png_structp png, png_infop info) noexcept
 {
 	png_uint_32 size = 0;
 	png_bytep exif = nullptr;
-	if (png_get_eXIf_1(png, info, &size, &exif) == 0 || !exif) return Orientation::Normal;
+	if (png_get_eXIf_1(png, info, &size, &exif) == 0 || !exif)
+		return Orientation::Normal;
 	return exifOrientation({exif, size});
 }
 
@@ -95,10 +102,13 @@ std::span<const uint8_t> findPngChunk(std::span<const uint8_t> bytes, std::strin
 	while (pos + 8 <= bytes.size())
 	{
 		const png_uint_32 length = png_get_uint_32(bytes.data() + pos);
-		if (length > bytes.size() - pos - 8) return {};
+		if (length > bytes.size() - pos - 8)
+			return {};
 		const auto * chunkType = bytes.data() + pos + 4;
-		if (std::memcmp(chunkType, type.data(), 4) == 0) return bytes.subspan(pos + 8, length);
-		if (std::memcmp(chunkType, "IEND", 4) == 0 || bytes.size() - pos - 8 - length < 4) return {};
+		if (std::memcmp(chunkType, type.data(), 4) == 0)
+			return bytes.subspan(pos + 8, length);
+		if (std::memcmp(chunkType, "IEND", 4) == 0 || bytes.size() - pos - 8 - length < 4)
+			return {};
 		pos += size_t{12} + length;
 	}
 	return {};
@@ -118,7 +128,8 @@ void reportUnappliedColorChunks(png_structp png, png_infop info, std::vector<std
 		    std::format("cICP color description (primaries {}, transfer function {})", primaries, transfer));
 		return;
 	}
-	if (png_get_valid(png, info, PNG_INFO_iCCP | PNG_INFO_sRGB) != 0) return;
+	if (png_get_valid(png, info, PNG_INFO_iCCP | PNG_INFO_sRGB) != 0)
+		return;
 
 	png_fixed_point gamma = 0;
 	constexpr png_fixed_point kSrgbGamma = 45455; // 1/2.2, which the PNG specification pairs with sRGB
@@ -140,7 +151,8 @@ void reportUnappliedColorChunks(png_structp png, png_infop info, std::vector<std
 /// Decodes all rows into caller-owned row pointers. Returns false on libpng error.
 bool pngReadPixels(png_structp png, png_bytepp rows) noexcept
 {
-	if (setjmp(png_jmpbuf(png))) return false;
+	if (setjmp(png_jmpbuf(png)))
+		return false;
 	png_read_image(png, rows);
 	return true;
 }
@@ -148,7 +160,8 @@ bool pngReadPixels(png_structp png, png_bytepp rows) noexcept
 /// Reads the chunks after the image data into @p info. Returns false on libpng error.
 bool pngReadEnd(png_structp png, png_infop info) noexcept
 {
-	if (setjmp(png_jmpbuf(png))) return false;
+	if (setjmp(png_jmpbuf(png)))
+		return false;
 	png_read_end(png, info);
 	return true;
 }
@@ -157,7 +170,8 @@ bool pngReadEnd(png_structp png, png_infop info) noexcept
 bool pngWriteImage(png_structp png, png_infop info, FILE * fp, const ImageBuffer & src, bool use16, bool hasAlpha,
                    std::span<const uint8_t> icc, uint8_t * rowBuf) noexcept
 {
-	if (setjmp(png_jmpbuf(png))) return false;
+	if (setjmp(png_jmpbuf(png)))
+		return false;
 
 	png_init_io(png, fp);
 	png_set_compression_level(png, 9);
@@ -220,7 +234,8 @@ public:
 		png_infop info = png ? png_create_info_struct(png) : nullptr;
 		if (!png || !info)
 		{
-			if (png) png_destroy_read_struct(&png, &info, nullptr);
+			if (png)
+				png_destroy_read_struct(&png, &info, nullptr);
 			return std::unexpected("libpng init failed.");
 		}
 		if (setjmp(png_jmpbuf(png)))
@@ -250,11 +265,13 @@ public:
 		png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
 		png_infop info = png ? png_create_info_struct(png) : nullptr;
 		const auto cleanup = qScopeGuard([&png, &info] { png_destroy_read_struct(&png, &info, nullptr); });
-		if (!png || !info) return std::unexpected("libpng init failed.");
+		if (!png || !info)
+			return std::unexpected("libpng init failed.");
 
 		PngMemReader reader{bytes, 0};
 		bool hasAlpha = false;
-		if (!pngReadHeader(png, info, reader, hasAlpha)) return std::unexpected("libpng decode error.");
+		if (!pngReadHeader(png, info, reader, hasAlpha))
+			return std::unexpected("libpng decode error.");
 
 		const int w = static_cast<int>(png_get_image_width(png, info));
 		const int h = static_cast<int>(png_get_image_height(png, info));
@@ -266,9 +283,11 @@ public:
 		std::vector<png_bytep> rows(static_cast<size_t>(h));
 		for (int y = 0; y < h; ++y)
 			rows[y] = doc.primary.scanLine(y);
-		if (!pngReadPixels(png, rows.data())) return std::unexpected("libpng decode error.");
+		if (!pngReadPixels(png, rows.data()))
+			return std::unexpected("libpng decode error.");
 		// The pixels are complete, so damage after them costs only the chunks there.
-		if (!pngReadEnd(png, info)) doc.ignored.push_back("damaged data after the image");
+		if (!pngReadEnd(png, info))
+			doc.ignored.push_back("damaged data after the image");
 		doc.geometry.orientation = pngOrientation(png, info);
 
 		png_charp iccName = nullptr;
@@ -281,7 +300,8 @@ public:
 		}
 		reportUnappliedColorChunks(png, info, doc.ignored);
 
-		if (maxDimension > 0) doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
+		if (maxDimension > 0)
+			doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
 		return doc;
 	}
 
@@ -304,10 +324,13 @@ public:
 			    [&fp, &png, &info]
 			    {
 				    png_destroy_write_struct(&png, &info);
-				    if (fp) std::fclose(fp);
+				    if (fp)
+					    std::fclose(fp);
 			    });
-			if (!fp) return std::unexpected("Failed to open PNG output file.");
-			if (!png || !info) return std::unexpected("libpng write init failed.");
+			if (!fp)
+				return std::unexpected("Failed to open PNG output file.");
+			if (!png || !info)
+				return std::unexpected("libpng write init failed.");
 
 			if (!pngWriteImage(png, info, fp, src, use16, hasAlpha, icc, rowBuf.data()))
 			{

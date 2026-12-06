@@ -29,7 +29,8 @@ std::optional<float> readXmpFloat(const Exiv2::XmpData & xmp, const char * key)
 {
 	try
 	{
-		if (auto it = xmp.findKey(Exiv2::XmpKey(key)); it != xmp.end()) return parseNumber<float>(it->toString());
+		if (auto it = xmp.findKey(Exiv2::XmpKey(key)); it != xmp.end())
+			return parseNumber<float>(it->toString());
 	}
 	catch (...)
 	{
@@ -86,7 +87,8 @@ std::optional<TransferFunction> cicpTransfer(int code)
 
 std::vector<uint8_t> PreparedMetadata::encodeExifBlob() const
 {
-	if (exif.empty()) return {};
+	if (exif.empty())
+		return {};
 	try
 	{
 		Exiv2::Blob blob;
@@ -102,7 +104,8 @@ std::vector<uint8_t> PreparedMetadata::encodeExifBlob() const
 
 std::vector<uint8_t> PreparedMetadata::encodeXmpBlob() const
 {
-	if (xmp.empty()) return {};
+	if (xmp.empty())
+		return {};
 	try
 	{
 		std::string pkt;
@@ -120,9 +123,11 @@ std::vector<uint8_t> PreparedMetadata::encodeXmpBlob() const
 std::expected<std::vector<uint8_t>, std::string> FormatCodec::readWholeFile(const QString & path)
 {
 	QFile f(path);
-	if (!f.open(QIODevice::ReadOnly)) return std::unexpected("Failed to open file: " + path.toStdString());
+	if (!f.open(QIODevice::ReadOnly))
+		return std::unexpected("Failed to open file: " + path.toStdString());
 	const qint64 sz = f.size();
-	if (sz <= 0) return std::unexpected("File is empty: " + path.toStdString());
+	if (sz <= 0)
+		return std::unexpected("File is empty: " + path.toStdString());
 	std::vector<uint8_t> buf(static_cast<size_t>(sz));
 	if (f.read(reinterpret_cast<char *>(buf.data()), sz) != sz)
 	{
@@ -184,7 +189,8 @@ std::vector<uint8_t> FormatCodec::stripAlphaToRgb16(const ImageBuffer & rgba16)
 void FormatCodec::recordUnknownHdrPeak(ImageDocument & doc)
 {
 	const auto * color = std::get_if<ParametricColor>(&doc.color);
-	if (!color || color->hdr.masteringMaxNits > 0.0f || color->hdr.maxCllNits > 0.0f) return;
+	if (!color || color->hdr.masteringMaxNits > 0.0f || color->hdr.maxCllNits > 0.0f)
+		return;
 	if (color->transfer == TransferFunction::Pq)
 	{
 		doc.guesses.push_back("peak luminance of the PQ image (tone-mapped as 10000 nits)");
@@ -216,7 +222,8 @@ PreparedMetadata FormatCodec::prepareMetadata(const EncodeMetadataOptions & opts
 	PreparedMetadata out;
 	const auto writeOrientation = [&]
 	{
-		if (orientation == Orientation::Normal && out.exif.empty()) return;
+		if (orientation == Orientation::Normal && out.exif.empty())
+			return;
 		out.exif["Exif.Image.Orientation"] = static_cast<uint16_t>(orientation);
 		out.valid = true;
 	};
@@ -228,7 +235,8 @@ PreparedMetadata FormatCodec::prepareMetadata(const EncodeMetadataOptions & opts
 	try
 	{
 		auto src = Exiv2::ImageFactory::open(opts.sourcePath.toStdString());
-		if (!src) return out;
+		if (!src)
+			return out;
 		src->readMetadata();
 		out.exif = src->exifData();
 		out.iptc = src->iptcData();
@@ -273,15 +281,20 @@ PreparedMetadata FormatCodec::prepareMetadata(const EncodeMetadataOptions & opts
 
 void FormatCodec::writeExiv2MetadataToFile(const QString & path, const PreparedMetadata & meta)
 {
-	if (!meta.valid) return;
+	if (!meta.valid)
+		return;
 	try
 	{
 		auto img = Exiv2::ImageFactory::open(path.toStdString());
-		if (!img) return;
+		if (!img)
+			return;
 		img->readMetadata();
-		if (!meta.exif.empty()) img->setExifData(meta.exif);
-		if (!meta.iptc.empty()) img->setIptcData(meta.iptc);
-		if (!meta.xmp.empty()) img->setXmpData(meta.xmp);
+		if (!meta.exif.empty())
+			img->setExifData(meta.exif);
+		if (!meta.iptc.empty())
+			img->setIptcData(meta.iptc);
+		if (!meta.xmp.empty())
+			img->setXmpData(meta.xmp);
 		img->writeMetadata();
 	}
 	catch (...)
@@ -291,11 +304,14 @@ void FormatCodec::writeExiv2MetadataToFile(const QString & path, const PreparedM
 
 int FormatCodec::readExifOrientation(std::span<const uint8_t> exif)
 {
-	if (exif.size() >= 6 && std::memcmp(exif.data(), "Exif\0\0", 6) == 0) exif = exif.subspan(6);
-	if (exif.size() < 8) return 1;
+	if (exif.size() >= 6 && std::memcmp(exif.data(), "Exif\0\0", 6) == 0)
+		exif = exif.subspan(6);
+	if (exif.size() < 8)
+		return 1;
 	const bool be = (exif[0] == 'M' && exif[1] == 'M');
 	const bool le = (exif[0] == 'I' && exif[1] == 'I');
-	if (!be && !le) return 1;
+	if (!be && !le)
+		return 1;
 	auto r16 = [&](size_t o) -> uint16_t
 	{
 		return be ? static_cast<uint16_t>((exif[o] << 8) | exif[o + 1])
@@ -309,12 +325,14 @@ int FormatCodec::readExifOrientation(std::span<const uint8_t> exif)
 		             exif[o]);
 	};
 	const uint32_t ifd0 = r32(4);
-	if (ifd0 > exif.size() - 2) return 1;
+	if (ifd0 > exif.size() - 2)
+		return 1;
 	const uint16_t n = r16(ifd0);
 	for (uint16_t i = 0; i < n; ++i)
 	{
 		const size_t e = ifd0 + 2 + static_cast<size_t>(i) * 12;
-		if (e + 12 > exif.size()) break;
+		if (e + 12 > exif.size())
+			break;
 		if (r16(e) == 0x0112)
 		{
 			const int val = static_cast<int>(r16(e + 8));
@@ -326,25 +344,33 @@ int FormatCodec::readExifOrientation(std::span<const uint8_t> exif)
 
 int FormatCodec::readJpegExifOrientationFast(std::span<const uint8_t> bytes)
 {
-	if (bytes.size() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) return 1;
+	if (bytes.size() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8)
+		return 1;
 	size_t pos = 2;
 	while (pos + 4 <= bytes.size())
 	{
-		if (bytes[pos] != 0xFF) break;
+		if (bytes[pos] != 0xFF)
+			break;
 		while (pos < bytes.size() && bytes[pos] == 0xFF)
 			++pos;
-		if (pos >= bytes.size()) break;
+		if (pos >= bytes.size())
+			break;
 		const uint8_t marker = bytes[pos++];
-		if (marker == 0xDA || marker == 0xD9) break;
-		if (marker == 0xD8 || (marker >= 0xD0 && marker <= 0xD7) || marker == 0x01) continue;
-		if (pos + 2 > bytes.size()) break;
+		if (marker == 0xDA || marker == 0xD9)
+			break;
+		if (marker == 0xD8 || (marker >= 0xD0 && marker <= 0xD7) || marker == 0x01)
+			continue;
+		if (pos + 2 > bytes.size())
+			break;
 		const uint16_t segLen = static_cast<uint16_t>((static_cast<uint16_t>(bytes[pos]) << 8) | bytes[pos + 1]);
-		if (segLen < 2 || pos + segLen > bytes.size()) break;
+		if (segLen < 2 || pos + segLen > bytes.size())
+			break;
 
 		if (marker == 0xE1 && segLen >= 2 + 14)
 		{
 			const auto seg = bytes.subspan(pos + 2, segLen - 2);
-			if (seg.size() >= 14 && std::memcmp(seg.data(), "Exif\0\0", 6) == 0) return readExifOrientation(seg);
+			if (seg.size() >= 14 && std::memcmp(seg.data(), "Exif\0\0", 6) == 0)
+				return readExifOrientation(seg);
 		}
 		pos += segLen;
 	}
@@ -354,7 +380,8 @@ int FormatCodec::readJpegExifOrientationFast(std::span<const uint8_t> bytes)
 std::optional<GainMapParams> FormatCodec::parseHdrgmXmp(const Exiv2::XmpData & xmp)
 {
 	auto maxGain = readXmpFloat(xmp, "Xmp.hdrgm.GainMapMax");
-	if (!maxGain || *maxGain <= 0.001f) return std::nullopt;
+	if (!maxGain || *maxGain <= 0.001f)
+		return std::nullopt;
 
 	GainMapParams p;
 	const float mn = readXmpFloat(xmp, "Xmp.hdrgm.GainMapMin").value_or(0.0f);
@@ -393,10 +420,13 @@ int64_t FormatCodec::findGainMapLengthFromXmp(const Exiv2::XmpData & xmp)
 		try
 		{
 			auto semIt = xmp.findKey(Exiv2::XmpKey(base + "Item:Semantic"));
-			if (semIt == xmp.end() || semIt->toString() != "GainMap") continue;
+			if (semIt == xmp.end() || semIt->toString() != "GainMap")
+				continue;
 			auto lenIt = xmp.findKey(Exiv2::XmpKey(base + "Item:Length"));
-			if (lenIt == xmp.end()) continue;
-			if (auto len = parseNumber<int64_t>(lenIt->toString())) return *len;
+			if (lenIt == xmp.end())
+				continue;
+			if (auto len = parseNumber<int64_t>(lenIt->toString()))
+				return *len;
 		}
 		catch (...)
 		{

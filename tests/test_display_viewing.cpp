@@ -86,7 +86,8 @@ ImageBuffer inverseExifOrientation(const ImageBuffer & canonical, int orient)
 bool writeJpegWithExifOrient(const QString & path, const ImageBuffer & rgba, uint16_t orient)
 {
 	FILE * fp = std::fopen(path.toStdString().c_str(), "wb");
-	if (!fp) return false;
+	if (!fp)
+		return false;
 
 	jpeg_compress_struct cinfo{};
 	jpeg_error_mgr jerr{};
@@ -139,8 +140,10 @@ private:
 	{
 		ScopedGpuTex baseTex{m_renderer, {}};
 		ScopedGpuTex gainTex{m_renderer, {}};
-		if (!m_renderer.uploadTexture(base, baseTex.tex)) return false;
-		if (gain && !m_renderer.uploadTexture(*gain, gainTex.tex)) return false;
+		if (!m_renderer.uploadTexture(base, baseTex.tex))
+			return false;
+		if (gain && !m_renderer.uploadTexture(*gain, gainTex.tex))
+			return false;
 
 		const RectF whole{0.0f, 0.0f, static_cast<float>(geometry.displayWidth(base.width, base.height)),
 		                  static_cast<float>(geometry.displayHeight(base.width, base.height))};
@@ -426,7 +429,8 @@ private slots:
 			img->transferCharacteristics = AVIF_TRANSFER_CHARACTERISTICS_SRGB;
 			img->matrixCoefficients = AVIF_MATRIX_COEFFICIENTS_IDENTITY;
 			img->yuvRange = AVIF_RANGE_FULL;
-			if (!p3Icc.empty()) QCOMPARE(avifImageSetProfileICC(img.get(), p3Icc.data(), p3Icc.size()), AVIF_RESULT_OK);
+			if (!p3Icc.empty())
+				QCOMPARE(avifImageSetProfileICC(img.get(), p3Icc.data(), p3Icc.size()), AVIF_RESULT_OK);
 
 			avifRGBImage rgb{};
 			avifRGBImageSetDefaults(&rgb, img.get());
@@ -463,7 +467,8 @@ private slots:
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(docRes->primary.width, kW);
 		QCOMPARE(docRes->primary.height, kH);
-		if (bitDepth > 8) QCOMPARE(docRes->primary.format, PixelFormat::Rgba16);
+		if (bitDepth > 8)
+			QCOMPARE(docRes->primary.format, PixelFormat::Rgba16);
 
 		GpuTexture tex;
 		QVERIFY(m_renderer.uploadTexture(docRes->primary, tex));
@@ -627,11 +632,16 @@ private slots:
 		png_init_io(png, fp);
 		png_set_IHDR(png, info, 1, 1, 8, PNG_COLOR_TYPE_GRAY, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT,
 		             PNG_FILTER_TYPE_DEFAULT);
-		if (gamma != 0) png_set_gAMA_fixed(png, info, gamma);
-		if (chrm == 1) png_set_cHRM_fixed(png, info, 31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000);
-		if (chrm == 2) png_set_cHRM_fixed(png, info, 31270, 32900, 70800, 29200, 17000, 79700, 13100, 4600);
-		if (srgb) png_set_sRGB(png, info, PNG_sRGB_INTENT_RELATIVE);
-		if (cicp) png_set_cICP(png, info, 9, 16, 0, 1);
+		if (gamma != 0)
+			png_set_gAMA_fixed(png, info, gamma);
+		if (chrm == 1)
+			png_set_cHRM_fixed(png, info, 31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000);
+		if (chrm == 2)
+			png_set_cHRM_fixed(png, info, 31270, 32900, 70800, 29200, 17000, 79700, 13100, 4600);
+		if (srgb)
+			png_set_sRGB(png, info, PNG_sRGB_INTENT_RELATIVE);
+		if (cicp)
+			png_set_cICP(png, info, 9, 16, 0, 1);
 		png_write_info(png, info);
 		uint8_t px = 128;
 		png_write_row(png, &px);
@@ -669,7 +679,8 @@ private slots:
 		const QString path = m_tmpDir.filePath(filename);
 		QFile f(path);
 		QVERIFY(f.open(QIODevice::WriteOnly));
-		if (!payload.isEmpty()) f.write(payload);
+		if (!payload.isEmpty())
+			f.write(payload);
 		f.close();
 
 		const auto probeRes = ImageCodec::probe(path);

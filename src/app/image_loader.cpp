@@ -46,7 +46,8 @@ std::expected<DecodedImage, std::string> ImageLoader::loadForGpu(const QString &
 	// with zero CPU FP16 reconstruction or re-decoding.
 	const bool wantGainMap = (maxDimension == 0);
 	auto docRes = ImageCodec::decode(path, maxDimension, wantGainMap);
-	if (!docRes) return std::unexpected(docRes.error());
+	if (!docRes)
+		return std::unexpected(docRes.error());
 
 	ImageDocument & doc = *docRes;
 	for (const std::string & feature : doc.ignored)
@@ -103,8 +104,10 @@ struct ImageCache::Impl
 	void insertLocked(const CacheKey & key, const DecodedImage & img)
 	{
 		size_t bytes = img.image.sizeInBytes();
-		if (img.gainMap) bytes += img.gainMap->image.sizeInBytes();
-		if (bytes > maxMemoryBytes) return;
+		if (img.gainMap)
+			bytes += img.gainMap->image.sizeInBytes();
+		if (bytes > maxMemoryBytes)
+			return;
 
 		if (auto it = index.find(key); it != index.end())
 		{
@@ -136,7 +139,8 @@ ImageCache::ImageCache(size_t maxMemoryBytes) : m_impl(std::make_unique<Impl>(ma
 
 ImageCache::~ImageCache()
 {
-	if (!m_impl) return;
+	if (!m_impl)
+		return;
 	m_impl->pool.clear();
 	m_impl->pool.waitForDone();
 }
@@ -146,7 +150,8 @@ std::optional<DecodedImage> ImageCache::get(const QString & path, int maxDimensi
 	const Impl::CacheKey key{path, maxDimension};
 	std::scoped_lock lock(m_impl->mutex);
 	auto it = m_impl->index.find(key);
-	if (it == m_impl->index.end()) return std::nullopt;
+	if (it == m_impl->index.end())
+		return std::nullopt;
 	m_impl->lru.splice(m_impl->lru.begin(), m_impl->lru, it->second);
 	return it->second->img;
 }
@@ -164,19 +169,22 @@ void ImageCache::requestAsync(const QString & path, int maxDimension, int priori
 		}
 		else if (auto it = m_impl->inFlight.find(key); it != m_impl->inFlight.end())
 		{
-			if (onReady) it->second.push_back(std::move(onReady));
+			if (onReady)
+				it->second.push_back(std::move(onReady));
 			return;
 		}
 		else
 		{
 			auto & cbs = m_impl->inFlight[key];
-			if (onReady) cbs.push_back(std::move(onReady));
+			if (onReady)
+				cbs.push_back(std::move(onReady));
 		}
 	}
 
 	if (immediateHit)
 	{
-		if (onReady) onReady(path, maxDimension, std::move(*immediateHit));
+		if (onReady)
+			onReady(path, maxDimension, std::move(*immediateHit));
 		return;
 	}
 

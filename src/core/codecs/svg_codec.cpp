@@ -20,7 +20,8 @@ public:
 	                                                 const QString & path) const override
 	{
 		QSvgRenderer svg(path);
-		if (!svg.isValid()) return std::unexpected("Invalid SVG file.");
+		if (!svg.isValid())
+			return std::unexpected("Invalid SVG file.");
 		const QSize sz = svg.defaultSize();
 		return ImageProbeInfo{sz.width(), sz.height(), std::nullopt, "SVG"};
 	}
@@ -29,9 +30,11 @@ public:
 	                                                 int maxDimension, bool /*decodeGainMap*/) const override
 	{
 		QSvgRenderer svg(path);
-		if (!svg.isValid()) return std::unexpected("Failed to load SVG: " + path.toStdString());
+		if (!svg.isValid())
+			return std::unexpected("Failed to load SVG: " + path.toStdString());
 		QSize sz = svg.defaultSize();
-		if (!sz.isValid() || sz.isEmpty()) sz = QSize(512, 512);
+		if (!sz.isValid() || sz.isEmpty())
+			sz = QSize(512, 512);
 		const int longest = std::max(sz.width(), sz.height());
 		if (maxDimension > 0 && longest > maxDimension)
 		{

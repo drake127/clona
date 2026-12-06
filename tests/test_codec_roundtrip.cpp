@@ -43,7 +43,8 @@ ImageDocument makeSolidRedDoc(bool displayP3Icc, bool withAlpha = false, uint8_t
 			row[x * 4 + 3] = withAlpha ? alpha : 255;
 		}
 	}
-	if (displayP3Icc) doc.color = IccProfile{createDisplayP3Icc()};
+	if (displayP3Icc)
+		doc.color = IccProfile{createDisplayP3Icc()};
 	return doc;
 }
 
@@ -148,7 +149,8 @@ std::string writeHeicWithNclx(const QString & path, int cp, int tc)
 	nclx->transfer_characteristics = static_cast<heif_transfer_characteristics>(tc);
 	const heif_error set = heif_image_set_nclx_color_profile(img, nclx);
 	heif_nclx_color_profile_free(nclx);
-	if (set.code != heif_error_Ok) return "heif_image_set_nclx_color_profile failed";
+	if (set.code != heif_error_Ok)
+		return "heif_image_set_nclx_color_profile failed";
 	// libheif writes the image's nclx only when given options.
 	std::unique_ptr<heif_encoding_options, decltype(&heif_encoding_options_free)> options(heif_encoding_options_alloc(),
 	                                                                                      heif_encoding_options_free);
@@ -462,7 +464,8 @@ private slots:
 		QVERIFY(ImageCodec::isFormatWritable(ExportFormat::Png));
 
 		ImageDocument src = makeSolidRedDoc(displayP3, withAlpha, 128);
-		if (use16Bit) src.primary = src.primary.convertToRgba16();
+		if (use16Bit)
+			src.primary = src.primary.convertToRgba16();
 
 		const QString path = m_tmpDir.filePath(QStringLiteral("%1.png").arg(QTest::currentDataTag()));
 		const auto enc = ImageCodec::encode(path, src, ExportFormat::Png, ExportSettings{});
@@ -529,7 +532,8 @@ private slots:
 		QVERIFY(ImageCodec::formatPreservesGainMap(ExportFormat::Jxl));
 
 		ImageDocument src = makeSolidRedDoc(displayP3);
-		if (use16Bit) src.primary = src.primary.convertToRgba16();
+		if (use16Bit)
+			src.primary = src.primary.convertToRgba16();
 
 		const QString path = m_tmpDir.filePath(QStringLiteral("%1.jxl").arg(QTest::currentDataTag()));
 		ExportSettings cfg{};
@@ -725,7 +729,8 @@ private slots:
 		if (heic)
 		{
 			const std::string err = writeHeicWithNclx(path, primaries, transfer);
-			if (err == "No HEVC encoder") QSKIP("libheif has no HEVC encoder plugin (e.g. x265) available.");
+			if (err == "No HEVC encoder")
+				QSKIP("libheif has no HEVC encoder plugin (e.g. x265) available.");
 			QVERIFY2(err.empty(), err.c_str());
 		}
 		else
