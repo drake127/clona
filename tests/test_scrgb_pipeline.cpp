@@ -1,6 +1,6 @@
 #include "image_buffer.h"
 #include "image_codec.h"
-#include "test_helpers.h"
+#include "test_helpers_render.h"
 #include "vulkan_renderer.h"
 
 #include <QByteArray>

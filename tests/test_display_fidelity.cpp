@@ -1,8 +1,7 @@
 #include "display_color_backend.h"
 #include "image_buffer.h"
 #include "image_codec.h"
-#include "test_helpers.h"
-#include "view_layout.h"
+#include "test_helpers_render.h"
 #include "vulkan_renderer.h"
 
 #include <QFile>
@@ -882,10 +881,9 @@ private slots:
 		QVERIFY(std::abs(static_cast<int>(px[2]) - 128) <= 3);
 	}
 
-	/// Pure CPU unit tests for DisplayLuminance::headroomRatio() and ViewLayout::computeLayout().
-	void testDisplayLuminanceAndViewLayout()
+	/// Pure CPU unit tests for DisplayLuminance::headroomRatio().
+	void testDisplayLuminance()
 	{
-		// 1. DisplayLuminance headroom calculations
 		const DisplayLuminance sdr{0.0f, kSdrWhiteNits, kSdrWhiteNits};
 		QCOMPARE(sdr.headroomRatio(), 1.0f);
 
@@ -897,43 +895,6 @@ private slots:
 
 		const DisplayLuminance inverted{0.0f, 80.0f, 200.0f};
 		QCOMPARE(inverted.headroomRatio(), 1.0f);
-
-		// 2. ViewLayout across Single, Filmstrip, and Browse modes at fractional HiDPI scales
-		for (const float dpr : {1.0f, 1.25f, 1.5f, 2.0f})
-		{
-			LayoutInput singleIn{};
-			singleIn.mode = ViewMode::Single;
-			singleIn.totalFiles = 10;
-			singleIn.activeIndex = 4;
-			singleIn.fbWidth = 2560;
-			singleIn.fbHeight = 1440;
-			singleIn.dpr = dpr;
-			const LayoutResult singleOut = computeLayout(singleIn);
-			QCOMPARE(singleOut.cells.size(), size_t{1});
-			QCOMPARE(singleOut.cells[0].fileIndex, 4);
-			QVERIFY(singleOut.cells[0].isActive);
-			QCOMPARE(singleOut.cells[0].rect.w, 2560.0f);
-			QCOMPARE(singleOut.cells[0].rect.h, 1440.0f);
-
-			LayoutInput stripIn = singleIn;
-			stripIn.mode = ViewMode::Filmstrip;
-			const LayoutResult stripOut = computeLayout(stripIn);
-			QCOMPARE(stripOut.cells.size(), size_t{3});
-			QCOMPARE(stripOut.cells[0].fileIndex, 3);
-			QCOMPARE(stripOut.cells[1].fileIndex, 4);
-			QCOMPARE(stripOut.cells[2].fileIndex, 5);
-			QVERIFY(stripOut.cells[1].isActive);
-
-			LayoutInput browseIn = singleIn;
-			browseIn.mode = ViewMode::Browse;
-			browseIn.totalFiles = 100;
-			browseIn.activeIndex = 50;
-			const LayoutResult browseOut = computeLayout(browseIn);
-			QVERIFY(browseOut.cols >= 1);
-			QVERIFY(browseOut.maxScrollY > 0.0f);
-			const float targetY = browseOut.targetScrollForIndex(50, 0.0f, browseIn.fbHeight);
-			QVERIFY(targetY >= 0.0f && targetY <= browseOut.maxScrollY);
-		}
 	}
 };
 

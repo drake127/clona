@@ -10,15 +10,17 @@ function(clona_add_test name)
 endfunction()
 
 clona_add_test(image_buffer)
-clona_add_test(iso_gain_map)
-clona_add_test(scrgb_pipeline PkgConfig::LIBJXL PkgConfig::LIBJPEG PkgConfig::LIBPNG)
-clona_add_test(display_viewing PkgConfig::LIBJPEG PkgConfig::LIBPNG PkgConfig::LIBWEBP)
-clona_add_test(display_fidelity PkgConfig::LIBJXL PkgConfig::LIBJPEG PkgConfig::LIBPNG PkgConfig::PLACEBO)
-clona_add_test(ultrahdr_display PkgConfig::LIBJXL PkgConfig::LIBJPEG)
-clona_add_test(codec_roundtrip PkgConfig::LIBHEIF)
+clona_add_test(iso_gain_map clona_io)
+clona_add_test(scrgb_pipeline clona_io clona_render PkgConfig::LIBJXL PkgConfig::LIBJPEG PkgConfig::LIBPNG)
+clona_add_test(display_viewing clona_io clona_render PkgConfig::LIBJPEG PkgConfig::LIBPNG PkgConfig::LIBWEBP)
+clona_add_test(display_fidelity clona_io clona_render PkgConfig::LIBJXL PkgConfig::LIBJPEG PkgConfig::LIBPNG
+               PkgConfig::PLACEBO)
+clona_add_test(ultrahdr_display clona_io clona_render PkgConfig::LIBJXL PkgConfig::LIBJPEG)
+clona_add_test(codec_roundtrip clona_io clona_render PkgConfig::LIBHEIF)
 
 # Application code that needs no window.
-clona_add_test(app PkgConfig::EXIV2)
+clona_add_test(app clona_io clona_render PkgConfig::EXIV2)
 target_sources(test_app PRIVATE "${PROJECT_SOURCE_DIR}/src/app/exif_reader.cpp"
-                               "${PROJECT_SOURCE_DIR}/src/app/image_loader.cpp")
+                               "${PROJECT_SOURCE_DIR}/src/app/image_loader.cpp"
+                               "${PROJECT_SOURCE_DIR}/src/app/view_layout.cpp")
 target_include_directories(test_app PRIVATE "${PROJECT_SOURCE_DIR}/src/app")

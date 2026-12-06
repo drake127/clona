@@ -68,51 +68,42 @@ add_custom_command(
     DEPENDS "${CM_XML}"
 )
 
+# The image model shared by the codecs and the renderer: images, their color and geometry.
 add_library(clona_core STATIC
-    src/core/vulkan_renderer.cpp
-    src/core/vulkan_renderer.h
     src/core/image_buffer.cpp
     src/core/image_buffer.h
     src/core/image_geometry.cpp
     src/core/image_geometry.h
-    src/core/iso_gain_map.cpp
-    src/core/iso_gain_map.h
-    src/core/image_codec.cpp
-    src/core/image_codec.h
-    src/core/codecs/codec_base.cpp
-    src/core/codecs/codec_base.h
-    src/core/codecs/jxl_codec.cpp
-    src/core/codecs/jpeg_codec.cpp
-    src/core/codecs/avif_codec.cpp
-    src/core/codecs/heif_codec.cpp
-    src/core/codecs/png_codec.cpp
-    src/core/codecs/webp_codec.cpp
-    src/core/codecs/svg_codec.cpp
-    src/core/export_settings.h
-    src/core/wayland_cm.cpp
-    src/core/wayland_cm.h
-    src/core/display_color_backend.h
-    src/core/view_layout.cpp
-    src/core/view_layout.h
-    src/core/types.h
-    "${CM_HDR}"
-    "${CM_SRC}"
 )
-
-target_include_directories(clona_core PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/core"
-    "${CMAKE_CURRENT_BINARY_DIR}"
-)
+target_include_directories(clona_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/core")
 target_compile_options(clona_core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>)
-target_link_libraries(clona_core
+target_link_libraries(clona_core PRIVATE PkgConfig::LCMS2)
+
+# Image formats to and from the image model.
+add_library(clona_io STATIC
+    src/io/image_codec.cpp
+    src/io/image_codec.h
+    src/io/iso_gain_map.cpp
+    src/io/iso_gain_map.h
+    src/io/export_settings.h
+    src/io/codecs/codec_base.cpp
+    src/io/codecs/codec_base.h
+    src/io/codecs/jxl_codec.cpp
+    src/io/codecs/jpeg_codec.cpp
+    src/io/codecs/avif_codec.cpp
+    src/io/codecs/heif_codec.cpp
+    src/io/codecs/png_codec.cpp
+    src/io/codecs/webp_codec.cpp
+    src/io/codecs/svg_codec.cpp
+)
+target_include_directories(clona_io PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/io")
+target_compile_options(clona_io PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>)
+target_link_libraries(clona_io
     PUBLIC
-        Qt6::Core
-        Qt6::Gui
+        clona_core
     PRIVATE
+        Qt6::Gui
         Qt6::Svg
-        Vulkan::Vulkan
-        PkgConfig::WAYLAND_CLIENT
-        PkgConfig::PLACEBO
         PkgConfig::EXIV2
         PkgConfig::LCMS2
         PkgConfig::LIBJXL
@@ -121,6 +112,31 @@ target_link_libraries(clona_core
         PkgConfig::LIBHEIF
         PkgConfig::LIBPNG
         PkgConfig::LIBWEBP
+)
+
+# Displaying the image model on a Vulkan surface.
+add_library(clona_render STATIC
+    src/render/vulkan_renderer.cpp
+    src/render/vulkan_renderer.h
+    src/render/wayland_cm.cpp
+    src/render/wayland_cm.h
+    src/render/display_color_backend.h
+    src/render/types.h
+    "${CM_HDR}"
+    "${CM_SRC}"
+)
+target_include_directories(clona_render
+    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/render"
+    PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
+)
+target_compile_options(clona_render PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>)
+target_link_libraries(clona_render
+    PUBLIC
+        clona_core
+    PRIVATE
+        Vulkan::Vulkan
+        PkgConfig::WAYLAND_CLIENT
+        PkgConfig::PLACEBO
 )
 
 add_executable(clona
@@ -134,6 +150,8 @@ add_executable(clona
     src/app/exif_reader.cpp
     src/app/exif_reader.h
     src/app/photo_item.h
+    src/app/view_layout.cpp
+    src/app/view_layout.h
 )
 
 # Embed data/clona.svg into the binary as :/icons/clona.svg (single source of truth for the app icon).
@@ -146,7 +164,8 @@ qt_add_resources(clona "clona_icons"
 target_compile_definitions(clona PRIVATE CLONA_VERSION="${PROJECT_VERSION}")
 target_compile_options(clona PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>)
 target_link_libraries(clona PRIVATE
-    clona_core
+    clona_io
+    clona_render
     Qt6::GuiPrivate
     Qt6::Svg
     Qt6::Widgets
