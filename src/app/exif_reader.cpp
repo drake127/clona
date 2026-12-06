@@ -1,6 +1,7 @@
 #include "exif_reader.h"
 #include "image_codec.h"
 
+#include <QFile>
 #include <QFileInfo>
 #include <QLocale>
 
@@ -50,7 +51,7 @@ ExifSummary readExifMetadata(const QString & path)
 	std::optional<GainMapParams> probedGm;
 	try
 	{
-		if (auto probe = ImageCodec::probe(path))
+		if (auto probe = ImageCodec::probe(QFile::encodeName(path).toStdString()))
 		{
 			if (probe->width > 0 && probe->height > 0)
 			{

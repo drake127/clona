@@ -524,7 +524,7 @@ private slots:
 		QVERIFY2(wrote, "Failed to encode synthetic test pattern");
 
 		// 1. Decode via Clona's production ImageCodec.
-		auto decoded = ImageCodec::decode(filePath);
+		auto decoded = ImageCodec::decode(fsPath(filePath));
 		QVERIFY2(decoded.has_value(), decoded.has_value() ? "" : decoded.error().c_str());
 
 		const ImageDocument & doc = *decoded;

@@ -378,7 +378,7 @@ private slots:
 			QVERIFY(
 			    writeAvifCicp(path, kW, kH, 10, AVIF_COLOR_PRIMARIES_BT709, AVIF_TRANSFER_CHARACTERISTICS_SRGB, rgb16));
 
-		const auto docRes = ImageCodec::decode(path);
+		const auto docRes = ImageCodec::decode(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(docRes->primary.format, PixelFormat::Rgba16);
 
@@ -472,7 +472,7 @@ private slots:
 		const QString path = m_tmpDir.filePath(QStringLiteral("%1.jxl").arg(QTest::currentDataTag()));
 		QVERIFY(writeJxlUint16(path, kPS, kPS, 16, gray, &ce));
 
-		const auto docRes = ImageCodec::decode(path);
+		const auto docRes = ImageCodec::decode(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		if (expectIcc)
 		{
@@ -569,7 +569,7 @@ private slots:
 		const QString path = m_tmpDir.filePath(QStringLiteral("native_hdr_fp16.jxl"));
 		QVERIFY(writeBytesFile(path, jxlBytes));
 
-		const auto docRes = ImageCodec::decode(path);
+		const auto docRes = ImageCodec::decode(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(docRes->primary.format, PixelFormat::Rgba16F);
 		const ColorInfo linearP3 = ParametricColor{ColorPrimaries::DisplayP3, TransferFunction::Linear, {}};
@@ -630,7 +630,7 @@ private slots:
 		QVERIFY(writeAvifCicp(path, kW, kH, 10, static_cast<avifColorPrimaries>(avifPrim),
 		                      AVIF_TRANSFER_CHARACTERISTICS_SRGB, rgb16));
 
-		const auto docRes = ImageCodec::decode(path);
+		const auto docRes = ImageCodec::decode(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		const auto * parametric = std::get_if<ParametricColor>(&docRes->color);
 		QVERIFY2(parametric, "Expected CICP-only AVIF without ICC profile");
@@ -670,7 +670,7 @@ private slots:
 		QVERIFY(writeAvifCicp(path, kPS, kPS, 10, AVIF_COLOR_PRIMARIES_BT2020, AVIF_TRANSFER_CHARACTERISTICS_PQ, white,
 		                      static_cast<uint16_t>(maxCll)));
 
-		const auto docRes = ImageCodec::decode(path);
+		const auto docRes = ImageCodec::decode(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QStringList guesses;
 		for (const std::string & guess : docRes->guesses)
@@ -870,7 +870,7 @@ private slots:
 				QVERIFY(writeJxlUint16(path, kW, kH, 16, rgb16));
 		}
 
-		const auto docRes = ImageCodec::decode(path, 64, false);
+		const auto docRes = ImageCodec::decode(fsPath(path), 64, false);
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(docRes->primary.width, 64);
 		QCOMPARE(docRes->primary.height, 32);

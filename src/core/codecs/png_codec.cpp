@@ -228,7 +228,7 @@ public:
 	bool supportsEncode() const noexcept override { return true; }
 
 	std::expected<ImageProbeInfo, std::string> probe(std::span<const uint8_t> bytes,
-	                                                 const QString & /*path*/) const override
+	                                                 const std::filesystem::path & /*path*/) const override
 	{
 		png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
 		png_infop info = png ? png_create_info_struct(png) : nullptr;
@@ -259,8 +259,9 @@ public:
 		return out;
 	}
 
-	std::expected<ImageDocument, std::string> decode(std::span<const uint8_t> bytes, const QString & /*path*/,
-	                                                 int maxDimension, bool /*decodeGainMap*/) const override
+	std::expected<ImageDocument, std::string> decode(std::span<const uint8_t> bytes,
+	                                                 const std::filesystem::path & /*path*/, int maxDimension,
+	                                                 bool /*decodeGainMap*/) const override
 	{
 		png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
 		png_infop info = png ? png_create_info_struct(png) : nullptr;
@@ -305,7 +306,7 @@ public:
 		return doc;
 	}
 
-	std::expected<void, std::string> encode(const QString & dstPath, const ImageDocument & doc,
+	std::expected<void, std::string> encode(const std::filesystem::path & dstPath, const ImageDocument & doc,
 	                                        const ExportSettings & settings,
 	                                        const PreparedMetadata & meta) const override
 	{
@@ -317,7 +318,7 @@ public:
 		const std::span<const uint8_t> icc = settings.stripIcc ? std::span<const uint8_t>{} : iccBytes(doc.color);
 
 		{
-			FILE * fp = std::fopen(dstPath.toStdString().c_str(), "wb");
+			FILE * fp = std::fopen(dstPath.c_str(), "wb");
 			png_structp png = fp ? png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr) : nullptr;
 			png_infop info = png ? png_create_info_struct(png) : nullptr;
 			const auto cleanup = qScopeGuard(

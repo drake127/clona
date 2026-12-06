@@ -34,7 +34,7 @@ public:
 	bool supportsEncode() const noexcept override { return true; }
 
 	std::expected<ImageProbeInfo, std::string> probe(std::span<const uint8_t> bytes,
-	                                                 const QString & /*path*/) const override
+	                                                 const std::filesystem::path & /*path*/) const override
 	{
 		WebPBitstreamFeatures feat{};
 		if (WebPGetFeatures(bytes.data(), bytes.size(), &feat) != VP8_STATUS_OK)
@@ -48,8 +48,9 @@ public:
 		                      geometry.displayHeight(feat.width, feat.height), std::nullopt, "WebP"};
 	}
 
-	std::expected<ImageDocument, std::string> decode(std::span<const uint8_t> bytes, const QString & /*path*/,
-	                                                 int maxDimension, bool /*decodeGainMap*/) const override
+	std::expected<ImageDocument, std::string> decode(std::span<const uint8_t> bytes,
+	                                                 const std::filesystem::path & /*path*/, int maxDimension,
+	                                                 bool /*decodeGainMap*/) const override
 	{
 		WebPData wdata{bytes.data(), bytes.size()};
 		std::unique_ptr<WebPDemuxer, decltype(&WebPDemuxDelete)> demux(WebPDemux(&wdata), WebPDemuxDelete);
@@ -84,7 +85,7 @@ public:
 		return doc;
 	}
 
-	std::expected<void, std::string> encode(const QString & dstPath, const ImageDocument & doc,
+	std::expected<void, std::string> encode(const std::filesystem::path & dstPath, const ImageDocument & doc,
 	                                        const ExportSettings & settings,
 	                                        const PreparedMetadata & meta) const override
 	{

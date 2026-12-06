@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
@@ -23,6 +24,12 @@
 
 namespace clona::test_helpers
 {
+
+/// The file system path of @p path with the bytes of its name as Qt encodes them.
+[[nodiscard]] inline std::filesystem::path fsPath(const QString & path)
+{
+	return QFile::encodeName(path).toStdString();
+}
 
 struct CmsProfileDeleter
 {

@@ -4,6 +4,7 @@
 
 #include <QCollator>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QRunnable>
 #include <QSet>
@@ -27,9 +28,12 @@ namespace
 QSet<QString> supportedExtensions()
 {
 	QSet<QString> exts;
-	for (const QString & ext : ImageCodec::supportedReadExtensions())
+	for (const ReadableFormat & format : ImageCodec::readableFormats())
 	{
-		exts.insert(ext);
+		for (std::string_view ext : format.extensions)
+		{
+			exts.insert(QString::fromLatin1(ext));
+		}
 	}
 	return exts;
 }
@@ -45,7 +49,7 @@ std::expected<DecodedImage, std::string> ImageLoader::loadForGpu(const QString &
 	// Always decode embedded Gain Map alongside full-res views so GPU shader can toggle HDR in <1 ms
 	// with zero CPU FP16 reconstruction or re-decoding.
 	const bool wantGainMap = (maxDimension == 0);
-	auto docRes = ImageCodec::decode(path, maxDimension, wantGainMap);
+	auto docRes = ImageCodec::decode(QFile::encodeName(path).toStdString(), maxDimension, wantGainMap);
 	if (!docRes)
 		return std::unexpected(docRes.error());
 
@@ -334,7 +338,19 @@ std::pair<std::vector<QString>, int> buildFileList(const QStringList & args)
 
 QString imageFileDialogFilter()
 {
-	return ImageCodec::openFileDialogFilter();
+	QStringList all;
+	QStringList perFormat;
+	for (const ReadableFormat & format : ImageCodec::readableFormats())
+	{
+		QStringList patterns;
+		for (std::string_view ext : format.extensions)
+		{
+			patterns << QStringLiteral("*.") + QString::fromLatin1(ext);
+		}
+		all << patterns;
+		perFormat << QStringLiteral("%1 (%2)").arg(QString::fromLatin1(format.name), patterns.join(u' '));
+	}
+	return QStringLiteral("Images (%1);;%2;;All Files (*)").arg(all.join(u' '), perFormat.join(QStringLiteral(";;")));
 }
 
 } // namespace clona

@@ -1,9 +1,8 @@
 #include "codec_base.h"
 
-#include <QFile>
-
 #include <cstring>
 #include <format>
+#include <fstream>
 #include <optional>
 
 namespace clona::codecs
@@ -120,35 +119,37 @@ std::vector<uint8_t> PreparedMetadata::encodeXmpBlob() const
 	return {};
 }
 
-std::expected<std::vector<uint8_t>, std::string> FormatCodec::readWholeFile(const QString & path)
+std::expected<std::vector<uint8_t>, std::string> FormatCodec::readWholeFile(const std::filesystem::path & path)
 {
-	QFile f(path);
-	if (!f.open(QIODevice::ReadOnly))
-		return std::unexpected("Failed to open file: " + path.toStdString());
-	const qint64 sz = f.size();
-	if (sz <= 0)
-		return std::unexpected("File is empty: " + path.toStdString());
+	std::ifstream f(path, std::ios::binary);
+	std::error_code ec;
+	const std::uintmax_t sz = std::filesystem::file_size(path, ec);
+	if (!f || ec)
+		return std::unexpected("Failed to open file: " + path.string());
+	if (sz == 0)
+		return std::unexpected("File is empty: " + path.string());
 	std::vector<uint8_t> buf(static_cast<size_t>(sz));
-	if (f.read(reinterpret_cast<char *>(buf.data()), sz) != sz)
+	if (!f.read(reinterpret_cast<char *>(buf.data()), static_cast<std::streamsize>(sz)))
 	{
-		return std::unexpected("Failed to read file: " + path.toStdString());
+		return std::unexpected("Failed to read file: " + path.string());
 	}
 	return buf;
 }
 
-std::expected<void, std::string> FormatCodec::writeWholeFile(const QString & path, std::span<const uint8_t> data)
+std::expected<void, std::string> FormatCodec::writeWholeFile(const std::filesystem::path & path,
+                                                             std::span<const uint8_t> data)
 {
-	QFile f(path);
-	if (!f.open(QIODevice::WriteOnly))
+	std::ofstream f(path, std::ios::binary | std::ios::trunc);
+	if (!f)
 	{
-		return std::unexpected("Failed to open output file for writing: " + path.toStdString());
+		return std::unexpected("Failed to open output file for writing: " + path.string());
 	}
-	if (f.write(reinterpret_cast<const char *>(data.data()), static_cast<qint64>(data.size())) !=
-	    static_cast<qint64>(data.size()))
-	{
-		return std::unexpected("Failed to write output file: " + path.toStdString());
-	}
+	f.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
 	f.close();
+	if (!f)
+	{
+		return std::unexpected("Failed to write output file: " + path.string());
+	}
 	return {};
 }
 
@@ -227,14 +228,14 @@ PreparedMetadata FormatCodec::prepareMetadata(const EncodeMetadataOptions & opts
 		out.exif["Exif.Image.Orientation"] = static_cast<uint16_t>(orientation);
 		out.valid = true;
 	};
-	if (opts.stripExif || opts.sourcePath.isEmpty())
+	if (opts.stripExif || opts.sourcePath.empty())
 	{
 		writeOrientation();
 		return out;
 	}
 	try
 	{
-		auto src = Exiv2::ImageFactory::open(opts.sourcePath.toStdString());
+		auto src = Exiv2::ImageFactory::open(opts.sourcePath.string());
 		if (!src)
 			return out;
 		src->readMetadata();
@@ -279,13 +280,13 @@ PreparedMetadata FormatCodec::prepareMetadata(const EncodeMetadataOptions & opts
 	return out;
 }
 
-void FormatCodec::writeExiv2MetadataToFile(const QString & path, const PreparedMetadata & meta)
+void FormatCodec::writeExiv2MetadataToFile(const std::filesystem::path & path, const PreparedMetadata & meta)
 {
 	if (!meta.valid)
 		return;
 	try
 	{
-		auto img = Exiv2::ImageFactory::open(path.toStdString());
+		auto img = Exiv2::ImageFactory::open(path.string());
 		if (!img)
 			return;
 		img->readMetadata();

@@ -1,5 +1,6 @@
 #include "codec_base.h"
 
+#include <QFile>
 #include <QImage>
 #include <QPainter>
 #include <QSvgRenderer>
@@ -13,25 +14,31 @@ namespace clona::codecs
 namespace
 {
 
+QString toQString(const std::filesystem::path & path)
+{
+	return QFile::decodeName(path.c_str());
+}
+
 class SvgCodec final : public FormatCodec
 {
 public:
 	std::expected<ImageProbeInfo, std::string> probe(std::span<const uint8_t> /*bytes*/,
-	                                                 const QString & path) const override
+	                                                 const std::filesystem::path & path) const override
 	{
-		QSvgRenderer svg(path);
+		QSvgRenderer svg(toQString(path));
 		if (!svg.isValid())
 			return std::unexpected("Invalid SVG file.");
 		const QSize sz = svg.defaultSize();
 		return ImageProbeInfo{sz.width(), sz.height(), std::nullopt, "SVG"};
 	}
 
-	std::expected<ImageDocument, std::string> decode(std::span<const uint8_t> /*bytes*/, const QString & path,
-	                                                 int maxDimension, bool /*decodeGainMap*/) const override
+	std::expected<ImageDocument, std::string> decode(std::span<const uint8_t> /*bytes*/,
+	                                                 const std::filesystem::path & path, int maxDimension,
+	                                                 bool /*decodeGainMap*/) const override
 	{
-		QSvgRenderer svg(path);
+		QSvgRenderer svg(toQString(path));
 		if (!svg.isValid())
-			return std::unexpected("Failed to load SVG: " + path.toStdString());
+			return std::unexpected("Failed to load SVG: " + path.string());
 		QSize sz = svg.defaultSize();
 		if (!sz.isValid() || sz.isEmpty())
 			sz = QSize(512, 512);

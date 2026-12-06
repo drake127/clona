@@ -110,7 +110,7 @@ class HeifCodec final : public FormatCodec
 public:
 	bool supportsEncode() const noexcept override { return true; }
 	std::expected<ImageProbeInfo, std::string> probe(std::span<const uint8_t> bytes,
-	                                                 const QString & /*path*/) const override
+	                                                 const std::filesystem::path & /*path*/) const override
 	{
 		std::unique_ptr<heif_context, decltype(&heif_context_free)> ctx(heif_context_alloc(), heif_context_free);
 		if (!ctx)
@@ -158,8 +158,9 @@ public:
 		return info;
 	}
 
-	std::expected<ImageDocument, std::string> decode(std::span<const uint8_t> bytes, const QString & /*path*/,
-	                                                 int maxDimension, bool decodeGainMap) const override
+	std::expected<ImageDocument, std::string> decode(std::span<const uint8_t> bytes,
+	                                                 const std::filesystem::path & /*path*/, int maxDimension,
+	                                                 bool decodeGainMap) const override
 	{
 		std::unique_ptr<heif_context, decltype(&heif_context_free)> ctx(heif_context_alloc(), heif_context_free);
 		if (!ctx)
@@ -337,7 +338,7 @@ public:
 		}
 		return doc;
 	}
-	std::expected<void, std::string> encode(const QString & dstPath, const ImageDocument & doc,
+	std::expected<void, std::string> encode(const std::filesystem::path & dstPath, const ImageDocument & doc,
 	                                        const ExportSettings & settings,
 	                                        const PreparedMetadata & meta) const override
 	{
@@ -426,7 +427,7 @@ public:
 			heif_image_handle_release(outHandle);
 		}
 
-		const heif_error wrErr = heif_context_write_to_file(ctx.get(), dstPath.toStdString().c_str());
+		const heif_error wrErr = heif_context_write_to_file(ctx.get(), dstPath.c_str());
 		if (wrErr.code != heif_error_Ok)
 		{
 			return std::unexpected(std::string("heif_context_write_to_file failed: ") +

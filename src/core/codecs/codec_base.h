@@ -65,13 +65,15 @@ public:
 	[[nodiscard]] virtual bool supportsEncode() const noexcept { return false; }
 	[[nodiscard]] virtual bool preservesGainMap() const noexcept { return false; }
 
-	[[nodiscard]] virtual std::expected<ImageProbeInfo, std::string> probe(std::span<const uint8_t> bytes,
-	                                                                       const QString & path) const = 0;
+	[[nodiscard]] virtual std::expected<ImageProbeInfo, std::string>
+	probe(std::span<const uint8_t> bytes, const std::filesystem::path & path) const = 0;
 
-	[[nodiscard]] virtual std::expected<ImageDocument, std::string>
-	decode(std::span<const uint8_t> bytes, const QString & path, int maxDimension, bool decodeGainMap) const = 0;
+	[[nodiscard]] virtual std::expected<ImageDocument, std::string> decode(std::span<const uint8_t> bytes,
+	                                                                       const std::filesystem::path & path,
+	                                                                       int maxDimension,
+	                                                                       bool decodeGainMap) const = 0;
 
-	[[nodiscard]] virtual std::expected<void, std::string> encode(const QString & /*dstPath*/,
+	[[nodiscard]] virtual std::expected<void, std::string> encode(const std::filesystem::path & /*dstPath*/,
 	                                                              const ImageDocument & /*doc*/,
 	                                                              const ExportSettings & /*settings*/,
 	                                                              const PreparedMetadata & /*meta*/) const
@@ -81,8 +83,9 @@ public:
 
 	// --- Shared utilities for concrete codec implementations ---
 
-	[[nodiscard]] static std::expected<std::vector<uint8_t>, std::string> readWholeFile(const QString & path);
-	[[nodiscard]] static std::expected<void, std::string> writeWholeFile(const QString & path,
+	[[nodiscard]] static std::expected<std::vector<uint8_t>, std::string>
+	readWholeFile(const std::filesystem::path & path);
+	[[nodiscard]] static std::expected<void, std::string> writeWholeFile(const std::filesystem::path & path,
 	                                                                     std::span<const uint8_t> data);
 
 	/// Strips alpha from Rgba8 -> tight RGB8 buffer (3 bytes/px).
@@ -103,7 +106,7 @@ public:
 	/// when it is not Normal because the pixels are encoded as stored.
 	[[nodiscard]] static PreparedMetadata prepareMetadata(const EncodeMetadataOptions & opts, int outW, int outH,
 	                                                      Orientation orientation, bool stripGContainer);
-	static void writeExiv2MetadataToFile(const QString & path, const PreparedMetadata & meta);
+	static void writeExiv2MetadataToFile(const std::filesystem::path & path, const PreparedMetadata & meta);
 
 	/// Fast zero-Exiv2 EXIF Orientation (tag 0x0112) reader from JPEG APP1 segment.
 	[[nodiscard]] static int readJpegExifOrientationFast(std::span<const uint8_t> bytes);

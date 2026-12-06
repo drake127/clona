@@ -1,9 +1,9 @@
 #pragma once
 
-#include <QSettings>
-#include <QString>
-
 #include <algorithm>
+#include <cctype>
+#include <string>
+#include <string_view>
 
 namespace clona
 {
@@ -27,11 +27,11 @@ enum class ExportColorSpace
 	ConvertToSrgb,
 };
 
-/// Persistent encoder and export defaults (configured in Settings -> Output and overridable in Save As).
+/// Encoder and export options.
 struct ExportSettings
 {
 	ExportFormat defaultFormat = ExportFormat::SameAsSource;
-	QString filenameSuffix = QStringLiteral("_edited");
+	std::string filenameSuffix = "_edited";
 
 	// Universal options
 	ExportColorSpace colorSpace = ExportColorSpace::KeepOriginal;
@@ -58,107 +58,48 @@ struct ExportSettings
 	// WebP
 	int webpQuality = 90; ///< 1..100
 	bool webpLossless = false;
-
-	[[nodiscard]] static ExportSettings load()
-	{
-		QSettings s(QStringLiteral("clona"), QStringLiteral("clona"));
-		ExportSettings cfg;
-		const int fmt = s.value(QStringLiteral("output/defaultFormat"), static_cast<int>(cfg.defaultFormat)).toInt();
-		if (fmt >= static_cast<int>(ExportFormat::SameAsSource) && fmt <= static_cast<int>(ExportFormat::Webp))
-		{
-			cfg.defaultFormat = static_cast<ExportFormat>(fmt);
-		}
-		cfg.filenameSuffix = s.value(QStringLiteral("output/filenameSuffix"), cfg.filenameSuffix).toString();
-
-		const int cs = s.value(QStringLiteral("output/colorSpace"), static_cast<int>(cfg.colorSpace)).toInt();
-		cfg.colorSpace = (cs == static_cast<int>(ExportColorSpace::ConvertToSrgb)) ? ExportColorSpace::ConvertToSrgb
-		                                                                           : ExportColorSpace::KeepOriginal;
-		cfg.stripExif = s.value(QStringLiteral("output/stripExif"), cfg.stripExif).toBool();
-		cfg.stripIcc = s.value(QStringLiteral("output/stripIcc"), cfg.stripIcc).toBool();
-
-		cfg.jxlQuality = std::clamp(s.value(QStringLiteral("output/jxlQuality"), cfg.jxlQuality).toInt(), 1, 100);
-		cfg.jxlEffort = std::clamp(s.value(QStringLiteral("output/jxlEffort"), cfg.jxlEffort).toInt(), 1, 9);
-		cfg.jxlLossless = s.value(QStringLiteral("output/jxlLossless"), cfg.jxlLossless).toBool();
-
-		cfg.jpegQuality = std::clamp(s.value(QStringLiteral("output/jpegQuality"), cfg.jpegQuality).toInt(), 1, 100);
-		cfg.jpegProgressive = s.value(QStringLiteral("output/jpegProgressive"), cfg.jpegProgressive).toBool();
-
-		cfg.heicQuality = std::clamp(s.value(QStringLiteral("output/heicQuality"), cfg.heicQuality).toInt(), 1, 100);
-		cfg.heicLossless = s.value(QStringLiteral("output/heicLossless"), cfg.heicLossless).toBool();
-
-		cfg.avifQuality = std::clamp(s.value(QStringLiteral("output/avifQuality"), cfg.avifQuality).toInt(), 1, 100);
-		cfg.avifLossless = s.value(QStringLiteral("output/avifLossless"), cfg.avifLossless).toBool();
-
-		cfg.webpQuality = std::clamp(s.value(QStringLiteral("output/webpQuality"), cfg.webpQuality).toInt(), 1, 100);
-		cfg.webpLossless = s.value(QStringLiteral("output/webpLossless"), cfg.webpLossless).toBool();
-		return cfg;
-	}
-
-	void save() const
-	{
-		QSettings s(QStringLiteral("clona"), QStringLiteral("clona"));
-		s.setValue(QStringLiteral("output/defaultFormat"), static_cast<int>(defaultFormat));
-		s.setValue(QStringLiteral("output/filenameSuffix"), filenameSuffix);
-		s.setValue(QStringLiteral("output/colorSpace"), static_cast<int>(colorSpace));
-		s.setValue(QStringLiteral("output/stripExif"), stripExif);
-		s.setValue(QStringLiteral("output/stripIcc"), stripIcc);
-
-		s.setValue(QStringLiteral("output/jxlQuality"), jxlQuality);
-		s.setValue(QStringLiteral("output/jxlEffort"), jxlEffort);
-		s.setValue(QStringLiteral("output/jxlLossless"), jxlLossless);
-
-		s.setValue(QStringLiteral("output/jpegQuality"), jpegQuality);
-		s.setValue(QStringLiteral("output/jpegProgressive"), jpegProgressive);
-
-		s.setValue(QStringLiteral("output/heicQuality"), heicQuality);
-		s.setValue(QStringLiteral("output/heicLossless"), heicLossless);
-
-		s.setValue(QStringLiteral("output/avifQuality"), avifQuality);
-		s.setValue(QStringLiteral("output/avifLossless"), avifLossless);
-
-		s.setValue(QStringLiteral("output/webpQuality"), webpQuality);
-		s.setValue(QStringLiteral("output/webpLossless"), webpLossless);
-	}
 };
 
 /// Returns canonical lowercase file extension for a concrete ExportFormat.
-[[nodiscard]] inline QString extensionForFormat(ExportFormat fmt)
+[[nodiscard]] constexpr std::string_view extensionForFormat(ExportFormat fmt) noexcept
 {
 	switch (fmt)
 	{
 	case ExportFormat::Jxl:
-		return QStringLiteral("jxl");
+		return "jxl";
 	case ExportFormat::Jpeg:
-		return QStringLiteral("jpg");
+		return "jpg";
 	case ExportFormat::Png:
-		return QStringLiteral("png");
+		return "png";
 	case ExportFormat::Heic:
-		return QStringLiteral("heic");
+		return "heic";
 	case ExportFormat::Avif:
-		return QStringLiteral("avif");
+		return "avif";
 	case ExportFormat::Webp:
-		return QStringLiteral("webp");
+		return "webp";
 	case ExportFormat::SameAsSource:
 		return {};
 	}
 	return {};
 }
 
-/// Maps a file suffix (e.g. "jpg", "jxl", "heif") to an ExportFormat, or SameAsSource if unrecognized.
-[[nodiscard]] inline ExportFormat formatFromExtension(const QString & suffix)
+/// Maps a file suffix (e.g. "jpg", "jxl", "heif", case-insensitive) to an ExportFormat, or SameAsSource if
+/// unrecognized.
+[[nodiscard]] inline ExportFormat formatFromExtension(std::string_view suffix)
 {
-	const QString ext = suffix.toLower();
-	if (ext == QStringLiteral("jxl"))
+	std::string ext(suffix);
+	std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	if (ext == "jxl")
 		return ExportFormat::Jxl;
-	if (ext == QStringLiteral("jpg") || ext == QStringLiteral("jpeg"))
+	if (ext == "jpg" || ext == "jpeg")
 		return ExportFormat::Jpeg;
-	if (ext == QStringLiteral("png"))
+	if (ext == "png")
 		return ExportFormat::Png;
-	if (ext == QStringLiteral("heic") || ext == QStringLiteral("heif"))
+	if (ext == "heic" || ext == "heif")
 		return ExportFormat::Heic;
-	if (ext == QStringLiteral("avif"))
+	if (ext == "avif")
 		return ExportFormat::Avif;
-	if (ext == QStringLiteral("webp"))
+	if (ext == "webp")
 		return ExportFormat::Webp;
 	return ExportFormat::SameAsSource;
 }

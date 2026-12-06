@@ -197,13 +197,13 @@ private slots:
 		QVERIFY(writeJpegWithExifOrient(path, stored, static_cast<uint16_t>(orientation)));
 
 		// 1. Header-only probe must report canonical (oriented) dimensions.
-		const auto probeRes = ImageCodec::probe(path);
+		const auto probeRes = ImageCodec::probe(fsPath(path));
 		QVERIFY2(probeRes.has_value(), probeRes.has_value() ? "" : probeRes.error().c_str());
 		QCOMPARE(probeRes->width, kW);
 		QCOMPARE(probeRes->height, kH);
 
 		// 2. Decode returns the stored pixels untouched and the orientation as geometry.
-		const auto docRes = ImageCodec::decode(path);
+		const auto docRes = ImageCodec::decode(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(docRes->primary.width, stored.width);
 		QCOMPARE(docRes->primary.height, stored.height);
@@ -463,7 +463,7 @@ private slots:
 			avifRWDataFree(&outData);
 		}
 
-		const auto docRes = ImageCodec::decode(path);
+		const auto docRes = ImageCodec::decode(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(docRes->primary.width, kW);
 		QCOMPARE(docRes->primary.height, kH);
@@ -524,7 +524,7 @@ private slots:
 		QVERIFY(writeBytesFile(path,
 		                       {reinterpret_cast<const uint8_t *>(svg.constData()), static_cast<size_t>(svg.size())}));
 
-		const auto docRes = ImageCodec::decode(path);
+		const auto docRes = ImageCodec::decode(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QVERIFY2(docRes->primary.width >= 256 && docRes->primary.height >= 256,
 		         "Small SVG was not rasterized to at least 256x256");
@@ -548,7 +548,7 @@ private slots:
 		png_destroy_write_struct(&png, &info);
 		std::fclose(fp);
 
-		const auto docRes = ImageCodec::decode(path);
+		const auto docRes = ImageCodec::decode(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(docRes->primary.width, 1);
 		QCOMPARE(docRes->primary.height, 1);
@@ -586,12 +586,12 @@ private slots:
 		const QByteArray bytes = f.readAll();
 		QVERIFY(bytes.indexOf("eXIf") > bytes.indexOf("IDAT"));
 
-		const auto probeRes = ImageCodec::probe(path);
+		const auto probeRes = ImageCodec::probe(fsPath(path));
 		QVERIFY2(probeRes.has_value(), probeRes.has_value() ? "" : probeRes.error().c_str());
 		QCOMPARE(probeRes->width, 32);
 		QCOMPARE(probeRes->height, 16);
 
-		const auto docRes = ImageCodec::decode(path);
+		const auto docRes = ImageCodec::decode(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(static_cast<int>(docRes->geometry.orientation), 6);
 		QVERIFY(docRes->ignored.empty());
@@ -649,7 +649,7 @@ private slots:
 		png_destroy_write_struct(&png, &info);
 		std::fclose(fp);
 
-		const auto docRes = ImageCodec::decode(path);
+		const auto docRes = ImageCodec::decode(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QStringList ignored;
 		for (const std::string & feature : docRes->ignored)
@@ -683,10 +683,10 @@ private slots:
 			f.write(payload);
 		f.close();
 
-		const auto probeRes = ImageCodec::probe(path);
+		const auto probeRes = ImageCodec::probe(fsPath(path));
 		QVERIFY2(!probeRes.has_value(), "probe() unexpectedly succeeded on corrupt file");
 
-		const auto decodeRes = ImageCodec::decode(path);
+		const auto decodeRes = ImageCodec::decode(fsPath(path));
 		QVERIFY2(!decodeRes.has_value(), "decode() unexpectedly succeeded on corrupt file");
 	}
 };

@@ -1,9 +1,9 @@
 #include "image_codec.h"
 #include "codecs/codec_base.h"
 
-#include <QFileInfo>
-
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cstring>
 
 namespace clona
@@ -14,7 +14,17 @@ namespace
 
 using codecs::FormatCodec;
 
-const FormatCodec * codecForBytes(std::span<const uint8_t> head, const QString & path)
+/// Lowercase extension of @p path without the dot.
+std::string lowerExtension(const std::filesystem::path & path)
+{
+	std::string ext = path.extension().string();
+	if (!ext.empty())
+		ext.erase(0, 1);
+	std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	return ext;
+}
+
+const FormatCodec * codecForBytes(std::span<const uint8_t> head, const std::filesystem::path & path)
 {
 	if (head.size() >= 12)
 	{
@@ -59,22 +69,20 @@ const FormatCodec * codecForBytes(std::span<const uint8_t> head, const QString &
 	if (head.size() >= 2 && head[0] == 0xFF && head[1] == 0x0A)
 		return &codecs::jxlCodec();
 
-	const QString ext = QFileInfo(path).suffix().toLower();
-	if (ext == QStringLiteral("svg") || ext == QStringLiteral("svgz"))
+	const std::string ext = lowerExtension(path);
+	if (ext == "svg" || ext == "svgz")
 		return &codecs::svgCodec();
-	if (ext == QStringLiteral("jxl"))
+	if (ext == "jxl")
 		return &codecs::jxlCodec();
-	if (ext == QStringLiteral("jpg") || ext == QStringLiteral("jpeg"))
+	if (ext == "jpg" || ext == "jpeg")
 		return &codecs::jpegCodec();
-	if (ext == QStringLiteral("avif"))
+	if (ext == "avif")
 		return &codecs::avifCodec();
-	if (ext == QStringLiteral("heic") || ext == QStringLiteral("heif") || ext == QStringLiteral("hif"))
-	{
+	if (ext == "heic" || ext == "heif" || ext == "hif")
 		return &codecs::heifCodec();
-	}
-	if (ext == QStringLiteral("png"))
+	if (ext == "png")
 		return &codecs::pngCodec();
-	if (ext == QStringLiteral("webp"))
+	if (ext == "webp")
 		return &codecs::webpCodec();
 	return nullptr;
 }
@@ -101,15 +109,15 @@ const FormatCodec * codecForExportFormat(ExportFormat format) noexcept
 	return nullptr;
 }
 
-bool isSvgPath(const QString & path)
+bool isSvgPath(const std::filesystem::path & path)
 {
-	return path.endsWith(QStringLiteral(".svg"), Qt::CaseInsensitive) ||
-	       path.endsWith(QStringLiteral(".svgz"), Qt::CaseInsensitive);
+	const std::string ext = lowerExtension(path);
+	return ext == "svg" || ext == "svgz";
 }
 
 } // namespace
 
-std::expected<ImageProbeInfo, std::string> ImageCodec::probe(const QString & path)
+std::expected<ImageProbeInfo, std::string> ImageCodec::probe(const std::filesystem::path & path)
 {
 	if (isSvgPath(path))
 		return codecs::svgCodec().probe({}, path);
@@ -119,11 +127,12 @@ std::expected<ImageProbeInfo, std::string> ImageCodec::probe(const QString & pat
 
 	const FormatCodec * codec = codecForBytes(*bytesRes, path);
 	if (!codec)
-		return std::unexpected("Unsupported image format: " + path.toStdString());
+		return std::unexpected("Unsupported image format: " + path.string());
 	return codec->probe(*bytesRes, path);
 }
 
-std::expected<ImageDocument, std::string> ImageCodec::decode(const QString & path, int maxDimension, bool decodeGainMap)
+std::expected<ImageDocument, std::string> ImageCodec::decode(const std::filesystem::path & path, int maxDimension,
+                                                             bool decodeGainMap)
 {
 	if (isSvgPath(path))
 		return codecs::svgCodec().decode({}, path, maxDimension, false);
@@ -133,11 +142,11 @@ std::expected<ImageDocument, std::string> ImageCodec::decode(const QString & pat
 
 	const FormatCodec * codec = codecForBytes(*bytesRes, path);
 	if (!codec)
-		return std::unexpected("Unsupported image format: " + path.toStdString());
+		return std::unexpected("Unsupported image format: " + path.string());
 	return codec->decode(*bytesRes, path, maxDimension, decodeGainMap);
 }
 
-std::expected<void, std::string> ImageCodec::encode(const QString & dstPath, const ImageDocument & doc,
+std::expected<void, std::string> ImageCodec::encode(const std::filesystem::path & dstPath, const ImageDocument & doc,
                                                     ExportFormat format, const ExportSettings & settings,
                                                     const EncodeMetadataOptions & metaOpts)
 {
@@ -183,28 +192,25 @@ bool ImageCodec::isFormatWritable(ExportFormat format) noexcept
 	return codec && codec->supportsEncode();
 }
 
-const QStringList & ImageCodec::supportedReadExtensions()
+std::span<const ReadableFormat> ImageCodec::readableFormats() noexcept
 {
-	static const QStringList kExts = {
-	    QStringLiteral("jxl"),  QStringLiteral("jpg"),  QStringLiteral("jpeg"), QStringLiteral("avif"),
-	    QStringLiteral("heic"), QStringLiteral("heif"), QStringLiteral("hif"),  QStringLiteral("png"),
-	    QStringLiteral("webp"), QStringLiteral("svg"),  QStringLiteral("svgz"),
-	};
-	return kExts;
-}
-
-QString ImageCodec::openFileDialogFilter()
-{
-	return QStringLiteral("Images (*.jxl *.jpg *.jpeg *.avif *.heic *.heif *.hif *.png *.webp *.svg *.svgz);;"
-	                      "JPEG XL (*.jxl);;JPEG (*.jpg *.jpeg);;AVIF (*.avif);;HEIC (*.heic *.heif *.hif);;"
-	                      "PNG (*.png);;WebP (*.webp);;SVG (*.svg *.svgz);;All Files (*)");
-}
-
-QString ImageCodec::saveFileDialogFilter()
-{
-	return QStringLiteral("Images (*.jxl *.jpg *.jpeg *.avif *.heic *.heif *.png *.webp);;"
-	                      "JPEG XL (*.jxl);;JPEG (*.jpg *.jpeg);;AVIF (*.avif);;HEIC (*.heic *.heif);;"
-	                      "PNG (*.png);;WebP (*.webp);;All Files (*)");
+	static constexpr std::array<std::string_view, 1> kJxl = {"jxl"};
+	static constexpr std::array<std::string_view, 2> kJpeg = {"jpg", "jpeg"};
+	static constexpr std::array<std::string_view, 1> kAvif = {"avif"};
+	static constexpr std::array<std::string_view, 3> kHeif = {"heic", "heif", "hif"};
+	static constexpr std::array<std::string_view, 1> kPng = {"png"};
+	static constexpr std::array<std::string_view, 1> kWebp = {"webp"};
+	static constexpr std::array<std::string_view, 2> kSvg = {"svg", "svgz"};
+	static constexpr std::array<ReadableFormat, 7> kFormats = {{
+	    {"JPEG XL", kJxl},
+	    {"JPEG", kJpeg},
+	    {"AVIF", kAvif},
+	    {"HEIC", kHeif},
+	    {"PNG", kPng},
+	    {"WebP", kWebp},
+	    {"SVG", kSvg},
+	}};
+	return kFormats;
 }
 
 } // namespace clona
