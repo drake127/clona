@@ -25,6 +25,9 @@ namespace
 {
 
 using namespace clona;
+using namespace clona::core;
+using namespace clona::io;
+using namespace clona::render;
 using namespace clona::test_helpers;
 
 constexpr int kW = 32;

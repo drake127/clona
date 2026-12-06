@@ -5,7 +5,7 @@
 #include <string>
 #include <string_view>
 
-namespace clona
+namespace clona::io
 {
 
 /// Supported output image formats for Save As / Export.
@@ -104,4 +104,4 @@ struct ExportSettings
 	return ExportFormat::SameAsSource;
 }
 
-} // namespace clona
+} // namespace clona::io

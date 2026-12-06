@@ -26,8 +26,10 @@
 #include <string>
 #include <vector>
 
-namespace clona
+namespace clona::render
 {
+
+using namespace core;
 
 namespace
 {
@@ -1114,4 +1116,4 @@ bool VulkanRenderer::renderOffscreen(std::span<const TileDraw> tiles, int width,
 	return rendered && downloaded;
 }
 
-} // namespace clona
+} // namespace clona::render

@@ -5,8 +5,10 @@
 #include <fstream>
 #include <optional>
 
-namespace clona::codecs
+namespace clona::io::codecs
 {
+
+using namespace core;
 
 namespace
 {
@@ -436,4 +438,4 @@ int64_t FormatCodec::findGainMapLengthFromXmp(const Exiv2::XmpData & xmp)
 	return 0;
 }
 
-} // namespace clona::codecs
+} // namespace clona::io::codecs

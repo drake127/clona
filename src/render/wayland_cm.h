@@ -8,7 +8,7 @@
 struct wl_display;
 struct wl_surface;
 
-namespace clona
+namespace clona::render
 {
 
 /// Wayland wp_color_management_v1 implementation of DisplayColorBackend.
@@ -50,4 +50,4 @@ private:
 	std::unique_ptr<Impl> m_impl;
 };
 
-} // namespace clona
+} // namespace clona::render

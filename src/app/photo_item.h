@@ -23,20 +23,20 @@ struct PhotoItem
 {
 	QString filePath;
 	int maxDimBucket = 0; ///< 0 = full resolution, >0 = preview resolution bucket.
-	ColorInfo color;
+	core::ColorInfo color;
 	uint64_t iccSignature = 0;
-	ColorPrimaries gainMapPrimaries = ColorPrimaries::Bt709;
+	core::ColorPrimaries gainMapPrimaries = core::ColorPrimaries::Bt709;
 	int imgWidth = 0;  ///< Width as displayed (after crop and orientation).
 	int imgHeight = 0; ///< Height as displayed (after crop and orientation).
 	int storedWidth = 0;
 	int storedHeight = 0;
-	ImageGeometry geometry;
-	ImageBuffer pendingImage;   ///< Cleared immediately once uploaded to Vulkan VRAM.
-	ImageBuffer pendingGainMap; ///< Optional tiny 8-bit Gain Map uploaded to VRAM.
-	std::optional<GainMapParams> gainMapParams;
+	core::ImageGeometry geometry;
+	core::ImageBuffer pendingImage;   ///< Cleared immediately once uploaded to Vulkan VRAM.
+	core::ImageBuffer pendingGainMap; ///< Optional tiny 8-bit Gain Map uploaded to VRAM.
+	std::optional<core::GainMapParams> gainMapParams;
 	QString sourceCS;
-	GpuTexture gpuTex;
-	GpuTexture gainMapTex;
+	render::GpuTexture gpuTex;
+	render::GpuTexture gainMapTex;
 	bool loading = false;
 	bool texDirty = false;
 	bool gainMapTexDirty = false;
@@ -89,10 +89,11 @@ struct PhotoItem
 
 	/// Produces a clipped, subpixel-accurate TileDraw for VulkanRenderer inside @p rect,
 	/// clamped to the physical framebuffer bounds [0, fbWidth] x [0, fbHeight].
-	[[nodiscard]] std::optional<TileDraw> buildTileDraw(const CellRect & rect, int fbWidth, int fbHeight, bool oneToOne,
-	                                                    float zoom, QVector2D pan, bool nearestUpscale,
-	                                                    bool isActiveTile, float paddingPx = 0.0f,
-	                                                    bool applyGainMap = false) const noexcept
+	[[nodiscard]] std::optional<render::TileDraw> buildTileDraw(const CellRect & rect, int fbWidth, int fbHeight,
+	                                                            bool oneToOne, float zoom, QVector2D pan,
+	                                                            bool nearestUpscale, bool isActiveTile,
+	                                                            float paddingPx = 0.0f,
+	                                                            bool applyGainMap = false) const noexcept
 	{
 		if (!gpuTex || imgWidth <= 0 || imgHeight <= 0)
 			return std::nullopt;
@@ -130,10 +131,10 @@ struct PhotoItem
 			return std::nullopt;
 
 		const bool useGm = applyGainMap && gainMapParams.has_value() && static_cast<bool>(gainMapTex);
-		const RectF visible{((clipX0 - dx0) / drawW) * w, ((clipY0 - dy0) / drawH) * h, ((clipX1 - dx0) / drawW) * w,
-		                    ((clipY1 - dy0) / drawH) * h};
-		const StoredSampling stored = mapDisplayRectToStored(geometry, storedWidth, storedHeight, visible);
-		return TileDraw{
+		const core::RectF visible{((clipX0 - dx0) / drawW) * w, ((clipY0 - dy0) / drawH) * h,
+		                          ((clipX1 - dx0) / drawW) * w, ((clipY1 - dy0) / drawH) * h};
+		const core::StoredSampling stored = core::mapDisplayRectToStored(geometry, storedWidth, storedHeight, visible);
+		return render::TileDraw{
 		    .texture = &gpuTex,
 		    .gainMapTex = useGm ? &gainMapTex : nullptr,
 		    .gainMapParams = useGm ? &*gainMapParams : nullptr,

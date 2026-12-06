@@ -13,39 +13,39 @@ namespace clona::test_helpers
 
 struct ScopedGpuTex
 {
-	VulkanRenderer & r;
-	GpuTexture tex;
+	render::VulkanRenderer & r;
+	render::GpuTexture tex;
 	~ScopedGpuTex() { r.destroyTexture(tex); }
 };
 
 /// The tile of @p texture with @p color, described as ImageLoader::loadForGpu() and PhotoItem do it.
-inline TileDraw tileWithColor(const GpuTexture & texture, const ColorInfo & color)
+inline render::TileDraw tileWithColor(const render::GpuTexture & texture, const core::ColorInfo & color)
 {
-	TileDraw tile{};
+	render::TileDraw tile{};
 	tile.texture = &texture;
 	tile.color = &color;
-	tile.iccSignature = VulkanRenderer::computeIccSignature(iccBytes(color));
-	tile.gainMapPrimaries = estimatePrimaries(color);
+	tile.iccSignature = render::VulkanRenderer::computeIccSignature(core::iccBytes(color));
+	tile.gainMapPrimaries = core::estimatePrimaries(color);
 	return tile;
 }
 
 /// A display whose peak is @p headroom times its reference white of 203 nits.
-inline DisplayLuminance displayWithHeadroom(float headroom)
+inline render::DisplayLuminance displayWithHeadroom(float headroom)
 {
-	return {.minNits = 0.0f, .maxNits = kSdrWhiteNits * headroom, .referenceNits = kSdrWhiteNits};
+	return {.minNits = 0.0f, .maxNits = render::kSdrWhiteNits * headroom, .referenceNits = render::kSdrWhiteNits};
 }
 
 /// Renders @p tile over the whole offscreen frame as Canvas places it, see VulkanRenderer::renderOffscreen(). The
 /// frame is @p dstW x @p dstH, or the size of the tile's crop (turned by its rotation) when they are 0.
-inline bool renderTile(VulkanRenderer & renderer, const TileDraw & tile, ImageBuffer & out,
-                       const std::optional<DisplayLuminance> & display = std::nullopt, bool encodeOutput = false,
-                       bool gamutOverlay = false, int dstW = 0, int dstH = 0,
-                       Downscaler downscaler = Downscaler::Hermite)
+inline bool renderTile(render::VulkanRenderer & renderer, const render::TileDraw & tile, core::ImageBuffer & out,
+                       const std::optional<render::DisplayLuminance> & display = std::nullopt,
+                       bool encodeOutput = false, bool gamutOverlay = false, int dstW = 0, int dstH = 0,
+                       render::Downscaler downscaler = render::Downscaler::Hermite)
 {
 	if (!tile.texture || !*tile.texture)
 		return false;
 	const bool hasCrop = tile.srcX0 != tile.srcX1 || tile.srcY0 != tile.srcY1;
-	TileDraw placed = tile;
+	render::TileDraw placed = tile;
 	if (!hasCrop)
 	{
 		placed.srcX1 = static_cast<float>(tile.texture->width);
@@ -60,8 +60,8 @@ inline bool renderTile(VulkanRenderer & renderer, const TileDraw & tile, ImageBu
 	placed.dstY0 = 0.0f;
 	placed.dstX1 = static_cast<float>(w);
 	placed.dstY1 = static_cast<float>(h);
-	return renderer.renderOffscreen(std::span<const TileDraw>(&placed, 1), w, h, out, display, encodeOutput, downscaler,
-	                                gamutOverlay);
+	return renderer.renderOffscreen(std::span<const render::TileDraw>(&placed, 1), w, h, out, display, encodeOutput,
+	                                downscaler, gamutOverlay);
 }
 
 } // namespace clona::test_helpers

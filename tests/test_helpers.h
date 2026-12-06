@@ -79,7 +79,7 @@ inline std::vector<uint8_t> createDisplayP3Icc()
 	return out;
 }
 
-inline std::array<float, 4> readFp16Pixel(const ImageBuffer & buf, int x, int y)
+inline std::array<float, 4> readFp16Pixel(const core::ImageBuffer & buf, int x, int y)
 {
 	const auto * px = reinterpret_cast<const qfloat16 *>(buf.constScanLine(y) + static_cast<size_t>(x) * 8);
 	std::array<float, 4> out{};
@@ -137,10 +137,10 @@ inline bool writeAvifCicp(const QString & path, int w, int h, int bitDepth, avif
 
 /// Asymmetric image with 4 distinct quadrant colors, so that every orientation looks different:
 /// TL = Red (255,0,0), TR = Green (0,255,0), BL = Blue (0,0,255), BR = White (255,255,255).
-inline ImageBuffer makeQuadrantRgba8(int w, int h)
+inline core::ImageBuffer makeQuadrantRgba8(int w, int h)
 {
-	ImageBuffer img;
-	img.allocate(w, h, PixelFormat::Rgba8, false);
+	core::ImageBuffer img;
+	img.allocate(w, h, core::PixelFormat::Rgba8, false);
 	for (int y = 0; y < h; ++y)
 	{
 		uint8_t * row = img.scanLine(y);
@@ -161,10 +161,10 @@ inline ImageBuffer makeQuadrantRgba8(int w, int h)
 }
 
 /// Gray8 image whose 4 quadrants hold distinct values (0, 85, 170, 255 in reading order).
-inline ImageBuffer makeQuadrantGray8(int w, int h)
+inline core::ImageBuffer makeQuadrantGray8(int w, int h)
 {
-	ImageBuffer img;
-	img.allocate(w, h, PixelFormat::Gray8, false);
+	core::ImageBuffer img;
+	img.allocate(w, h, core::PixelFormat::Gray8, false);
 	for (int y = 0; y < h; ++y)
 	{
 		uint8_t * row = img.scanLine(y);
@@ -178,12 +178,12 @@ inline ImageBuffer makeQuadrantGray8(int w, int h)
 
 /// Reference orientation for tests, written from the EXIF definitions: returns @p stored as displayed with
 /// @p orientation, reading for every display pixel (x, y) the stored pixel the EXIF table names.
-inline ImageBuffer orientOnCpu(const ImageBuffer & stored, Orientation orientation)
+inline core::ImageBuffer orientOnCpu(const core::ImageBuffer & stored, core::Orientation orientation)
 {
 	const int w = stored.width;
 	const int h = stored.height;
 	const bool swap = static_cast<int>(orientation) >= 5;
-	ImageBuffer out;
+	core::ImageBuffer out;
 	out.allocate(swap ? h : w, swap ? w : h, stored.format, stored.hasAlpha);
 	const int bpp = stored.bpp();
 	for (int y = 0; y < out.height; ++y)
@@ -194,31 +194,31 @@ inline ImageBuffer orientOnCpu(const ImageBuffer & stored, Orientation orientati
 			int sy = y;
 			switch (orientation)
 			{
-			case Orientation::Normal:
+			case core::Orientation::Normal:
 				break;
-			case Orientation::MirrorHorizontal:
+			case core::Orientation::MirrorHorizontal:
 				sx = w - 1 - x;
 				break;
-			case Orientation::Rotate180:
+			case core::Orientation::Rotate180:
 				sx = w - 1 - x;
 				sy = h - 1 - y;
 				break;
-			case Orientation::MirrorVertical:
+			case core::Orientation::MirrorVertical:
 				sy = h - 1 - y;
 				break;
-			case Orientation::Transpose:
+			case core::Orientation::Transpose:
 				sx = y;
 				sy = x;
 				break;
-			case Orientation::Rotate90:
+			case core::Orientation::Rotate90:
 				sx = y;
 				sy = h - 1 - x;
 				break;
-			case Orientation::Transverse:
+			case core::Orientation::Transverse:
 				sx = w - 1 - y;
 				sy = h - 1 - x;
 				break;
-			case Orientation::Rotate270:
+			case core::Orientation::Rotate270:
 				sx = w - 1 - y;
 				sy = x;
 				break;
@@ -231,19 +231,19 @@ inline ImageBuffer orientOnCpu(const ImageBuffer & stored, Orientation orientati
 
 /// Presents Rgba8 @p stored pixels with @p geometry on the CPU, sampling each display pixel through
 /// mapDisplayRectToStored(), as a reference for decoders and the renderer.
-inline ImageBuffer presentOnCpu(const ImageBuffer & stored, const ImageGeometry & geometry)
+inline core::ImageBuffer presentOnCpu(const core::ImageBuffer & stored, const core::ImageGeometry & geometry)
 {
 	const int w = geometry.displayWidth(stored.width, stored.height);
 	const int h = geometry.displayHeight(stored.width, stored.height);
-	ImageBuffer out;
-	out.allocate(w, h, PixelFormat::Rgba8, stored.hasAlpha);
+	core::ImageBuffer out;
+	out.allocate(w, h, core::PixelFormat::Rgba8, stored.hasAlpha);
 	for (int y = 0; y < h; ++y)
 	{
 		for (int x = 0; x < w; ++x)
 		{
-			const RectF pixel{static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + 1),
-			                  static_cast<float>(y + 1)};
-			const RectF s = mapDisplayRectToStored(geometry, stored.width, stored.height, pixel).crop;
+			const core::RectF pixel{static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + 1),
+			                        static_cast<float>(y + 1)};
+			const core::RectF s = core::mapDisplayRectToStored(geometry, stored.width, stored.height, pixel).crop;
 			const int sx = static_cast<int>(std::min(s.x0, s.x1));
 			const int sy = static_cast<int>(std::min(s.y0, s.y1));
 			std::memcpy(out.scanLine(y) + x * 4, stored.constScanLine(sy) + sx * 4, 4);

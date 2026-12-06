@@ -12,7 +12,7 @@
 #include <unistd.h>
 #include <utility>
 
-namespace clona
+namespace clona::render
 {
 
 namespace
@@ -379,4 +379,4 @@ bool WaylandColorManager::attach(wl_display * display, wl_surface * surface, con
 	return false;
 }
 
-} // namespace clona
+} // namespace clona::render

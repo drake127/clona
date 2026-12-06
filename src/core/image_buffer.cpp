@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-namespace clona
+namespace clona::core
 {
 
 namespace
@@ -393,4 +393,4 @@ std::string describeColor(const ColorInfo & color)
 	return primariesName(parametric.primaries) + std::string(transferSuffix(parametric.transfer));
 }
 
-} // namespace clona
+} // namespace clona::core

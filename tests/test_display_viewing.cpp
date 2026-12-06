@@ -30,6 +30,9 @@ namespace
 {
 
 using namespace clona;
+using namespace clona::core;
+using namespace clona::io;
+using namespace clona::render;
 using namespace clona::test_helpers;
 
 /// Builds a minimal little-endian TIFF EXIF APP1 payload carrying only Tag 0x0112 (Orientation).

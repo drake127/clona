@@ -22,13 +22,13 @@ namespace clona
 /// Color conversion into the output for the display is performed on the GPU by libplacebo.
 struct DecodedImage
 {
-	ImageBuffer image;                  ///< Native GPU-uploadable primary SDR/HDR buffer.
-	std::optional<GainMapData> gainMap; ///< Optional Gain Map uploaded to GPU for real-time HDR shader.
-	ColorInfo color;                    ///< Color of @c image as the file states it.
-	uint64_t iccSignature = 0;          ///< VulkanRenderer::computeIccSignature() of an ICC profile in @c color.
-	QString sourceColorSpace;           ///< Human-readable name of the input color space for status display.
-	ColorPrimaries gainMapPrimaries = ColorPrimaries::Bt709; ///< Primaries the gain map is applied in.
-	ImageGeometry geometry; ///< How @c image (and the gain map) is cropped and oriented for display.
+	core::ImageBuffer image;                  ///< Native GPU-uploadable primary SDR/HDR buffer.
+	std::optional<core::GainMapData> gainMap; ///< Optional Gain Map uploaded to GPU for real-time HDR shader.
+	core::ColorInfo color;                    ///< Color of @c image as the file states it.
+	uint64_t iccSignature = 0;                ///< VulkanRenderer::computeIccSignature() of an ICC profile in @c color.
+	QString sourceColorSpace;                 ///< Human-readable name of the input color space for status display.
+	core::ColorPrimaries gainMapPrimaries = core::ColorPrimaries::Bt709; ///< Primaries the gain map is applied in.
+	core::ImageGeometry geometry; ///< How @c image (and the gain map) is cropped and oriented for display.
 };
 
 /// Stateless, thread-safe image decoder using Clona's native ImageCodec pipeline.

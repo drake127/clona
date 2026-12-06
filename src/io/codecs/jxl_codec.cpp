@@ -14,8 +14,10 @@
 #include <optional>
 #include <vector>
 
-namespace clona::codecs
+namespace clona::io::codecs
 {
+
+using namespace core;
 
 namespace
 {
@@ -621,4 +623,4 @@ const FormatCodec & jxlCodec()
 	return kInstance;
 }
 
-} // namespace clona::codecs
+} // namespace clona::io::codecs

@@ -49,11 +49,11 @@ public:
 	void setBrowseTileSize(int logicalPx);
 	[[nodiscard]] int browseTileSize() const noexcept { return m_browseTileSize; }
 	void setScrollY(int physicalPx);
-	void setUpscaler(Upscaler mode);
+	void setUpscaler(render::Upscaler mode);
 	void togglePixelized();
-	[[nodiscard]] Upscaler upscaler() const noexcept { return m_upscaler; }
-	void setDownscaler(Downscaler filter);
-	[[nodiscard]] Downscaler downscaler() const noexcept { return m_downscaler; }
+	[[nodiscard]] render::Upscaler upscaler() const noexcept { return m_upscaler; }
+	void setDownscaler(render::Downscaler filter);
+	[[nodiscard]] render::Downscaler downscaler() const noexcept { return m_downscaler; }
 	void setGamutOverlay(bool enabled);
 	void toggleGamutOverlay();
 	[[nodiscard]] bool gamutOverlay() const noexcept { return m_gamutOverlay; }
@@ -77,7 +77,7 @@ signals:
 	void viewModeChanged(ViewMode mode);
 	void browseTileSizeChanged(int logicalPx);
 	void scrollStateChanged(int value, int maximum, int pageStep);
-	void upscalerChanged(Upscaler mode);
+	void upscalerChanged(render::Upscaler mode);
 	void gamutOverlayChanged(bool enabled);
 	void ultraHdrChanged(bool enabled);
 	void fullscreenToggleRequested();
@@ -132,13 +132,13 @@ private:
 	int m_index = 0;
 	ViewMode m_viewMode = ViewMode::Single;
 	int m_browseTileSize = kDefaultTileSize;
-	Upscaler m_upscaler = Upscaler::AutoNearest;
-	Downscaler m_downscaler = Downscaler::Hermite;
+	render::Upscaler m_upscaler = render::Upscaler::AutoNearest;
+	render::Downscaler m_downscaler = render::Downscaler::Hermite;
 	bool m_gamutOverlay = false;
 	bool m_ultraHdrEnabled = true;
 
 	ImageCache m_cache;
-	VulkanRenderer m_renderer;
+	render::VulkanRenderer m_renderer;
 	QFileSystemWatcher m_dirWatcher;
 
 	LayoutResult m_layout;
@@ -146,7 +146,7 @@ private:
 	QString m_lastEmittedActivePath;
 
 	bool m_renderScheduled = false;
-	FrameMetrics m_metrics{};
+	render::FrameMetrics m_metrics{};
 
 	// Smooth animated vertical scroll for Browse mode (~240 ms cubic ease-out).
 	float m_scrollY = 0.0f;

@@ -32,6 +32,9 @@ namespace
 {
 
 using namespace clona;
+using namespace clona::core;
+using namespace clona::io;
+using namespace clona::render;
 using namespace clona::test_helpers;
 using TexGuard = ScopedGpuTex;
 
@@ -172,7 +175,7 @@ float pqCode(float nits)
 
 } // namespace
 
-Q_DECLARE_METATYPE(clona::Downscaler)
+Q_DECLARE_METATYPE(clona::render::Downscaler)
 
 class TestDisplayFidelity : public QObject
 {
@@ -196,7 +199,7 @@ private slots:
 	/// 0.50 linear intensity (NOT 0.214 from naive gamma-space averaging!).
 	void testLinearLightDownscaling_data()
 	{
-		QTest::addColumn<clona::Downscaler>("downscaler");
+		QTest::addColumn<clona::render::Downscaler>("downscaler");
 		QTest::addColumn<bool>("redGreen");
 
 		QTest::newRow("Hermite_BlackWhite") << Downscaler::Hermite << false;
@@ -207,7 +210,7 @@ private slots:
 
 	void testLinearLightDownscaling()
 	{
-		QFETCH(clona::Downscaler, downscaler);
+		QFETCH(clona::render::Downscaler, downscaler);
 		QFETCH(bool, redGreen);
 
 		constexpr int kW = 64;

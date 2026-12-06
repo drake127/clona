@@ -15,7 +15,7 @@
 #include <string_view>
 #include <vector>
 
-namespace clona::codecs
+namespace clona::io::codecs
 {
 
 /// Formats a number for machine-readable metadata (e.g. XMP) independently of the C locale. Floats use the
@@ -68,13 +68,13 @@ public:
 	[[nodiscard]] virtual std::expected<ImageProbeInfo, std::string>
 	probe(std::span<const uint8_t> bytes, const std::filesystem::path & path) const = 0;
 
-	[[nodiscard]] virtual std::expected<ImageDocument, std::string> decode(std::span<const uint8_t> bytes,
-	                                                                       const std::filesystem::path & path,
-	                                                                       int maxDimension,
-	                                                                       bool decodeGainMap) const = 0;
+	[[nodiscard]] virtual std::expected<core::ImageDocument, std::string> decode(std::span<const uint8_t> bytes,
+	                                                                             const std::filesystem::path & path,
+	                                                                             int maxDimension,
+	                                                                             bool decodeGainMap) const = 0;
 
 	[[nodiscard]] virtual std::expected<void, std::string> encode(const std::filesystem::path & /*dstPath*/,
-	                                                              const ImageDocument & /*doc*/,
+	                                                              const core::ImageDocument & /*doc*/,
 	                                                              const ExportSettings & /*settings*/,
 	                                                              const PreparedMetadata & /*meta*/) const
 	{
@@ -89,23 +89,24 @@ public:
 	                                                                     std::span<const uint8_t> data);
 
 	/// Strips alpha from Rgba8 -> tight RGB8 buffer (3 bytes/px).
-	[[nodiscard]] static std::vector<uint8_t> stripAlphaToRgb8(const ImageBuffer & rgba8);
+	[[nodiscard]] static std::vector<uint8_t> stripAlphaToRgb8(const core::ImageBuffer & rgba8);
 
 	/// Strips alpha from 16-bit 4-channel (Rgba16 or Rgba16F) -> tight 3-channel buffer (6 bytes/px).
-	[[nodiscard]] static std::vector<uint8_t> stripAlphaToRgb16(const ImageBuffer & rgba16);
+	[[nodiscard]] static std::vector<uint8_t> stripAlphaToRgb16(const core::ImageBuffer & rgba16);
 
 	/// The color a file describes by CICP code points (ITU-T H.273) instead of an ICC profile. Code points Clona
 	/// cannot display are recorded in @p ignored and shown as sRGB, as are unspecified ones (without a record).
 	/// Records in @p doc.guesses when its HDR range has no known peak luminance: a PQ image without metadata, which
 	/// libplacebo tone-maps as 10000 nits, or linear floating-point values, which are clipped to the display.
-	static void recordUnknownHdrPeak(ImageDocument & doc);
+	static void recordUnknownHdrPeak(core::ImageDocument & doc);
 
-	[[nodiscard]] static ParametricColor colorFromCicp(int primaries, int transfer, std::vector<std::string> & ignored);
+	[[nodiscard]] static core::ParametricColor colorFromCicp(int primaries, int transfer,
+	                                                         std::vector<std::string> & ignored);
 
 	/// Copies the source's metadata (unless stripped) and records @p orientation, which is always written
 	/// when it is not Normal because the pixels are encoded as stored.
 	[[nodiscard]] static PreparedMetadata prepareMetadata(const EncodeMetadataOptions & opts, int outW, int outH,
-	                                                      Orientation orientation, bool stripGContainer);
+	                                                      core::Orientation orientation, bool stripGContainer);
 	static void writeExiv2MetadataToFile(const std::filesystem::path & path, const PreparedMetadata & meta);
 
 	/// Fast zero-Exiv2 EXIF Orientation (tag 0x0112) reader from JPEG APP1 segment.
@@ -114,7 +115,7 @@ public:
 	/// (as some writers do in a WebP EXIF chunk). Returns 1 when there is none or it is invalid.
 	[[nodiscard]] static int readExifOrientation(std::span<const uint8_t> exif);
 
-	[[nodiscard]] static std::optional<GainMapParams> parseHdrgmXmp(const Exiv2::XmpData & xmp);
+	[[nodiscard]] static std::optional<core::GainMapParams> parseHdrgmXmp(const Exiv2::XmpData & xmp);
 	[[nodiscard]] static int64_t findGainMapLengthFromXmp(const Exiv2::XmpData & xmp);
 };
 
@@ -127,4 +128,4 @@ public:
 [[nodiscard]] const FormatCodec & webpCodec();
 [[nodiscard]] const FormatCodec & svgCodec();
 
-} // namespace clona::codecs
+} // namespace clona::io::codecs

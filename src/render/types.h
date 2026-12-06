@@ -1,6 +1,6 @@
 #pragma once
 
-namespace clona
+namespace clona::render
 {
 
 /// Selectable libplacebo upscaling mode (supports raw pixel inspection via nearest-neighbor).
@@ -18,4 +18,4 @@ enum class Downscaler
 	Mitchell,
 };
 
-} // namespace clona
+} // namespace clona::render

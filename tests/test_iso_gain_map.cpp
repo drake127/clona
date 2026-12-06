@@ -7,12 +7,14 @@
 #include <span>
 #include <vector>
 
-Q_DECLARE_METATYPE(clona::GainMapParams)
+Q_DECLARE_METATYPE(clona::core::GainMapParams)
 
 namespace
 {
 
 using namespace clona;
+using namespace clona::core;
+using namespace clona::io;
 
 } // namespace
 

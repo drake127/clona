@@ -6,8 +6,10 @@
 #include <cctype>
 #include <cstring>
 
-namespace clona
+namespace clona::io
 {
+
+using namespace core;
 
 namespace
 {
@@ -213,4 +215,4 @@ std::span<const ReadableFormat> ImageCodec::readableFormats() noexcept
 	return kFormats;
 }
 
-} // namespace clona
+} // namespace clona::io

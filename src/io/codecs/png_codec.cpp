@@ -16,8 +16,10 @@
 #include <string_view>
 #include <vector>
 
-namespace clona::codecs
+namespace clona::io::codecs
 {
+
+using namespace core;
 
 namespace
 {
@@ -352,4 +354,4 @@ const FormatCodec & pngCodec()
 	return kInstance;
 }
 
-} // namespace clona::codecs
+} // namespace clona::io::codecs

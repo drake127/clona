@@ -8,8 +8,10 @@
 #include <algorithm>
 #include <cmath>
 
-namespace clona::codecs
+namespace clona::io::codecs
 {
+
+using namespace core;
 
 namespace
 {
@@ -89,4 +91,4 @@ const FormatCodec & svgCodec()
 	return kInstance;
 }
 
-} // namespace clona::codecs
+} // namespace clona::io::codecs

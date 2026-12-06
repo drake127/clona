@@ -16,7 +16,7 @@
 #include <variant>
 #include <vector>
 
-namespace clona
+namespace clona::core
 {
 
 /// Native pixel formats used throughout Clona's decode, edit, and Vulkan upload pipeline (zero QImage).
@@ -253,4 +253,4 @@ struct ImageDocument
 /// Inspects an ICC profile via lcms2 to classify its gamut primaries (BT.709, Display P3, or BT.2020).
 [[nodiscard]] ColorPrimaries detectPrimariesFromIcc(std::span<const uint8_t> icc);
 
-} // namespace clona
+} // namespace clona::core

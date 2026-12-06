@@ -5,6 +5,7 @@
 #include <QtTest/QtTest>
 
 using namespace clona;
+using namespace clona::core;
 
 /// Application code that needs no window: texts for the user and the layout of the canvas.
 class TestApp : public QObject

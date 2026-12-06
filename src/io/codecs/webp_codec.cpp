@@ -9,8 +9,10 @@
 #include <memory>
 #include <vector>
 
-namespace clona::codecs
+namespace clona::io::codecs
 {
+
+using namespace core;
 
 namespace
 {
@@ -143,4 +145,4 @@ const FormatCodec & webpCodec()
 	return kInstance;
 }
 
-} // namespace clona::codecs
+} // namespace clona::io::codecs

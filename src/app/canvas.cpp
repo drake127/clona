@@ -21,6 +21,8 @@
 namespace clona
 {
 
+using namespace render;
+
 namespace
 {
 

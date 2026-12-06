@@ -8,8 +8,10 @@
 #include <cstring>
 #include <format>
 
-namespace clona
+namespace clona::io
 {
+
+using namespace core;
 
 namespace
 {
@@ -593,4 +595,4 @@ std::optional<ParsedJhgmBox> parseJhgmBox(std::span<const uint8_t> boxBytes)
 	return ParsedJhgmBox{isoMeta, boxBytes.subspan(pos)};
 }
 
-} // namespace clona
+} // namespace clona::io

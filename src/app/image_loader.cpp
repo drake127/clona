@@ -22,6 +22,10 @@
 namespace clona
 {
 
+using namespace core;
+using namespace io;
+using namespace render;
+
 namespace
 {
 

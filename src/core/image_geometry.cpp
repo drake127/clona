@@ -4,7 +4,7 @@
 #include <cmath>
 #include <utility>
 
-namespace clona
+namespace clona::core
 {
 
 std::optional<Orientation> orientationFromExif(int value) noexcept
@@ -155,4 +155,4 @@ void scaleCrop(ImageGeometry & geometry, int fromWidth, int fromHeight, int toWi
 	geometry.crop = PixelRect{x0, y0, std::max(x1 - x0, 1), std::max(y1 - y0, 1)};
 }
 
-} // namespace clona
+} // namespace clona::core

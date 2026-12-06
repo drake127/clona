@@ -12,7 +12,7 @@
 #include <string_view>
 #include <vector>
 
-namespace clona
+namespace clona::io
 {
 
 /// Fast header-only probe result (dimensions + Gain Map presence without decoding pixels).
@@ -20,7 +20,7 @@ struct ImageProbeInfo
 {
 	int width = 0;
 	int height = 0;
-	std::optional<GainMapParams> gainMap;
+	std::optional<core::GainMapParams> gainMap;
 	std::string formatName;
 };
 
@@ -50,13 +50,13 @@ public:
 	/// Decodes @p path into an ImageDocument (applying EXIF orientation automatically).
 	/// @param maxDimension   When > 0, requests fast codec-level or box downscaling for Browse thumbnails.
 	/// @param decodeGainMap  When true, also decodes any embedded Gain Map (JPEG/JXL/AVIF/HEIC).
-	[[nodiscard]] static std::expected<ImageDocument, std::string>
+	[[nodiscard]] static std::expected<core::ImageDocument, std::string>
 	decode(const std::filesystem::path & path, int maxDimension = 0, bool decodeGainMap = false);
 
 	/// Encodes @p doc to @p dstPath using the native encoder for @p format.
 	/// Preserves embedded ICC profiles, EXIF/XMP metadata, and (for JPEG, JXL, AVIF) ISO 21496-1 Gain Maps.
 	[[nodiscard]] static std::expected<void, std::string> encode(const std::filesystem::path & dstPath,
-	                                                             const ImageDocument & doc, ExportFormat format,
+	                                                             const core::ImageDocument & doc, ExportFormat format,
 	                                                             const ExportSettings & settings,
 	                                                             const EncodeMetadataOptions & metaOpts = {});
 
@@ -70,4 +70,4 @@ public:
 	[[nodiscard]] static std::span<const ReadableFormat> readableFormats() noexcept;
 };
 
-} // namespace clona
+} // namespace clona::io

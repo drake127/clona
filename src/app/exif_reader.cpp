@@ -13,6 +13,9 @@
 namespace clona
 {
 
+using namespace core;
+using namespace io;
+
 namespace
 {
 

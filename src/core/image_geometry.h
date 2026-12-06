@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <optional>
 
-namespace clona
+namespace clona::core
 {
 
 /// How stored pixels are transformed for display, using the EXIF Orientation values 1–8.
@@ -85,4 +85,4 @@ void cropDisplayed(ImageGeometry & geometry, int storedWidth, int storedHeight, 
 /// to @p toWidth x @p toHeight (e.g. decoding a thumbnail).
 void scaleCrop(ImageGeometry & geometry, int fromWidth, int fromHeight, int toWidth, int toHeight) noexcept;
 
-} // namespace clona
+} // namespace clona::core

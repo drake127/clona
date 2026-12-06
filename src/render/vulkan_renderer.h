@@ -14,7 +14,7 @@
 struct wl_display;
 struct wl_surface;
 
-namespace clona
+namespace clona::render
 {
 
 /// Opaque GPU texture handle managed by VulkanRenderer (zero Vulkan/libplacebo headers exposed).
@@ -34,12 +34,12 @@ struct GpuTexture
 struct TileDraw
 {
 	const GpuTexture * texture = nullptr;
-	const GpuTexture * gainMapTex = nullptr;       ///< Optional 8-bit Gray8/Rgba8 Gain Map texture.
-	const GainMapParams * gainMapParams = nullptr; ///< Non-null when GPU Gain Map reconstruction is active.
-	const ColorInfo * color = nullptr;             ///< Color of the texture; null means sRGB.
-	uint64_t iccSignature = 0;                     ///< computeIccSignature() of an ICC profile in @c color.
+	const GpuTexture * gainMapTex = nullptr;             ///< Optional 8-bit Gray8/Rgba8 Gain Map texture.
+	const core::GainMapParams * gainMapParams = nullptr; ///< Non-null when GPU Gain Map reconstruction is active.
+	const core::ColorInfo * color = nullptr;             ///< Color of the texture; null means sRGB.
+	uint64_t iccSignature = 0;                           ///< computeIccSignature() of an ICC profile in @c color.
 	/// Primaries the gain map is applied in (ISO 21496-1 defines them by the base or alternate image).
-	ColorPrimaries gainMapPrimaries = ColorPrimaries::Bt709;
+	core::ColorPrimaries gainMapPrimaries = core::ColorPrimaries::Bt709;
 	/// Subpixel crop in stored image pixels (x0 > x1 mirrors), rotated by @c clockwiseTurns onto the dst rect.
 	/// All zero means the whole texture.
 	float srcX0 = 0.0f, srcY0 = 0.0f, srcX1 = 0.0f, srcY1 = 0.0f;
@@ -97,7 +97,7 @@ public:
 	[[nodiscard]] static const char * libplaceboVersion() noexcept;
 
 	/// Uploads a native ImageBuffer directly into a Vulkan texture (reusing @p inOut if compatible).
-	bool uploadTexture(const ImageBuffer & img, GpuTexture & inOut);
+	bool uploadTexture(const core::ImageBuffer & img, GpuTexture & inOut);
 
 	/// Destroys a previously uploaded GPU texture and resets @p tex.
 	void destroyTexture(GpuTexture & tex) noexcept;
@@ -112,7 +112,7 @@ public:
 	/// the scene adapted to it: gain maps weighted by its headroom and HDR images tone-mapped to its peak. With
 	/// @p encodeOutput (which needs @p display), @p out is what the compositor receives for that display: 16-bit
 	/// BT.2020 Gamma 2.2 for an SDR display, BT.2100 PQ for an HDR one (see outputDescriptionFor()).
-	bool renderOffscreen(std::span<const TileDraw> tiles, int width, int height, ImageBuffer & out,
+	bool renderOffscreen(std::span<const TileDraw> tiles, int width, int height, core::ImageBuffer & out,
 	                     const std::optional<DisplayLuminance> & display = std::nullopt, bool encodeOutput = false,
 	                     Downscaler downscaler = Downscaler::Hermite, bool gamutOverlay = false);
 
@@ -124,4 +124,4 @@ private:
 	std::unique_ptr<Impl> m_impl;
 };
 
-} // namespace clona
+} // namespace clona::render

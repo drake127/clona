@@ -3,7 +3,7 @@
 #include <cmath>
 #include <functional>
 
-namespace clona
+namespace clona::render
 {
 
 /// Luminance of SDR white in an HDR signal: the reference white of ITU-R BT.2408, which BT.2100 PQ and the
@@ -71,4 +71,4 @@ public:
 	virtual void setEventCallback(EventCallback cb) = 0;
 };
 
-} // namespace clona
+} // namespace clona::render

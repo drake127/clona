@@ -16,6 +16,7 @@ namespace
 {
 
 using namespace clona;
+using namespace clona::core;
 using test_helpers::UniqueProfile;
 
 std::vector<uint8_t> buildRgbIcc(const cmsCIExyYTRIPLE & primaries, const char * description)
