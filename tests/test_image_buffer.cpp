@@ -349,11 +349,10 @@ private slots:
 		QCOMPARE(detectPrimariesFromIcc(buildRgbIcc(kBt709, "Generic")), ColorPrimaries::Bt709);
 	}
 
-	void testGainMapParamsDescription()
+	void testDocumentHoldsGainMapParams()
 	{
 		GainMapParams params;
 		params.hdrCapacityMax = 2.34f;
-		QCOMPARE(params.description(), QStringLiteral("Ultra HDR (+2.3 EV Gain Map)"));
 
 		ImageDocument doc;
 		doc.primary.allocate(2, 2, PixelFormat::Rgba8, false);

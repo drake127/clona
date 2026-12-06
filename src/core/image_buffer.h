@@ -2,8 +2,6 @@
 
 #include "image_geometry.h"
 
-#include <QString>
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -223,9 +221,6 @@ struct GainMapParams
 	bool baseIsHdr = false;
 	bool useBaseColorSpace = true;
 	bool isMultichannel = false;
-
-	/// Human-readable summary (e.g. "Ultra HDR (+2.3 EV Gain Map)").
-	[[nodiscard]] QString description() const;
 };
 
 /// Decoded Gain Map image + ISO 21496-1 parameters + optional alternate ICC profile.

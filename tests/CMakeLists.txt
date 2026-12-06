@@ -16,3 +16,8 @@ clona_add_test(display_viewing PkgConfig::LIBJPEG PkgConfig::LIBPNG PkgConfig::L
 clona_add_test(display_fidelity PkgConfig::LIBJXL PkgConfig::LIBJPEG PkgConfig::LIBPNG PkgConfig::PLACEBO)
 clona_add_test(ultrahdr_display PkgConfig::LIBJXL PkgConfig::LIBJPEG)
 clona_add_test(codec_roundtrip PkgConfig::LIBHEIF)
+
+# Application code that needs no window.
+clona_add_test(app PkgConfig::EXIV2)
+target_sources(test_app PRIVATE "${PROJECT_SOURCE_DIR}/src/app/exif_reader.cpp")
+target_include_directories(test_app PRIVATE "${PROJECT_SOURCE_DIR}/src/app")

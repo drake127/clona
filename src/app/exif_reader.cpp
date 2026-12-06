@@ -140,9 +140,14 @@ ExifSummary readExifMetadata(const QString & path)
 	}
 	if (probedGm)
 	{
-		out.hdrGainMap = probedGm->description();
+		out.hdrGainMap = describeGainMap(*probedGm);
 	}
 	return out;
+}
+
+QString describeGainMap(const GainMapParams & params)
+{
+	return QStringLiteral("Ultra HDR (+%1 EV Gain Map)").arg(params.hdrCapacityMax, 0, 'f', 1);
 }
 
 } // namespace clona

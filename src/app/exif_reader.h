@@ -1,5 +1,7 @@
 #pragma once
 
+#include "image_buffer.h"
+
 #include <QString>
 
 namespace clona
@@ -26,5 +28,8 @@ struct ExifSummary
 
 /// Thread-safe, exception-safe EXIF + basic image metadata reader (isolates <exiv2/exiv2.hpp>).
 [[nodiscard]] ExifSummary readExifMetadata(const QString & path);
+
+/// Human-readable summary of a gain map (e.g. "Ultra HDR (+2.3 EV Gain Map)").
+[[nodiscard]] QString describeGainMap(const GainMapParams & params);
 
 } // namespace clona

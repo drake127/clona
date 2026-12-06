@@ -1,5 +1,6 @@
 #pragma once
 
+#include "exif_reader.h"
 #include "image_buffer.h"
 #include "image_loader.h"
 #include "view_layout.h"
@@ -72,7 +73,7 @@ struct PhotoItem
 	{
 		if (ultraHdrEnabled && gainMapParams)
 		{
-			return QStringLiteral("%1 + %2").arg(sourceCS, gainMapParams->description());
+			return QStringLiteral("%1 + %2").arg(sourceCS, describeGainMap(*gainMapParams));
 		}
 		return sourceCS;
 	}

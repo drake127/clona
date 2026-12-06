@@ -1,7 +1,5 @@
 #include "image_buffer.h"
 
-#include <QFloat16>
-
 #include <lcms2.h>
 
 #include <algorithm>
@@ -54,11 +52,9 @@ float sampleChannelF32(const uint8_t * px, PixelFormat fmt, int ch) noexcept
 	}
 	case PixelFormat::Rgba16F:
 	{
-		qfloat16 h{};
+		_Float16 h{};
 		std::memcpy(&h, px + ch * 2, 2);
-		float f = 0.0f;
-		qFloatFromFloat16(&f, &h, 1);
-		return f;
+		return static_cast<float>(h);
 	}
 	case PixelFormat::Rgba32F:
 	{
@@ -71,15 +67,6 @@ float sampleChannelF32(const uint8_t * px, PixelFormat fmt, int ch) noexcept
 }
 
 } // namespace
-
-// -----------------------------------------------------------------------------
-// GainMapParams
-// -----------------------------------------------------------------------------
-
-QString GainMapParams::description() const
-{
-	return QStringLiteral("Ultra HDR (+%1 EV Gain Map)").arg(hdrCapacityMax, 0, 'f', 1);
-}
 
 // -----------------------------------------------------------------------------
 // ImageBuffer operations
@@ -220,23 +207,22 @@ ImageBuffer ImageBuffer::convertToRgba16F() const
 	ImageBuffer dst;
 	dst.allocate(width, height, PixelFormat::Rgba16F, hasAlpha);
 	const int srcBpp = bpp();
-	std::vector<float> rowFlt(static_cast<size_t>(width) * 4);
+	std::vector<_Float16> rowHalf(static_cast<size_t>(width) * 4);
 	for (int y = 0; y < height; ++y)
 	{
 		const uint8_t * srcRow = constScanLine(y);
 		for (int x = 0; x < width; ++x)
 		{
 			const uint8_t * s = srcRow + x * srcBpp;
-			float * d = rowFlt.data() + x * 4;
+			_Float16 * d = rowHalf.data() + x * 4;
 			for (int c = 0; c < 4; ++c)
 			{
-				d[c] = sampleChannelF32(s, format, c);
+				d[c] = static_cast<_Float16>(sampleChannelF32(s, format, c));
 			}
 			if (!hasAlpha)
-				d[3] = 1.0f;
+				d[3] = static_cast<_Float16>(1.0f);
 		}
-		qFloatToFloat16(reinterpret_cast<qfloat16 *>(dst.scanLine(y)), rowFlt.data(),
-		                static_cast<qsizetype>(rowFlt.size()));
+		std::memcpy(dst.scanLine(y), rowHalf.data(), rowHalf.size() * sizeof(_Float16));
 	}
 	return dst;
 }
