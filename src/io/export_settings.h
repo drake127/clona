@@ -24,6 +24,9 @@ struct ExportSettings
 	// Universal options
 	bool stripExif = false; ///< Writes no EXIF, XMP or IPTC metadata, only the orientation.
 	bool stripIcc = false;
+	/// Encodes an image with a gain map in a format that cannot store one (see ImageCodec::formatPreservesGainMap())
+	/// without it, instead of failing.
+	bool dropGainMap = false;
 
 	// JPEG XL
 	int jxlQuality = 90; ///< 1..100 (100 = lossless or use jxlLossless)

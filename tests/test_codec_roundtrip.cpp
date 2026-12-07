@@ -575,6 +575,37 @@ private slots:
 		QVERIFY(bare->metadata.xmpPacket().find("Rating") == std::string_view::npos);
 	}
 
+	void testFormatWithoutGainMapRefusesToDropIt_data()
+	{
+		QTest::addColumn<int>("format");
+		QTest::newRow("HEIC") << static_cast<int>(ExportFormat::Heic);
+		QTest::newRow("PNG") << static_cast<int>(ExportFormat::Png);
+		QTest::newRow("WebP") << static_cast<int>(ExportFormat::Webp);
+	}
+
+	/// A format that cannot store a gain map does not lose it silently: encoding fails unless asked to drop it.
+	void testFormatWithoutGainMapRefusesToDropIt()
+	{
+		QFETCH(int, format);
+		const auto fmt = static_cast<ExportFormat>(format);
+		QVERIFY(!ImageCodec::formatPreservesGainMap(fmt));
+		const ImageDocument src = makeUltraHdrRedDoc();
+		const QString path =
+		    m_tmpDir.filePath(QStringLiteral("drop_gain_map.%1").arg(QString::fromLatin1(extensionForFormat(fmt))));
+		QVERIFY_THROWS_EXCEPTION(EncoderError, encodeNow(fsPath(path), src, fmt, ExportSettings{}));
+		QVERIFY(!QFile::exists(path));
+
+		ExportSettings drop;
+		drop.dropGainMap = true;
+		const auto enc = encodeFile(fsPath(path), src, fmt, drop);
+		if (!enc.has_value() && enc.error().find("No HEVC encoder") != std::string::npos)
+			QSKIP("libheif has no HEVC encoder plugin (e.g. x265) available.");
+		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
+		const auto dec = decodeFile(fsPath(path));
+		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
+		QVERIFY(!dec->gainMap.has_value());
+	}
+
 	/// A preview carries its gain map, reduced to the size of the preview.
 	void testPreviewScalesGainMap()
 	{

@@ -5,6 +5,7 @@
 #include <array>
 #include <cctype>
 #include <cstring>
+#include <format>
 #include <optional>
 #include <stdexcept>
 
@@ -164,6 +165,9 @@ void encodeFile(const std::filesystem::path & dstPath, const ImageDocument & doc
 {
 	if (doc.primary.isEmpty())
 		throw EncoderError("Cannot encode an empty image.");
+	const Format & target = formatFor(format);
+	if (doc.gainMap && !target.storesGainMap && !settings.dropGainMap)
+		throw EncoderError(std::format("{} cannot store the gain map of the image.", target.readable.name));
 	// Not every format can store a crop, so every encoder gets just the presented region of the stored
 	// pixels (rows are copied, nothing is resampled); the orientation is still written as metadata.
 	if (doc.geometry.crop)
@@ -181,7 +185,7 @@ void encodeFile(const std::filesystem::path & dstPath, const ImageDocument & doc
 		encodeFile(dstPath, cropped, format, settings);
 		return;
 	}
-	const FormatCodec & codec = formatFor(format).codec();
+	const FormatCodec & codec = target.codec();
 
 	const bool stripGContainer = (format != ExportFormat::Jpeg);
 	const codecs::PreparedMetadata meta =
