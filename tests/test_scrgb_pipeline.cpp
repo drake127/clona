@@ -549,15 +549,10 @@ private slots:
 		}
 
 		// 2. Upload to Vulkan and render 1:1 into FP16 linear scRGB via the production pipeline.
-		gpu_texture gpu_tex;
-		QVERIFY2(gpu_->device.upload_texture(doc.primary, gpu_tex), "device::upload_texture failed");
-
-		const tile_draw tile = tile_with_color(gpu_tex, doc.color);
+		const auto image = prepare_now(*gpu_, doc);
 
 		image_buffer scrgb_fp16;
-		const bool ok = render_tile(*gpu_, tile, scrgb_fp16);
-		gpu_->device.destroy_texture(gpu_tex);
-		QVERIFY2(ok, "presenter::capture failed");
+		QVERIFY2(render_tile(*gpu_, tile_of(*image), scrgb_fp16), "presenter::capture failed");
 		QCOMPARE(scrgb_fp16.format(), pixel_format::rgba16f);
 		QCOMPARE(scrgb_fp16.width(), doc.primary.width());
 		QCOMPARE(scrgb_fp16.height(), doc.primary.height());

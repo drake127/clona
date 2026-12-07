@@ -1,5 +1,6 @@
 #include "canvas.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QEvent>
 #include <QFile>
@@ -14,12 +15,15 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <exception>
+#include <new>
 #include <print>
 #include <unordered_set>
 
 namespace clona
 {
 
+using namespace core;
 using namespace render;
 
 namespace
@@ -44,6 +48,9 @@ Canvas::Canvas(QWindow * parent) : QWindow(parent)
 Canvas::~Canvas()
 {
 	releaseRenderer();
+	// The images go before the device they are on, including those posted by uploads that just finished.
+	m_items.clear();
+	QCoreApplication::removePostedEvents(this);
 }
 
 // -----------------------------------------------------------------------------
@@ -368,20 +375,54 @@ bool Canvas::ensureRendererReady()
 	return true;
 }
 
-void Canvas::destroyTextures(PhotoItem & item) noexcept
+void Canvas::startUpload(const QString & path, PhotoItem & item)
 {
-	if (!m_device)
-		return;
-	m_device->destroy_texture(item.gpuTex);
-	m_device->destroy_texture(item.gainMapTex);
+	item.preparingDocument = std::move(item.pendingDocument);
+	const std::shared_ptr<const image_document> document = item.preparingDocument;
+	item.preparing = render_image::prepare(
+	    *m_device, m_uploadPool, document,
+	    [this, path, document](result<std::shared_ptr<const render_image>> prepared)
+	    {
+		    QMetaObject::invokeMethod(
+		        this, [this, path, document, prepared] { onImagePrepared(path, document, prepared); },
+		        Qt::QueuedConnection);
+	    },
+	    path == activeFilePath() ? 20 : 10);
 }
 
-// Releases everything built on the native surface. The next expose initializes the renderer again.
+void Canvas::onImagePrepared(const QString & path, const std::shared_ptr<const image_document> & document,
+                             const result<std::shared_ptr<const render_image>> & prepared)
+{
+	auto it = m_items.find(path);
+	if (it == m_items.end() || it->second.preparingDocument != document)
+		return;
+	PhotoItem & item = it->second;
+	item.preparingDocument.reset();
+	item.preparing = {};
+	try
+	{
+		if (!prepared)
+			std::rethrow_exception(prepared.error());
+		item.image = *prepared;
+	}
+	catch (const clona_error & e)
+	{
+		std::println(stderr, "clona: failed to show {}: {}", path.toStdString(), e.what());
+		item.sourceCS = QStringLiteral("Load error");
+	}
+	catch (const std::bad_alloc &)
+	{
+		std::println(stderr, "clona: failed to show {}: out of GPU memory", path.toStdString());
+		item.sourceCS = QStringLiteral("Load error");
+	}
+	emit statusChanged();
+	scheduleRender();
+}
+
+// Releases everything built on the native surface; the images stay on the device. The next expose creates the
+// surface and the presenter again.
 void Canvas::releaseRenderer()
 {
-	for (auto & [path, item] : m_items)
-		destroyTextures(item);
-	m_items.clear();
 	m_presenter.reset();
 	m_surface.reset();
 }
@@ -474,22 +515,8 @@ void Canvas::renderFrame()
 			continue;
 		PhotoItem & item = it->second;
 
-		if (item.texDirty && !item.pendingImage.is_empty())
-		{
-			if (m_device->upload_texture(item.pendingImage, item.gpuTex))
-			{
-				item.texDirty = false;
-				item.pendingImage = {};
-			}
-		}
-		if (item.gainMapTexDirty && !item.pendingGainMap.is_empty())
-		{
-			if (m_device->upload_texture(item.pendingGainMap, item.gainMapTex))
-			{
-				item.gainMapTexDirty = false;
-				item.pendingGainMap = {};
-			}
-		}
+		if (item.pendingDocument)
+			startUpload(it->first, item);
 		const float scale = item.effectiveScale(cell.rect, oneToOne, zoom);
 		const bool applyGm = (m_ultraHdrEnabled && item.maxDimBucket == 0);
 		if (auto td =
@@ -764,7 +791,6 @@ void Canvas::deleteActiveFile(bool permanent)
 	m_cache.invalidate(path);
 	if (auto it = m_items.find(path); it != m_items.end())
 	{
-		destroyTextures(it->second);
 		m_items.erase(it);
 	}
 	m_files.erase(m_files.begin() + m_index);
@@ -808,13 +834,12 @@ void Canvas::syncVisibleItems()
 		}
 	}
 
-	// Evict VRAM textures for photos that scrolled out of view.
-	// Keep textures whose resolution bucket changed until the new decode completes (eliminates black flash).
+	// Evict the images of photos that scrolled out of view.
+	// Keep images whose resolution bucket changed until the new one is uploaded (eliminates black flash).
 	for (auto it = m_items.begin(); it != m_items.end();)
 	{
 		if (!needed.contains(it->first))
 		{
-			destroyTextures(it->second);
 			it = m_items.erase(it);
 		}
 		else
@@ -844,7 +869,7 @@ void Canvas::syncVisibleItems()
 			continue;
 		}
 
-		item.loading = !static_cast<bool>(item.gpuTex);
+		item.loading = !item.image;
 		if (item.loading)
 			item.sourceCS = QStringLiteral("Loading...");
 		const int prio = cell.isActive ? 20 : 10;
@@ -891,11 +916,11 @@ void Canvas::onImageDecoded(const QString & path, int maxDim, std::expected<Deco
 	{
 		std::println(stderr, "clona: failed to load {}: {}", path.toStdString(), result.error());
 		item.loading = false;
-		item.imgWidth = 0;
-		item.imgHeight = 0;
-		item.pendingImage = {};
-		item.color = {};
-		item.iccSignature = 0;
+		item.pendingDocument.reset();
+		item.preparingDocument.reset();
+		item.preparing = {};
+		item.image.reset();
+		item.gainMapParams.reset();
 		item.sourceCS = QStringLiteral("Load error");
 		item.summary = {};
 	}
@@ -1037,8 +1062,8 @@ QString Canvas::currentStatusText() const
 	    .arg(m_index + 1)
 	    .arg(m_files.size())
 	    .arg(fname)
-	    .arg(item.imgWidth)
-	    .arg(item.imgHeight)
+	    .arg(item.displaySize().width)
+	    .arg(item.displaySize().height)
 	    .arg(item.displayColorSpace(m_ultraHdrEnabled))
 	    .arg(pct)
 	    .arg(upName)

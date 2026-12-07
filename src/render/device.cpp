@@ -1,7 +1,5 @@
 #include "device_impl.h"
 
-#include <libplacebo/shaders/icc.h>
-#include <libplacebo/utils/upload.h>
 #include <vulkan/vulkan.h>
 
 #include <cstdio>
@@ -14,8 +12,6 @@
 
 namespace clona::render
 {
-
-using namespace core;
 
 namespace
 {
@@ -142,90 +138,6 @@ device::~device()
 			std::fclose(f);
 		}
 	}
-}
-
-uint64_t device::compute_icc_signature(std::span<const uint8_t> icc) noexcept
-{
-	if (icc.empty())
-		return 0;
-	pl_icc_profile prof{icc.data(), icc.size(), 0};
-	pl_icc_profile_compute_signature(&prof);
-	return prof.signature;
-}
-
-bool device::upload_texture(const image_buffer & img, gpu_texture & in_out)
-{
-	if (img.is_empty())
-		return false;
-
-	pl_plane_data data{};
-	data.width = img.width();
-	data.height = img.height();
-	data.row_stride = img.stride_bytes();
-	data.pixels = img.raw_data();
-
-	int bits = 8;
-	int num_comp = 4;
-	switch (img.format())
-	{
-	case pixel_format::gray8:
-		data.type = PL_FMT_UNORM;
-		data.pixel_stride = 1;
-		bits = 8;
-		num_comp = 1;
-		break;
-	case pixel_format::rgba8:
-		data.type = PL_FMT_UNORM;
-		data.pixel_stride = 4;
-		bits = 8;
-		break;
-	case pixel_format::rgba16:
-		data.type = PL_FMT_UNORM;
-		data.pixel_stride = 8;
-		bits = 16;
-		break;
-	case pixel_format::rgba16f:
-		data.type = PL_FMT_FLOAT;
-		data.pixel_stride = 8;
-		bits = 16;
-		break;
-	default:
-		std::println(stderr, "clona: unsupported pixel format {}", static_cast<int>(img.format()));
-		return false;
-	}
-
-	for (int c = 0; c < 4; ++c)
-	{
-		data.component_size[c] = (c < num_comp) ? bits : 0;
-		data.component_map[c] = (c < num_comp) ? c : -1;
-	}
-
-	pl_tex tex = static_cast<pl_tex>(in_out.tex);
-	pl_plane plane{};
-	if (!pl_upload_plane(impl_->vk->gpu, &plane, &tex, &data))
-	{
-		std::println(stderr, "clona: pl_upload_plane failed");
-		return false;
-	}
-
-	in_out.tex = const_cast<void *>(static_cast<const void *>(tex));
-	in_out.width = img.width();
-	in_out.height = img.height();
-	in_out.src_bits = bits;
-	in_out.has_alpha = img.has_alpha();
-	for (int c = 0; c < 4; ++c)
-		in_out.component_map[c] = plane.component_mapping[c];
-	return true;
-}
-
-void device::destroy_texture(gpu_texture & tex) noexcept
-{
-	if (tex.tex)
-	{
-		pl_tex t = static_cast<pl_tex>(tex.tex);
-		pl_tex_destroy(impl_->vk->gpu, &t);
-	}
-	tex = {};
 }
 
 } // namespace clona::render

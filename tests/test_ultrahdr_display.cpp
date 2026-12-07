@@ -625,14 +625,8 @@ private slots:
 		QCOMPARE(doc.gain_map->params.is_multichannel, multichannel);
 
 		// 2. Upload both primary and gain map to Vulkan and render via the 3-pass GPU Gain Map shader.
-		scoped_gpu_tex base_tex{gpu_->device, {}};
-		scoped_gpu_tex gm_tex{gpu_->device, {}};
-		QVERIFY(gpu_->device.upload_texture(doc.primary, base_tex.tex));
-		QVERIFY(gpu_->device.upload_texture(doc.gain_map->image, gm_tex.tex));
-
-		tile_draw tile = tile_with_color(base_tex.tex, doc.color);
-		tile.gain_map_tex = &gm_tex.tex;
-		tile.gain_map_params = &doc.gain_map->params;
+		const auto image = prepare_now(*gpu_, doc);
+		const tile_draw tile = tile_of(*image);
 
 		// 3a. HDR display (headroom = 4.0x = +2.0 EV): full HDR dynamic range passthrough!
 		image_buffer hdr_out;
@@ -685,8 +679,7 @@ private slots:
 		image_buffer sdr_out;
 		QVERIFY2(render_tile(*gpu_, tile, sdr_out, display_with_headroom(1.0f)), "GPU Gain Map SDR render failed");
 		tile_draw base_tile = tile;
-		base_tile.gain_map_tex = nullptr;
-		base_tile.gain_map_params = nullptr;
+		base_tile.apply_gain_map = false;
 		image_buffer base_out;
 		QVERIFY(render_tile(*gpu_, base_tile, base_out, display_with_headroom(1.0f)));
 		for (int p = 0; p < num_patches; ++p)
@@ -792,14 +785,9 @@ private slots:
 		gp.hdr_capacity_max = 2.67f;
 		gp.is_multichannel = true;
 
-		scoped_gpu_tex base_tex{gpu_->device, {}};
-		scoped_gpu_tex gm_tex{gpu_->device, {}};
-		QVERIFY(gpu_->device.upload_texture(base, base_tex.tex));
-		QVERIFY(gpu_->device.upload_texture(gain_map, gm_tex.tex));
 		const color_info p3 = parametric_color{color_primaries::display_p3, transfer_function::srgb, {}};
-		tile_draw tile = tile_with_color(base_tex.tex, p3);
-		tile.gain_map_tex = &gm_tex.tex;
-		tile.gain_map_params = &gp;
+		const auto image = prepare_now(*gpu_, document_of(base, p3, gain_map_data{gp, gain_map}));
+		const tile_draw tile = tile_of(*image);
 
 		image_buffer scene;
 		QVERIFY(render_tile(*gpu_, tile, scene));

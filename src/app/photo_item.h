@@ -4,6 +4,8 @@
 #include "image_buffer.h"
 #include "image_loader.h"
 #include "presenter.h"
+#include "render_image.h"
+#include "thread_pool.h"
 #include "view_layout.h"
 
 #include <QString>
@@ -11,64 +13,47 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <memory>
 #include <optional>
 
 namespace clona
 {
 
-/// Self-contained photo entity decoupled from where or how it is arranged on screen.
-/// Owns its decoded metadata, ICC profile, and GPU texture handle, and computes its own
-/// aspect-correct subpixel render::tile_draw inside any CellRect provided by ViewLayout.
+/// A photo shown in a cell of the layout: its latest decoded document, the image of it in VRAM, and what the
+/// status bar and EXIF panel show of it. Computes its aspect-correct subpixel render::tile_draw inside any
+/// CellRect provided by ViewLayout.
 struct PhotoItem
 {
 	QString filePath;
 	int maxDimBucket = 0; ///< 0 = full resolution, >0 = preview resolution bucket.
-	core::color_info color;
-	uint64_t iccSignature = 0;
-	core::color_primaries gainMapPrimaries = core::color_primaries::bt709;
-	int imgWidth = 0;  ///< Width as displayed (after crop and orientation).
-	int imgHeight = 0; ///< Height as displayed (after crop and orientation).
-	int storedWidth = 0;
-	int storedHeight = 0;
-	core::image_geometry geometry;
-	core::image_buffer pendingImage;   ///< Cleared immediately once uploaded to Vulkan VRAM.
-	core::image_buffer pendingGainMap; ///< Optional tiny 8-bit Gain Map uploaded to VRAM.
+	/// Decoded and waiting for the device, which prepares it for the GPU.
+	std::shared_ptr<const core::image_document> pendingDocument;
+	std::shared_ptr<const core::image_document> preparingDocument; ///< Being uploaded by @c preparing.
+	core::task preparing;
+	/// Drawn, also while the document of another resolution bucket is prepared to replace it.
+	std::shared_ptr<const render::render_image> image;
 	std::optional<core::gain_map_params> gainMapParams;
 	QString sourceCS;
 	ExifSummary summary;
-	render::gpu_texture gpuTex;
-	render::gpu_texture gainMapTex;
 	bool loading = false;
-	bool texDirty = false;
-	bool gainMapTexDirty = false;
 
 	void applyDecoded(const DecodedImage & decoded)
 	{
 		loading = false;
-		color = decoded.color;
-		iccSignature = decoded.iccSignature;
-		gainMapPrimaries = decoded.gainMapPrimaries;
-		storedWidth = decoded.image.width();
-		storedHeight = decoded.image.height();
-		geometry = decoded.geometry;
-		imgWidth = geometry.display_width(storedWidth, storedHeight);
-		imgHeight = geometry.display_height(storedWidth, storedHeight);
-		pendingImage = decoded.image;
-		if (decoded.gainMap && !decoded.gainMap->image.is_empty())
-		{
-			pendingGainMap = decoded.gainMap->image;
-			gainMapParams = decoded.gainMap->params;
-			gainMapTexDirty = true;
-		}
-		else
-		{
-			pendingGainMap = {};
-			gainMapParams.reset();
-			gainMapTexDirty = false;
-		}
+		pendingDocument = decoded.document;
+		gainMapParams = decoded.document->gain_map ? std::optional(decoded.document->gain_map->params) : std::nullopt;
 		sourceCS = decoded.sourceColorSpace;
 		summary = decoded.summary;
-		texDirty = true;
+	}
+
+	/// The size of the drawn image as displayed (after crop and orientation), 0 x 0 without one.
+	[[nodiscard]] core::image_size displaySize() const noexcept
+	{
+		if (!image)
+			return {};
+		const core::image_size stored = image->stored_size();
+		return {image->geometry().display_width(stored.width, stored.height),
+		        image->geometry().display_height(stored.width, stored.height)};
 	}
 
 	[[nodiscard]] QString displayColorSpace(bool ultraHdrEnabled) const
@@ -83,9 +68,10 @@ struct PhotoItem
 	/// Computes physical pixel scale (image px -> physical display px) inside @p rect.
 	[[nodiscard]] float effectiveScale(const CellRect & rect, bool oneToOne, float zoom) const noexcept
 	{
-		if (imgWidth <= 0 || imgHeight <= 0 || rect.w <= 0.0f || rect.h <= 0.0f)
+		const core::image_size shown = displaySize();
+		if (shown.width <= 0 || shown.height <= 0 || rect.w <= 0.0f || rect.h <= 0.0f)
 			return 1.0f;
-		const float fit = std::min(rect.w / static_cast<float>(imgWidth), rect.h / static_cast<float>(imgHeight));
+		const float fit = std::min(rect.w / static_cast<float>(shown.width), rect.h / static_cast<float>(shown.height));
 		return (oneToOne ? 1.0f : fit) * zoom;
 	}
 
@@ -96,7 +82,8 @@ struct PhotoItem
 	                                                             bool nearestUpscale, float paddingPx = 0.0f,
 	                                                             bool applyGainMap = false) const noexcept
 	{
-		if (!gpuTex || imgWidth <= 0 || imgHeight <= 0)
+		const core::image_size shown = displaySize();
+		if (shown.width <= 0 || shown.height <= 0)
 			return std::nullopt;
 
 		const CellRect inner{
@@ -106,8 +93,8 @@ struct PhotoItem
 		    std::max(rect.h - 2.0f * paddingPx, 1.0f),
 		};
 
-		const float w = static_cast<float>(imgWidth);
-		const float h = static_cast<float>(imgHeight);
+		const float w = static_cast<float>(shown.width);
+		const float h = static_cast<float>(shown.height);
 		const float scale = effectiveScale(inner, oneToOne, zoom);
 		const float drawW = w * scale;
 		const float drawH = h * scale;
@@ -131,18 +118,14 @@ struct PhotoItem
 		if (clipX1 <= clipX0 || clipY1 <= clipY0)
 			return std::nullopt;
 
-		const bool useGm = applyGainMap && gainMapParams.has_value() && static_cast<bool>(gainMapTex);
 		const core::rect_f visible{((clipX0 - dx0) / drawW) * w, ((clipY0 - dy0) / drawH) * h,
 		                           ((clipX1 - dx0) / drawW) * w, ((clipY1 - dy0) / drawH) * h};
+		const core::image_size stored_size = image->stored_size();
 		const core::stored_sampling stored =
-		    core::map_display_rect_to_stored(geometry, storedWidth, storedHeight, visible);
+		    core::map_display_rect_to_stored(image->geometry(), stored_size.width, stored_size.height, visible);
 		return render::tile_draw{
-		    .texture = &gpuTex,
-		    .gain_map_tex = useGm ? &gainMapTex : nullptr,
-		    .gain_map_params = useGm ? &*gainMapParams : nullptr,
-		    .color = &color,
-		    .icc_signature = iccSignature,
-		    .gain_map_primaries = gainMapPrimaries,
+		    .image = image.get(),
+		    .apply_gain_map = applyGainMap,
 		    .src_x0 = stored.crop.x0,
 		    .src_y0 = stored.crop.y0,
 		    .src_x1 = stored.crop.x1,

@@ -142,28 +142,11 @@ private:
 	bool render_stored(const image_buffer & base, const image_buffer * gain, const gain_map_params * gain_params,
 	                   const image_geometry & geometry, image_buffer & out)
 	{
-		scoped_gpu_tex base_tex{gpu_->device, {}};
-		scoped_gpu_tex gain_tex{gpu_->device, {}};
-		if (!gpu_->device.upload_texture(base, base_tex.tex))
-			return false;
-		if (gain && !gpu_->device.upload_texture(*gain, gain_tex.tex))
-			return false;
-
-		const rect_f whole{0.0f, 0.0f, static_cast<float>(geometry.display_width(base.width(), base.height())),
-		                   static_cast<float>(geometry.display_height(base.width(), base.height()))};
-		const stored_sampling stored = map_display_rect_to_stored(geometry, base.width(), base.height(), whole);
-		tile_draw tile{};
-		tile.texture = &base_tex.tex;
-		if (gain)
-		{
-			tile.gain_map_tex = &gain_tex.tex;
-			tile.gain_map_params = gain_params;
-		}
-		tile.src_x0 = stored.crop.x0;
-		tile.src_y0 = stored.crop.y0;
-		tile.src_x1 = stored.crop.x1;
-		tile.src_y1 = stored.crop.y1;
-		tile.clockwise_turns = stored.clockwise_turns;
+		image_document doc =
+		    document_of(base, {}, gain ? std::optional(gain_map_data{*gain_params, *gain}) : std::nullopt);
+		doc.geometry = geometry;
+		const auto image = prepare_now(*gpu_, std::move(doc));
+		tile_draw tile = tile_of(*image);
 		tile.nearest_upscale = true;
 		return render_tile(*gpu_, tile, out, display_with_headroom(4.0f));
 	}
@@ -355,15 +338,12 @@ private slots:
 			                static_cast<qsizetype>(row_flt.size()));
 		}
 
-		gpu_texture tex;
-		QVERIFY(gpu_->device.upload_texture(src, tex));
 		const color_info linear_srgb = parametric_color{
 		    color_primaries::bt709, transfer_function::linear, {.mastering_max_nits = 3.0f * sdr_white_nits}};
-		const tile_draw tile = tile_with_color(tex, linear_srgb);
+		const auto image = prepare_now(*gpu_, document_of(src, linear_srgb));
 
 		image_buffer out;
-		QVERIFY(render_tile(*gpu_, tile, out, display_with_headroom(4.0f), false, true));
-		gpu_->device.destroy_texture(tex);
+		QVERIFY(render_tile(*gpu_, tile_of(*image), out, display_with_headroom(4.0f), false, true));
 
 		// Patch 0 (in-gamut sRGB): neutral dimmed gray (R == G == B < 0.3)
 		const auto p0 = read_fp16_pixel(out, 0 * patch_px + patch_px / 2, patch_px / 2);
@@ -499,13 +479,10 @@ private slots:
 		if (bit_depth > 8)
 			QCOMPARE(doc_res->primary.format(), pixel_format::rgba16);
 
-		gpu_texture tex;
-		QVERIFY(gpu_->device.upload_texture(doc_res->primary, tex));
-		const tile_draw tile = tile_with_color(tex, doc_res->color);
+		const auto image = prepare_now(*gpu_, *doc_res);
 
 		image_buffer scrgb;
-		QVERIFY(render_tile(*gpu_, tile, scrgb));
-		gpu_->device.destroy_texture(tex);
+		QVERIFY(render_tile(*gpu_, tile_of(*image), scrgb));
 
 		const auto px = read_fp16_pixel(scrgb, test_width / 4, test_height / 2);
 		if (display_p3)

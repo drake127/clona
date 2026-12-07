@@ -128,6 +128,9 @@ add_library(clona_render STATIC
     src/render/device_impl.h
     src/render/presenter.cpp
     src/render/presenter.h
+    src/render/render_image.cpp
+    src/render/render_image.h
+    src/render/render_image_impl.h
     src/render/display.h
     src/render/surface.h
     src/render/types.h

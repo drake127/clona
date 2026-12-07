@@ -19,18 +19,13 @@
 namespace clona
 {
 
-/// Decoded image kept in a native GPU-uploadable core::image_buffer alongside its raw source ICC profile.
-/// Color conversion into the output for the display is performed on the GPU by libplacebo.
+/// A decoded document with what the application shows of it besides its pixels.
 struct DecodedImage
 {
-	core::image_buffer image;                   ///< Native GPU-uploadable primary SDR/HDR buffer.
-	std::optional<core::gain_map_data> gainMap; ///< Optional Gain Map uploaded to GPU for real-time HDR shader.
-	core::color_info color;                     ///< Color of @c image as the file states it.
-	uint64_t iccSignature = 0; ///< render::device::compute_icc_signature() of an ICC profile in @c color.
-	QString sourceColorSpace;  ///< Human-readable name of the input color space for status display.
-	core::color_primaries gainMapPrimaries = core::color_primaries::bt709; ///< Primaries the gain map is applied in.
-	core::image_geometry geometry; ///< How @c image (and the gain map) is cropped and oriented for display.
-	ExifSummary summary;           ///< For the EXIF panel.
+	/// Without the gain map for previews, which show the SDR rendition.
+	std::shared_ptr<const core::image_document> document;
+	QString sourceColorSpace; ///< Human-readable name of the input color space for status display.
+	ExifSummary summary;      ///< For the EXIF panel.
 };
 
 /// Asynchronous multithreaded image decode queue with a bounded LRU RAM cache and priority scheduling.

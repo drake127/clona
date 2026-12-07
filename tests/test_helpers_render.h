@@ -3,12 +3,16 @@
 #include "device.h"
 #include "image_buffer.h"
 #include "presenter.h"
+#include "render_image.h"
 #include "surface.h"
 #include "test_helpers.h"
 
 #include <vulkan/vulkan.h>
 
 #include <cmath>
+#include <exception>
+#include <future>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -60,6 +64,7 @@ private:
 struct test_gpu
 {
 	render::device device{headless_surface::vulkan_extensions()};
+	core::thread_pool pool{1}; ///< Uploads to the device.
 	headless_surface surface;
 	render::presenter presenter{device, surface};
 };
@@ -78,22 +83,36 @@ struct test_gpu
 	}
 }
 
-struct scoped_gpu_tex
+/// A document of @p primary with @p color and an optional @p gain_map in the same stored coordinates.
+inline core::image_document document_of(core::image_buffer primary, core::color_info color = {},
+                                        std::optional<core::gain_map_data> gain_map = std::nullopt)
 {
-	render::device & device;
-	render::gpu_texture tex;
-	~scoped_gpu_tex() { device.destroy_texture(tex); }
-};
+	core::image_document doc;
+	doc.source_size = {primary.width(), primary.height()};
+	doc.primary = std::move(primary);
+	doc.color = std::move(color);
+	doc.gain_map = std::move(gain_map);
+	return doc;
+}
 
-/// The tile of @p texture with @p color, described as ImageCache and PhotoItem do it.
-inline render::tile_draw tile_with_color(const render::gpu_texture & texture, const core::color_info & color)
+/// Uploads @p doc to the device of @p gpu like the app does, and waits for it. Throws what the upload throws.
+inline std::shared_ptr<const render::render_image> prepare_now(test_gpu & gpu, core::image_document doc)
 {
-	render::tile_draw tile{};
-	tile.texture = &texture;
-	tile.color = &color;
-	tile.icc_signature = render::device::compute_icc_signature(core::icc_bytes(color));
-	tile.gain_map_primaries = core::estimate_primaries(color);
-	return tile;
+	std::promise<core::result<std::shared_ptr<const render::render_image>>> done;
+	std::future<core::result<std::shared_ptr<const render::render_image>>> prepared = done.get_future();
+	const core::task task = render::render_image::prepare(
+	    gpu.device, gpu.pool, std::make_shared<const core::image_document>(std::move(doc)),
+	    [&done](core::result<std::shared_ptr<const render::render_image>> image) { done.set_value(std::move(image)); });
+	core::result<std::shared_ptr<const render::render_image>> image = prepared.get();
+	if (!image)
+		std::rethrow_exception(image.error());
+	return *image;
+}
+
+/// The tile of @p image, with its gain map applied when it has one.
+inline render::tile_draw tile_of(const render::render_image & image)
+{
+	return {.image = &image, .apply_gain_map = true};
 }
 
 /// A display whose peak is @p headroom times its reference white of 203 nits.
@@ -118,27 +137,30 @@ inline bool capture_tiles(test_gpu & gpu, std::span<const render::tile_draw> til
 	return gpu.presenter.capture(tiles, stage, out, options);
 }
 
-/// Renders @p tile over the whole captured frame as Canvas places it, see capture_tiles(). The frame is
-/// @p dst_w x @p dst_h, or the size of the tile's crop (turned by its rotation) when they are 0.
+/// Renders the image of @p tile over the whole captured frame, see capture_tiles(). The frame is @p dst_w x @p dst_h,
+/// or the displayed size of the image when they are 0.
 inline bool render_tile(test_gpu & gpu, const render::tile_draw & tile, core::image_buffer & out,
                         const std::optional<render::display_luminance> & display = std::nullopt,
                         bool encode_output = false, bool gamut_overlay = false, int dst_w = 0, int dst_h = 0,
                         render::downscaler downscaler = render::downscaler::hermite)
 {
-	if (!tile.texture || !*tile.texture)
+	if (!tile.image)
 		return false;
-	const bool has_crop = tile.src_x0 != tile.src_x1 || tile.src_y0 != tile.src_y1;
+	// The whole image, presented with its geometry as PhotoItem does it.
+	const core::image_size stored = tile.image->stored_size();
+	const core::image_geometry & geometry = tile.image->geometry();
+	const int shown_w = geometry.display_width(stored.width, stored.height);
+	const int shown_h = geometry.display_height(stored.width, stored.height);
+	const core::stored_sampling sampling = core::map_display_rect_to_stored(
+	    geometry, stored.width, stored.height, {0.0f, 0.0f, static_cast<float>(shown_w), static_cast<float>(shown_h)});
 	render::tile_draw placed = tile;
-	if (!has_crop)
-	{
-		placed.src_x1 = static_cast<float>(tile.texture->width);
-		placed.src_y1 = static_cast<float>(tile.texture->height);
-	}
-	const int crop_w = static_cast<int>(std::lround(std::abs(placed.src_x1 - placed.src_x0)));
-	const int crop_h = static_cast<int>(std::lround(std::abs(placed.src_y1 - placed.src_y0)));
-	const bool swapped = (tile.clockwise_turns % 2) != 0;
-	const int w = (dst_w > 0) ? dst_w : (swapped ? crop_h : crop_w);
-	const int h = (dst_h > 0) ? dst_h : (swapped ? crop_w : crop_h);
+	placed.src_x0 = sampling.crop.x0;
+	placed.src_y0 = sampling.crop.y0;
+	placed.src_x1 = sampling.crop.x1;
+	placed.src_y1 = sampling.crop.y1;
+	placed.clockwise_turns = sampling.clockwise_turns;
+	const int w = (dst_w > 0) ? dst_w : shown_w;
+	const int h = (dst_h > 0) ? dst_h : shown_h;
 	placed.dst_x0 = 0.0f;
 	placed.dst_y0 = 0.0f;
 	placed.dst_x1 = static_cast<float>(w);

@@ -4,6 +4,8 @@
 #include "image_loader.h"
 #include "photo_item.h"
 #include "presenter.h"
+#include "render_image.h"
+#include "thread_pool.h"
 #include "types.h"
 #include "view_layout.h"
 #include "wayland_surface.h"
@@ -124,7 +126,9 @@ private:
 
 	bool ensureRendererReady();
 	void releaseRenderer();
-	void destroyTextures(PhotoItem & item) noexcept;
+	void startUpload(const QString & path, PhotoItem & item);
+	void onImagePrepared(const QString & path, const std::shared_ptr<const core::image_document> & document,
+	                     const core::result<std::shared_ptr<const render::render_image>> & prepared);
 	void renderFrame();
 	void scheduleRender();
 	void syncVisibleItems();
@@ -155,7 +159,8 @@ private:
 
 	ImageCache m_cache;
 	// Each outlives the ones declared below it, which are built on it.
-	std::optional<render::device> m_device; ///< Also owns the textures of m_items.
+	std::optional<render::device> m_device; ///< Also has the images of m_items.
+	core::thread_pool m_uploadPool{2};      ///< Uploads to m_device.
 	std::optional<WaylandSurface> m_surface;
 	std::optional<render::presenter> m_presenter;
 	bool m_rendererFailed = false;

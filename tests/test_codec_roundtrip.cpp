@@ -86,18 +86,9 @@ image_document make_ultra_hdr_red_doc()
 void render_and_check_red(test_gpu & gpu, const image_document & doc, bool expect_display_p3,
                           bool apply_gain_map = false)
 {
-	scoped_gpu_tex prim_tex{gpu.device, {}};
-	QVERIFY(gpu.device.upload_texture(doc.primary, prim_tex.tex));
-
-	scoped_gpu_tex gm_tex{gpu.device, {}};
-	if (apply_gain_map && doc.gain_map)
-	{
-		QVERIFY(gpu.device.upload_texture(doc.gain_map->image, gm_tex.tex));
-	}
-
-	tile_draw tile = tile_with_color(prim_tex.tex, doc.color);
-	tile.gain_map_tex = (apply_gain_map && doc.gain_map) ? &gm_tex.tex : nullptr;
-	tile.gain_map_params = (apply_gain_map && doc.gain_map) ? &doc.gain_map->params : nullptr;
+	const auto image = prepare_now(gpu, doc);
+	tile_draw tile = tile_of(*image);
+	tile.apply_gain_map = apply_gain_map;
 
 	image_buffer scrgb;
 	const float headroom = apply_gain_map ? 4.0f : 1.0f;
@@ -881,9 +872,8 @@ private slots:
 		QCOMPARE(dec->primary.format(), pixel_format::rgba16f);
 		QCOMPARE(dec->color, src.color);
 
-		scoped_gpu_tex tex{gpu_->device, {}};
-		QVERIFY(gpu_->device.upload_texture(dec->primary, tex.tex));
-		const tile_draw tile = tile_with_color(tex.tex, dec->color);
+		const auto image = prepare_now(*gpu_, *dec);
+		const tile_draw tile = tile_of(*image);
 
 		// The scene keeps the decoded HDR values whatever their peak.
 		image_buffer scrgb;

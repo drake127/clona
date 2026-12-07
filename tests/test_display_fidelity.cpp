@@ -36,7 +36,6 @@ using namespace clona::core;
 using namespace clona::io;
 using namespace clona::render;
 using namespace clona::test_helpers;
-using tex_guard = scoped_gpu_tex;
 
 bool write_png16(const QString & path, int w, int h, const std::vector<uint16_t> & rgb16)
 {
@@ -241,10 +240,8 @@ private slots:
 			}
 		}
 
-		tex_guard tex{gpu_->device, {}};
-		QVERIFY(gpu_->device.upload_texture(img, tex.tex));
-		tile_draw tile{};
-		tile.texture = &tex.tex;
+		const auto image = prepare_now(*gpu_, document_of(img));
+		const tile_draw tile = tile_of(*image);
 
 		image_buffer down;
 		QVERIFY(
@@ -277,10 +274,8 @@ private slots:
 				row[x * 4 + 3] = (x < patch_px) ? 0 : 128;
 			}
 		}
-		tex_guard tex{gpu_->device, {}};
-		QVERIFY(gpu_->device.upload_texture(img, tex.tex));
-		tile_draw tile{};
-		tile.texture = &tex.tex;
+		const auto image = prepare_now(*gpu_, document_of(img));
+		const tile_draw tile = tile_of(*image);
 
 		image_buffer scene;
 		QVERIFY(render_tile(*gpu_, tile, scene));
@@ -313,15 +308,11 @@ private slots:
 			for (int x = 0; x < patch_px * 4; ++x)
 				row[x] = qfloat16((x % 4 == 3) ? 1.0f : 3.0f);
 		}
-		tex_guard sdr_tex{gpu_->device, {}};
-		tex_guard hdr_tex{gpu_->device, {}};
-		QVERIFY(gpu_->device.upload_texture(sdr_img, sdr_tex.tex));
-		QVERIFY(gpu_->device.upload_texture(hdr_img, hdr_tex.tex));
 		const color_info linear_hdr = parametric_color{
 		    color_primaries::bt709, transfer_function::linear, {.mastering_max_nits = 4.0f * sdr_white_nits}};
-		std::array<tile_draw, 2> tiles{};
-		tiles[0].texture = &sdr_tex.tex;
-		tiles[1] = tile_with_color(hdr_tex.tex, linear_hdr);
+		const auto sdr_image = prepare_now(*gpu_, document_of(sdr_img));
+		const auto hdr_image = prepare_now(*gpu_, document_of(hdr_img, linear_hdr));
+		std::array<tile_draw, 2> tiles{tile_of(*sdr_image), tile_of(*hdr_image)};
 		for (int i = 0; i < 2; ++i)
 		{
 			tiles[i].src_x1 = tiles[i].src_y1 = static_cast<float>(patch_px);
@@ -387,9 +378,8 @@ private slots:
 		QVERIFY2(doc_res.has_value(), doc_res.has_value() ? "" : doc_res.error().c_str());
 		QCOMPARE(doc_res->primary.format(), pixel_format::rgba16);
 
-		tex_guard tex{gpu_->device, {}};
-		QVERIFY(gpu_->device.upload_texture(doc_res->primary, tex.tex));
-		const tile_draw tile = tile_with_color(tex.tex, doc_res->color);
+		const auto image = prepare_now(*gpu_, *doc_res);
+		const tile_draw tile = tile_of(*image);
 
 		image_buffer out;
 		QVERIFY(render_tile(*gpu_, tile, out));
@@ -580,12 +570,11 @@ private slots:
 		const color_info linear_p3 = parametric_color{color_primaries::display_p3, transfer_function::linear, {}};
 		QCOMPARE(doc_res->color, linear_p3);
 
-		tex_guard tex{gpu_->device, {}};
-		QVERIFY(gpu_->device.upload_texture(doc_res->primary, tex.tex));
 		// The file has no peak luminance; describe it as mastered at 4.0x SDR white.
 		const color_info linear_p3_hdr = parametric_color{
 		    color_primaries::display_p3, transfer_function::linear, {.mastering_max_nits = 4.0f * sdr_white_nits}};
-		const tile_draw tile = tile_with_color(tex.tex, linear_p3_hdr);
+		const auto image = prepare_now(*gpu_, document_of(doc_res->primary, linear_p3_hdr));
+		const tile_draw tile = tile_of(*image);
 
 		// HDR display (4.0x headroom): exact passthrough of >1.0 peaks and unbounded P3 red.
 		image_buffer hdr_out;
@@ -641,9 +630,8 @@ private slots:
 		QVERIFY2(parametric, "Expected CICP-only AVIF without ICC profile");
 		QCOMPARE(static_cast<int>(parametric->primaries), expected_prim);
 
-		tex_guard tex{gpu_->device, {}};
-		QVERIFY(gpu_->device.upload_texture(doc_res->primary, tex.tex));
-		const tile_draw tile = tile_with_color(tex.tex, doc_res->color);
+		const auto image = prepare_now(*gpu_, *doc_res);
+		const tile_draw tile = tile_of(*image);
 
 		image_buffer out;
 		QVERIFY(render_tile(*gpu_, tile, out));
@@ -685,9 +673,8 @@ private slots:
 			return;
 
 		// The display shows the whole range of the image, so nothing is tone-mapped and SDR white stays 1.0.
-		tex_guard tex{gpu_->device, {}};
-		QVERIFY(gpu_->device.upload_texture(doc_res->primary, tex.tex));
-		const tile_draw tile = tile_with_color(tex.tex, doc_res->color);
+		const auto image = prepare_now(*gpu_, *doc_res);
+		const tile_draw tile = tile_of(*image);
 		image_buffer out;
 		QVERIFY(render_tile(*gpu_, tile, out, display_with_headroom(static_cast<float>(max_cll) / sdr_white_nits)));
 		const auto px = read_fp16_pixel(out, patch_px / 2, patch_px / 2);
@@ -727,11 +714,10 @@ private slots:
 				row[x * 4 + 3] = 65535;
 			}
 		}
-		tex_guard tex{gpu_->device, {}};
-		QVERIFY(gpu_->device.upload_texture(img, tex.tex));
 		const color_info pq1000 =
 		    parametric_color{color_primaries::bt2020, transfer_function::pq, {.mastering_max_nits = 1000.0f}};
-		const tile_draw tile = tile_with_color(tex.tex, pq1000);
+		const auto image = prepare_now(*gpu_, document_of(img, pq1000));
+		const tile_draw tile = tile_of(*image);
 
 		image_buffer scene;
 		QVERIFY(render_tile(*gpu_, tile, scene));
@@ -814,10 +800,8 @@ private slots:
 				row[x * 4 + 3] = 255;
 			}
 		}
-		tex_guard tex{gpu_->device, {}};
-		QVERIFY(gpu_->device.upload_texture(img, tex.tex));
-		tile_draw tile{};
-		tile.texture = &tex.tex;
+		const auto image = prepare_now(*gpu_, document_of(img));
+		const tile_draw tile = tile_of(*image);
 
 		image_buffer out;
 		QVERIFY(render_tile(*gpu_, tile, out, display_with_headroom(headroom), true));

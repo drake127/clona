@@ -1,5 +1,6 @@
 #include "presenter.h"
 #include "device_impl.h"
+#include "render_image_impl.h"
 
 #include <libplacebo/colorspace.h>
 #include <libplacebo/dispatch.h>
@@ -187,20 +188,24 @@ pl_color_transfer to_placebo(transfer_function transfer) noexcept
 	return PL_COLOR_TRC_SRGB;
 }
 
+const render_image::impl & image_of(const tile_draw & tile) noexcept
+{
+	return internals(*tile.image);
+}
+
 /// Describes the color of the tile's texture to libplacebo: its ICC profile, or its parametric description.
 void configure_tile_src_color(pl_frame & src_frame, const tile_draw & tile) noexcept
 {
+	const render_image::impl & image = image_of(tile);
 	src_frame.color = pl_color_space_srgb;
-	if (!tile.color)
-		return;
-	if (const auto * icc = std::get_if<icc_profile>(tile.color))
+	if (const auto * icc = std::get_if<icc_profile>(&image.color))
 	{
 		src_frame.profile.data = icc->bytes.data();
 		src_frame.profile.len = icc->bytes.size();
-		src_frame.profile.signature = tile.icc_signature;
+		src_frame.profile.signature = image.icc_signature;
 		return;
 	}
-	const auto & parametric = std::get<parametric_color>(*tile.color);
+	const auto & parametric = std::get<parametric_color>(image.color);
 	src_frame.color.primaries = to_placebo(parametric.primaries);
 	src_frame.color.transfer = to_placebo(parametric.transfer);
 	src_frame.color.hdr.min_luma = parametric.hdr.mastering_min_nits;
@@ -237,18 +242,19 @@ bool surface_supports_pass_through(VkPhysicalDevice phys_device, VkSurfaceKHR su
 
 pl_frame make_tile_src_frame(const tile_draw & tile) noexcept
 {
+	const image_texture & texture = image_of(tile).primary;
 	pl_frame src_frame{};
 	src_frame.rotation = tile.clockwise_turns;
 	src_frame.num_planes = 1;
-	src_frame.planes[0].texture = static_cast<pl_tex>(tile.texture->tex);
+	src_frame.planes[0].texture = texture.tex;
 	src_frame.planes[0].components = 4;
 	for (int c = 0; c < 4; ++c)
-		src_frame.planes[0].component_mapping[c] = tile.texture->component_map[c];
+		src_frame.planes[0].component_mapping[c] = texture.component_map[c];
 	src_frame.repr.sys = PL_COLOR_SYSTEM_RGB;
 	src_frame.repr.levels = PL_COLOR_LEVELS_FULL;
-	src_frame.repr.alpha = tile.texture->has_alpha ? PL_ALPHA_INDEPENDENT : PL_ALPHA_NONE;
-	src_frame.repr.bits.sample_depth = tile.texture->src_bits;
-	src_frame.repr.bits.color_depth = tile.texture->src_bits;
+	src_frame.repr.alpha = texture.has_alpha ? PL_ALPHA_INDEPENDENT : PL_ALPHA_NONE;
+	src_frame.repr.bits.sample_depth = texture.src_bits;
+	src_frame.repr.bits.color_depth = texture.src_bits;
 	configure_tile_src_color(src_frame, tile);
 	return src_frame;
 }
@@ -325,7 +331,7 @@ float tile_peak_nits(const tile_draw & tile) noexcept
 
 bool has_gain_map(const tile_draw & tile) noexcept
 {
-	return tile.gain_map_tex && *tile.gain_map_tex && tile.gain_map_params;
+	return tile.apply_gain_map && image_of(tile).gain_map_params;
 }
 
 } // namespace
@@ -435,7 +441,7 @@ struct presenter::impl
 		bool all_drawn = true;
 		for (const tile_draw & tile : tiles)
 		{
-			if (!tile.texture || !*tile.texture)
+			if (!tile.image)
 				continue;
 
 			pl_render_params params = base_params;
@@ -453,16 +459,17 @@ struct presenter::impl
 	/// them to adapted_tex. The gain map multiplies the base in its own primaries.
 	void apply_gain_map(const tile_draw & tile, const pl_rect2d & rect, float weight)
 	{
-		const gain_map_params & gp = *tile.gain_map_params;
+		const render_image::impl & image = image_of(tile);
+		const gain_map_params & gp = *image.gain_map_params;
 		const pl_raw_primaries * scene_prim = pl_raw_primaries_get(PL_COLOR_PRIM_BT_709);
 		const pl_raw_primaries * work_prim = pl_raw_primaries_get(
-		    (tile.gain_map_primaries == color_primaries::bt2020) ? PL_COLOR_PRIM_BT_2020 : PL_COLOR_PRIM_DISPLAY_P3);
+		    (image.gain_map_primaries == color_primaries::bt2020) ? PL_COLOR_PRIM_BT_2020 : PL_COLOR_PRIM_DISPLAY_P3);
 		const pl_matrix3x3 to_work =
 		    pl_get_color_mapping_matrix(scene_prim, work_prim, PL_INTENT_RELATIVE_COLORIMETRIC);
 		const pl_matrix3x3 from_work =
 		    pl_get_color_mapping_matrix(work_prim, scene_prim, PL_INTENT_RELATIVE_COLORIMETRIC);
 
-		const float src_size[2] = {static_cast<float>(tile.texture->width), static_cast<float>(tile.texture->height)};
+		const float src_size[2] = {static_cast<float>(image.primary.width), static_cast<float>(image.primary.height)};
 		const float dst_origin[2] = {tile.dst_x0, tile.dst_y0};
 		const float dst_size[2] = {std::max(tile.dst_x1 - tile.dst_x0, 1.0f),
 		                           std::max(tile.dst_y1 - tile.dst_y0, 1.0f)};
@@ -474,7 +481,7 @@ struct presenter::impl
 		                            1.0f / std::max(gp.gamma[2], 0.01f)};
 		const float off_sdr[3] = {gp.offset_sdr[0], gp.offset_sdr[1], gp.offset_sdr[2]};
 		const float off_hdr[3] = {gp.offset_hdr[0], gp.offset_hdr[1], gp.offset_hdr[2]};
-		const float gm_mono = (tile.gain_map_tex->component_map[1] < 0) ? 1.0f : 0.0f;
+		const float gm_mono = (image.gain_map.component_map[1] < 0) ? 1.0f : 0.0f;
 
 		// The destination shows the source crop rotated by clockwise_turns; map normalized destination
 		// coordinates back into normalized crop coordinates (a clockwise turn maps (u, v) to (1 - v, u)).
@@ -495,7 +502,7 @@ struct presenter::impl
 
 		descs[1].desc.name = "u_gm";
 		descs[1].desc.type = PL_DESC_SAMPLED_TEX;
-		descs[1].binding.object = static_cast<pl_tex>(tile.gain_map_tex->tex);
+		descs[1].binding.object = image.gain_map.tex;
 		descs[1].binding.sample_mode = PL_TEX_SAMPLE_LINEAR;
 		descs[1].binding.address_mode = PL_TEX_ADDRESS_CLAMP;
 
@@ -595,7 +602,7 @@ struct presenter::impl
 
 		for (const tile_draw & tile : tiles)
 		{
-			if (!tile.texture || !*tile.texture)
+			if (!tile.image)
 				continue;
 			const pl_rect2d rect = tile_pixel_rect(tile, w, h);
 			if (rect.x1 <= rect.x0 || rect.y1 <= rect.y0)
@@ -603,7 +610,7 @@ struct presenter::impl
 			if (has_gain_map(tile))
 			{
 				// The weighted rendition stays within the display's headroom.
-				const float weight = gain_map_weight(*tile.gain_map_params, std::log2(headroom));
+				const float weight = gain_map_weight(*image_of(tile).gain_map_params, std::log2(headroom));
 				if (weight <= 0.0f)
 					continue;
 				if (!start_adapting())

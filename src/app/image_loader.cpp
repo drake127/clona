@@ -1,5 +1,4 @@
 #include "image_loader.h"
-#include "device.h"
 #include "image_codec.h"
 
 #include <QCollator>
@@ -22,7 +21,6 @@ namespace clona
 
 using namespace core;
 using namespace io;
-using namespace render;
 
 namespace
 {
@@ -40,21 +38,24 @@ QSet<QString> supportedExtensions()
 	return exts;
 }
 
-/// Prepares the decoded @p doc of @p path for the GPU color pipeline and logs what it ignores or guesses.
-DecodedImage prepareForGpu(const QString & path, int maxDimension, const image_document & doc)
+/// What the application shows of the decoded @p doc of @p path. Logs what the document ignores or guesses.
+DecodedImage describeDecoded(const QString & path, int maxDimension, std::shared_ptr<const image_document> doc)
 {
-	ExifSummary summary = summarizeImage(path, doc);
+	ExifSummary summary = summarizeImage(path, *doc);
 	// The gain map stays with full-resolution views, where the GPU shader toggles HDR in <1 ms without decoding
-	// again; previews show the SDR rendition.
-	std::optional<gain_map_data> gainMap;
-	if (maxDimension == 0)
-		gainMap = doc.gain_map;
-	for (const std::string & feature : doc.ignored)
+	// again; previews show the SDR rendition. The copy shares the pixels.
+	if (maxDimension != 0 && doc->gain_map)
+	{
+		auto preview = std::make_shared<image_document>(*doc);
+		preview->gain_map.reset();
+		doc = std::move(preview);
+	}
+	for (const std::string & feature : doc->ignored)
 	{
 		std::println(stderr, "clona: {}: ignoring {}", path.toStdString(), feature);
 	}
-	std::vector<std::string> guesses = doc.guesses;
-	if (gainMap && std::holds_alternative<icc_profile>(doc.color))
+	std::vector<std::string> guesses = doc->guesses;
+	if (doc->gain_map && std::holds_alternative<icc_profile>(doc->color))
 	{
 		guesses.push_back("color space of the gain map (primaries estimated from the ICC profile)");
 	}
@@ -62,12 +63,8 @@ DecodedImage prepareForGpu(const QString & path, int maxDimension, const image_d
 	{
 		std::println(stderr, "clona: error: {}: guessing the {}", path.toStdString(), guess);
 	}
-	// Derived here on the worker thread: lcms2 parses the ICC profile for its description and primaries.
-	const color_primaries gainMapPrimaries = gainMap ? estimate_primaries(doc.color) : color_primaries::bt709;
-	const uint64_t iccSignature = device::compute_icc_signature(icc_bytes(doc.color));
-	QString csName = QString::fromStdString(describe_color(doc.color));
-	return DecodedImage{doc.primary,       std::move(gainMap), doc.color,    iccSignature,
-	                    std::move(csName), gainMapPrimaries,   doc.geometry, std::move(summary)};
+	QString csName = QString::fromStdString(describe_color(doc->color));
+	return DecodedImage{std::move(doc), std::move(csName), std::move(summary)};
 }
 
 } // namespace
@@ -117,7 +114,7 @@ struct ImageCache::Impl
 		{
 			if (!decoded)
 				std::rethrow_exception(decoded.error());
-			result = prepareForGpu(key.path, key.maxDim, **decoded);
+			result = describeDecoded(key.path, key.maxDim, std::move(*decoded));
 		}
 		catch (const clona_error & e)
 		{
@@ -148,9 +145,9 @@ struct ImageCache::Impl
 
 	void insertLocked(const CacheKey & key, const DecodedImage & img)
 	{
-		size_t bytes = img.image.size_in_bytes();
-		if (img.gainMap)
-			bytes += img.gainMap->image.size_in_bytes();
+		size_t bytes = img.document->primary.size_in_bytes();
+		if (img.document->gain_map)
+			bytes += img.document->gain_map->image.size_in_bytes();
 		if (bytes > maxMemoryBytes)
 			return;
 

@@ -3,6 +3,7 @@
 #include "device.h"
 #include "display.h"
 #include "image_buffer.h"
+#include "render_image.h"
 #include "surface.h"
 #include "types.h"
 
@@ -17,13 +18,8 @@ namespace clona::render
 /// Describes one image tile to draw into a frame.
 struct tile_draw
 {
-	const gpu_texture * texture = nullptr;
-	const gpu_texture * gain_map_tex = nullptr;              ///< Optional 8-bit Gray8/Rgba8 Gain Map texture.
-	const core::gain_map_params * gain_map_params = nullptr; ///< Non-null when GPU Gain Map reconstruction is active.
-	const core::color_info * color = nullptr;                ///< Color of the texture; null means sRGB.
-	uint64_t icc_signature = 0;                              ///< compute_icc_signature() of an ICC profile in @c color.
-	/// Primaries the gain map is applied in (ISO 21496-1 defines them by the base or alternate image).
-	core::color_primaries gain_map_primaries = core::color_primaries::bt709;
+	const render_image * image = nullptr;
+	bool apply_gain_map = false; ///< Weights the gain map of @c image, if it has one, by the display's headroom.
 	/// Subpixel crop in stored image pixels (x0 > x1 mirrors), rotated by @c clockwise_turns onto the dst rect.
 	/// All zero means the whole texture.
 	float src_x0 = 0.0f, src_y0 = 0.0f, src_x1 = 0.0f, src_y1 = 0.0f;
