@@ -48,7 +48,7 @@ public:
 	}
 
 	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/, int maxDimension,
-	                     bool /*decodeGainMap*/) const override
+	                     std::stop_token /*stop*/) const override
 	{
 		WebPData wdata{bytes.data(), bytes.size()};
 		std::unique_ptr<WebPDemuxer, decltype(&WebPDemuxDelete)> demux(WebPDemux(&wdata), WebPDemuxDelete);

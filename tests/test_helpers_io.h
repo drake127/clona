@@ -4,8 +4,11 @@
 
 #include <expected>
 #include <filesystem>
+#include <future>
+#include <memory>
 #include <string>
 #include <type_traits>
+#include <utility>
 
 namespace clona::test_helpers
 {
@@ -37,17 +40,54 @@ template <typename F>
 	return catchClonaError([&] { return io::ImageCodec::probe(path); });
 }
 
-[[nodiscard]] inline std::expected<core::ImageDocument, std::string>
-decodeFile(const std::filesystem::path & path, int maxDimension = 0, bool decodeGainMap = false)
+/// Workers for the codecs in tests.
+[[nodiscard]] inline core::ThreadPool & ioPool()
 {
-	return catchClonaError([&] { return io::ImageCodec::decode(path, maxDimension, decodeGainMap); });
+	static core::ThreadPool pool(2);
+	return pool;
+}
+
+/// Starts an operation with @p start(callback) and waits for its value; rethrows the exception it fails with.
+template <typename T, typename Start> T await(Start && start)
+{
+	std::promise<core::Result<T>> done;
+	const core::Task task = start([&done](core::Result<T> result) { done.set_value(std::move(result)); });
+	core::Result<T> result = done.get_future().get();
+	if (!result)
+		std::rethrow_exception(result.error());
+	if constexpr (!std::is_void_v<T>)
+		return std::move(*result);
+}
+
+[[nodiscard]] inline core::ImageDocument decodeNow(const std::filesystem::path & path, int maxDimension = 0)
+{
+	return await<core::ImageDocument>(
+	    [&](io::ImageCodec::DecodeCallback onDone)
+	    { return io::ImageCodec::decode(ioPool(), path, maxDimension, std::move(onDone)); });
+}
+
+inline void encodeNow(const std::filesystem::path & path, const core::ImageDocument & doc, io::ExportFormat format,
+                      const io::ExportSettings & settings, const io::EncodeMetadataOptions & metaOpts = {})
+{
+	await<void>(
+	    [&](io::ImageCodec::EncodeCallback onDone)
+	    {
+		    return io::ImageCodec::encode(ioPool(), path, std::make_shared<const core::ImageDocument>(doc), format,
+			                              settings, metaOpts, std::move(onDone));
+	    });
+}
+
+[[nodiscard]] inline std::expected<core::ImageDocument, std::string> decodeFile(const std::filesystem::path & path,
+                                                                                int maxDimension = 0)
+{
+	return catchClonaError([&] { return decodeNow(path, maxDimension); });
 }
 
 [[nodiscard]] inline std::expected<void, std::string>
 encodeFile(const std::filesystem::path & path, const core::ImageDocument & doc, io::ExportFormat format,
            const io::ExportSettings & settings, const io::EncodeMetadataOptions & metaOpts = {})
 {
-	return catchClonaError([&] { io::ImageCodec::encode(path, doc, format, settings, metaOpts); });
+	return catchClonaError([&] { encodeNow(path, doc, format, settings, metaOpts); });
 }
 
 } // namespace clona::test_helpers

@@ -3,9 +3,12 @@
 #include "codec_error.h"
 #include "export_settings.h"
 #include "image_buffer.h"
+#include "thread_pool.h"
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -41,23 +44,29 @@ struct ReadableFormat
 
 /// Universal native image codec registry (libjxl, libjpeg, libavif, libheif, libpng, libwebp + SVG).
 /// Operates directly on ImageBuffer / ImageDocument with zero QImage round-tripping.
-/// Failures throw FileError, DecoderError (a subclass of it per format) or EncoderError.
+/// Failures are FileError, DecoderError (a subclass of it per format) or EncoderError.
 class ImageCodec
 {
 public:
+	using DecodeCallback = std::move_only_function<void(core::Result<core::ImageDocument>)>;
+	using EncodeCallback = std::move_only_function<void(core::Result<void>)>;
+
 	/// Header-only probe for dimensions and Gain Map presence (JPEG Ultra HDR, JXL jhgm, AVIF tmap, HEIC aux).
 	[[nodiscard]] static ImageProbeInfo probe(const std::filesystem::path & path);
 
-	/// Decodes @p path into an ImageDocument (applying EXIF orientation automatically).
+	/// Decodes @p path on @p pool into an ImageDocument with its gain map, if it has one, and passes it to
+	/// @p onDone on the worker.
 	/// @param maxDimension   When > 0, requests fast codec-level or box downscaling for Browse thumbnails.
-	/// @param decodeGainMap  When true, also decodes any embedded Gain Map (JPEG/JXL/AVIF/HEIC).
-	[[nodiscard]] static core::ImageDocument decode(const std::filesystem::path & path, int maxDimension = 0,
-	                                                bool decodeGainMap = false);
+	[[nodiscard]] static core::Task decode(core::ThreadPool & pool, std::filesystem::path path, int maxDimension,
+	                                       DecodeCallback onDone, int priority = 0);
 
-	/// Encodes @p doc to @p dstPath using the native encoder for @p format.
-	/// Preserves embedded ICC profiles, EXIF/XMP metadata, and (for JPEG, JXL, AVIF) ISO 21496-1 Gain Maps.
-	static void encode(const std::filesystem::path & dstPath, const core::ImageDocument & doc, ExportFormat format,
-	                   const ExportSettings & settings, const EncodeMetadataOptions & metaOpts = {});
+	/// Encodes @p doc to @p dstPath on @p pool using the native encoder for @p format, and calls @p onDone on the
+	/// worker. Preserves embedded ICC profiles, EXIF/XMP metadata, and (for JPEG, JXL, AVIF) ISO 21496-1 Gain Maps.
+	/// Cancelling the task does not interrupt an encoding that has started.
+	[[nodiscard]] static core::Task encode(core::ThreadPool & pool, std::filesystem::path dstPath,
+	                                       std::shared_ptr<const core::ImageDocument> doc, ExportFormat format,
+	                                       ExportSettings settings, EncodeMetadataOptions metaOpts,
+	                                       EncodeCallback onDone, int priority = 0);
 
 	/// Returns true when @p format preserves ISO 21496-1 Gain Maps natively (JPEG, JXL, AVIF).
 	[[nodiscard]] static bool formatPreservesGainMap(ExportFormat format) noexcept;

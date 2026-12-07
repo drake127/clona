@@ -113,8 +113,9 @@ bool jpegReadHeader(jpeg_decompress_struct & cinfo, std::span<const uint8_t> byt
 	return true;
 }
 
-/// Decodes all scanlines into caller-owned memory with @p stride bytes per row. Returns false on libjpeg error.
-bool jpegReadPixels(jpeg_decompress_struct & cinfo, uint8_t * dst, size_t stride) noexcept
+/// Decodes all scanlines into caller-owned memory with @p stride bytes per row, or those before @p stop is
+/// requested. Returns false on libjpeg error.
+bool jpegReadPixels(jpeg_decompress_struct & cinfo, uint8_t * dst, size_t stride, const std::stop_token & stop) noexcept
 {
 	if (setjmp(reinterpret_cast<JpegErrorMgr *>(cinfo.err)->env))
 		return false;
@@ -122,6 +123,8 @@ bool jpegReadPixels(jpeg_decompress_struct & cinfo, uint8_t * dst, size_t stride
 	jpeg_start_decompress(&cinfo);
 	while (cinfo.output_scanline < cinfo.output_height)
 	{
+		if (stop.stop_requested())
+			return true;
 		JSAMPROW row = dst + static_cast<size_t>(cinfo.output_scanline) * stride;
 		jpeg_read_scanlines(&cinfo, &row, 1);
 	}
@@ -129,7 +132,8 @@ bool jpegReadPixels(jpeg_decompress_struct & cinfo, uint8_t * dst, size_t stride
 	return true;
 }
 
-ImageDocument decodeJpegRawBytes(std::span<const uint8_t> bytes, int maxDimension, bool asGray = false)
+ImageDocument decodeJpegRawBytes(std::span<const uint8_t> bytes, int maxDimension, bool asGray,
+                                 const std::stop_token & stop)
 {
 	jpeg_decompress_struct cinfo{};
 	JpegErrorMgr jerr{};
@@ -148,8 +152,9 @@ ImageDocument decodeJpegRawBytes(std::span<const uint8_t> bytes, int maxDimensio
 	if (std::vector<uint8_t> icc = extractJpegIcc(&cinfo); !icc.empty())
 		doc.color = IccProfile{std::move(icc)};
 
-	if (!jpegReadPixels(cinfo, doc.primary.rawData(), doc.primary.strideBytes))
+	if (!jpegReadPixels(cinfo, doc.primary.rawData(), doc.primary.strideBytes, stop))
 		throw JpegError(jerr.msg, jerr.pub.msg_code);
+	throwIfStopped(stop);
 	return doc;
 }
 
@@ -380,37 +385,34 @@ public:
 	}
 
 	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/, int maxDimension,
-	                     bool decodeGainMap) const override
+	                     std::stop_token stop) const override
 	{
-		ImageDocument doc = decodeJpegRawBytes(bytes, maxDimension, false);
+		ImageDocument doc = decodeJpegRawBytes(bytes, maxDimension, false, stop);
 
 		const int primOrient = readJpegExifOrientationFast(bytes);
 		doc.geometry.orientation = orientationFromExif(primOrient).value_or(Orientation::Normal);
 		if (maxDimension > 0)
 			doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
 
-		if (decodeGainMap)
+		if (auto extracted = extractJpegGainMapInfo(bytes))
 		{
-			if (auto extracted = extractJpegGainMapInfo(bytes))
+			// A gain map without an orientation of its own is stored like the primary image.
+			const int gmOrient = readJpegExifOrientationFast(extracted->jpegSpan);
+			if (gmOrient != 1 && gmOrient != primOrient)
 			{
-				// A gain map without an orientation of its own is stored like the primary image.
-				const int gmOrient = readJpegExifOrientationFast(extracted->jpegSpan);
-				if (gmOrient != 1 && gmOrient != primOrient)
+				doc.ignored.push_back("gain map stored in another orientation than the image");
+			}
+			else
+			{
+				try
 				{
-					doc.ignored.push_back("gain map stored in another orientation than the image");
+					ImageDocument gmDoc =
+					    decodeJpegRawBytes(extracted->jpegSpan, maxDimension, !extracted->params.isMultichannel, stop);
+					doc.gainMap = GainMapData{extracted->params, std::move(gmDoc.primary), {}};
 				}
-				else
+				catch (const JpegError & e)
 				{
-					try
-					{
-						ImageDocument gmDoc =
-						    decodeJpegRawBytes(extracted->jpegSpan, 0, !extracted->params.isMultichannel);
-						doc.gainMap = GainMapData{extracted->params, std::move(gmDoc.primary), {}};
-					}
-					catch (const JpegError & e)
-					{
-						doc.ignored.push_back(std::format("gain map that cannot be decoded ({})", e.what()));
-					}
+					doc.ignored.push_back(std::format("gain map that cannot be decoded ({})", e.what()));
 				}
 			}
 		}

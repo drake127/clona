@@ -873,7 +873,7 @@ private slots:
 				QVERIFY(writeJxlUint16(path, kW, kH, 16, rgb16));
 		}
 
-		const auto docRes = decodeFile(fsPath(path), 64, false);
+		const auto docRes = decodeFile(fsPath(path), 64);
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(docRes->primary.width, 64);
 		QCOMPARE(docRes->primary.height, 32);

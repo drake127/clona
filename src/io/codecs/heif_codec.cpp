@@ -161,7 +161,7 @@ public:
 	}
 
 	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/, int maxDimension,
-	                     bool decodeGainMap) const override
+	                     std::stop_token stop) const override
 	{
 		std::unique_ptr<heif_context, decltype(&heif_context_free)> ctx(heif_context_alloc(), heif_context_free);
 		if (!ctx)
@@ -180,11 +180,16 @@ public:
 		const DecodingOptionsPtr decOpts = storedPixelsOptions();
 		if (!decOpts)
 			throw std::bad_alloc();
+		// libheif asks between the tiles of a grid image.
+		decOpts->progress_user_data = &stop;
+		decOpts->cancel_decoding = [](void * stopToken)
+		{ return static_cast<const std::stop_token *>(stopToken)->stop_requested() ? 1 : 0; };
 
 		heif_image * hImg = nullptr;
 		const heif_chroma chroma = use16 ? heif_chroma_interleaved_RRGGBBAA_LE : heif_chroma_interleaved_RGBA;
 		check(heif_decode_image(handle, &hImg, heif_colorspace_RGB, chroma, decOpts.get()));
 		std::unique_ptr<heif_image, decltype(&heif_image_release)> imgGuard(hImg, heif_image_release);
+		throwIfStopped(stop);
 
 		int stride = 0;
 		const uint8_t * plane = heif_image_get_plane_readonly(hImg, heif_channel_interleaved, &stride);
@@ -259,65 +264,61 @@ public:
 			}
 		}
 
-		if (decodeGainMap)
+		throwIfStopped(stop);
+		const int nAux = heif_image_handle_get_number_of_auxiliary_images(handle, 0);
+		if (nAux > 0)
 		{
-			const int nAux = heif_image_handle_get_number_of_auxiliary_images(handle, 0);
-			if (nAux > 0)
+			std::vector<heif_item_id> ids(static_cast<size_t>(nAux));
+			heif_image_handle_get_list_of_auxiliary_image_IDs(handle, 0, ids.data(), nAux);
+			for (heif_item_id id : ids)
 			{
-				std::vector<heif_item_id> ids(static_cast<size_t>(nAux));
-				heif_image_handle_get_list_of_auxiliary_image_IDs(handle, 0, ids.data(), nAux);
-				for (heif_item_id id : ids)
+				heif_image_handle * auxH = nullptr;
+				if (heif_image_handle_get_auxiliary_image_handle(handle, id, &auxH).code == heif_error_Ok && auxH)
 				{
-					heif_image_handle * auxH = nullptr;
-					if (heif_image_handle_get_auxiliary_image_handle(handle, id, &auxH).code == heif_error_Ok && auxH)
+					const char * auxType = nullptr;
+					bool isGm = false;
+					if (heif_image_handle_get_auxiliary_type(auxH, &auxType).code == heif_error_Ok && auxType)
 					{
-						const char * auxType = nullptr;
-						bool isGm = false;
-						if (heif_image_handle_get_auxiliary_type(auxH, &auxType).code == heif_error_Ok && auxType)
-						{
-							isGm = (std::strstr(auxType, "hdrgainmap") != nullptr);
-							heif_image_handle_release_auxiliary_type(auxH, &auxType);
-						}
-						if (isGm)
-						{
-							heif_image * gmHImg = nullptr;
-							if (heif_decode_image(auxH, &gmHImg, heif_colorspace_monochrome, heif_chroma_monochrome,
-							                      decOpts.get())
-							            .code == heif_error_Ok &&
-							    gmHImg)
-							{
-								int gmStride = 0;
-								const uint8_t * gmPlane =
-								    heif_image_get_plane_readonly(gmHImg, heif_channel_Y, &gmStride);
-								const int gw = heif_image_get_width(gmHImg, heif_channel_Y);
-								const int gh = heif_image_get_height(gmHImg, heif_channel_Y);
-								// A gain map without transformations of its own is stored like the image.
-								const auto gmGeometry = readTransformations(
-								    ctx.get(), heif_image_handle_get_item_id(auxH), gw, gh, doc.ignored);
-								if (gmGeometry && !presentsAlike(*gmGeometry, gw, gh, doc.geometry, w, h))
-								{
-									doc.ignored.push_back(
-									    "gain map stored in another orientation or crop than the image");
-								}
-								else if (gmPlane && gw > 0 && gh > 0)
-								{
-									GainMapData gm;
-									gm.params.gainMapMax = {2.0f, 2.0f, 2.0f};
-									gm.params.hdrCapacityMax = 2.0f;
-									doc.guesses.push_back("Apple gain map parameters (assumed headroom of 2 stops)");
-									gm.image.allocate(gw, gh, PixelFormat::Gray8, false);
-									for (int y = 0; y < gh; ++y)
-									{
-										std::memcpy(gm.image.scanLine(y), gmPlane + static_cast<size_t>(y) * gmStride,
-										            static_cast<size_t>(gw));
-									}
-									doc.gainMap = std::move(gm);
-								}
-								heif_image_release(gmHImg);
-							}
-						}
-						heif_image_handle_release(auxH);
+						isGm = (std::strstr(auxType, "hdrgainmap") != nullptr);
+						heif_image_handle_release_auxiliary_type(auxH, &auxType);
 					}
+					if (isGm)
+					{
+						heif_image * gmHImg = nullptr;
+						if (heif_decode_image(auxH, &gmHImg, heif_colorspace_monochrome, heif_chroma_monochrome,
+						                      decOpts.get())
+						            .code == heif_error_Ok &&
+						    gmHImg)
+						{
+							int gmStride = 0;
+							const uint8_t * gmPlane = heif_image_get_plane_readonly(gmHImg, heif_channel_Y, &gmStride);
+							const int gw = heif_image_get_width(gmHImg, heif_channel_Y);
+							const int gh = heif_image_get_height(gmHImg, heif_channel_Y);
+							// A gain map without transformations of its own is stored like the image.
+							const auto gmGeometry = readTransformations(ctx.get(), heif_image_handle_get_item_id(auxH),
+							                                            gw, gh, doc.ignored);
+							if (gmGeometry && !presentsAlike(*gmGeometry, gw, gh, doc.geometry, w, h))
+							{
+								doc.ignored.push_back("gain map stored in another orientation or crop than the image");
+							}
+							else if (gmPlane && gw > 0 && gh > 0)
+							{
+								GainMapData gm;
+								gm.params.gainMapMax = {2.0f, 2.0f, 2.0f};
+								gm.params.hdrCapacityMax = 2.0f;
+								doc.guesses.push_back("Apple gain map parameters (assumed headroom of 2 stops)");
+								gm.image.allocate(gw, gh, PixelFormat::Gray8, false);
+								for (int y = 0; y < gh; ++y)
+								{
+									std::memcpy(gm.image.scanLine(y), gmPlane + static_cast<size_t>(y) * gmStride,
+									            static_cast<size_t>(gw));
+								}
+								doc.gainMap = std::move(gm);
+							}
+							heif_image_release(gmHImg);
+						}
+					}
+					heif_image_handle_release(auxH);
 				}
 			}
 		}

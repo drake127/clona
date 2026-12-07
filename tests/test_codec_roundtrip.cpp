@@ -215,7 +215,7 @@ private slots:
 		ImageDocument emptyDoc;
 		const QString outPath = m_tmpDir.filePath(QStringLiteral("empty.jpg"));
 		QVERIFY_THROWS_EXCEPTION(EncoderError,
-		                         ImageCodec::encode(fsPath(outPath), emptyDoc, ExportFormat::Jpeg, ExportSettings{}));
+		                         encodeNow(fsPath(outPath), emptyDoc, ExportFormat::Jpeg, ExportSettings{}));
 	}
 
 	void testMissingFileReportsTheFileError()
@@ -223,7 +223,7 @@ private slots:
 		const std::filesystem::path path = fsPath(m_tmpDir.filePath(QStringLiteral("missing.png")));
 		try
 		{
-			(void)ImageCodec::decode(path);
+			(void)decodeNow(path);
 			QFAIL("decode() succeeded on a missing file");
 		}
 		catch (const FileError & e)
@@ -465,11 +465,25 @@ private slots:
 		QVERIFY2(probe.has_value(), probe.has_value() ? "" : probe.error().c_str());
 		QVERIFY(probe->gainMap.has_value());
 
-		const auto dec = decodeFile(fsPath(path), 0, true);
+		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QVERIFY(dec->gainMap.has_value());
 		QCOMPARE(estimatePrimaries(dec->color), ColorPrimaries::DisplayP3);
 		renderAndCheckRed(m_renderer, *dec, /*expectDisplayP3=*/true, /*applyGainMap=*/true);
+	}
+
+	/// A preview carries its gain map, reduced to the size of the preview.
+	void testPreviewScalesGainMap()
+	{
+		const QString path = m_tmpDir.filePath(QStringLiteral("uhdr_preview.jpg"));
+		const auto enc = encodeFile(fsPath(path), makeUltraHdrRedDoc(), ExportFormat::Jpeg, ExportSettings{});
+		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
+
+		const auto dec = decodeFile(fsPath(path), 10);
+		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
+		QVERIFY(dec->gainMap.has_value());
+		QCOMPARE(std::max(dec->primary.width, dec->primary.height), 10);
+		QVERIFY(std::max(dec->gainMap->image.width, dec->gainMap->image.height) <= 10);
 	}
 
 	/// A gain map that libjpeg cannot decode leaves the image and is recorded as ignored.
@@ -495,7 +509,7 @@ private slots:
 		QCOMPARE(f.write(bytes), bytes.size());
 		f.close();
 
-		const auto dec = decodeFile(fsPath(path), 0, true);
+		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QVERIFY(!dec->gainMap.has_value());
 		QVERIFY(std::ranges::any_of(dec->ignored, [](const std::string & feature)
@@ -671,7 +685,7 @@ private slots:
 		QVERIFY2(probe.has_value(), probe.has_value() ? "" : probe.error().c_str());
 		QVERIFY(probe->gainMap.has_value());
 
-		const auto dec = decodeFile(fsPath(path), 0, true);
+		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QVERIFY(dec->gainMap.has_value());
 		QCOMPARE(estimatePrimaries(dec->color), ColorPrimaries::DisplayP3);
@@ -718,7 +732,7 @@ private slots:
 		QVERIFY2(probe.has_value(), probe.has_value() ? "" : probe.error().c_str());
 		QVERIFY(probe->gainMap.has_value());
 
-		const auto dec = decodeFile(fsPath(path), 0, true);
+		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QVERIFY(dec->gainMap.has_value());
 		QCOMPARE(estimatePrimaries(dec->color), ColorPrimaries::DisplayP3);

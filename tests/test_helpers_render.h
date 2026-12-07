@@ -18,7 +18,7 @@ struct ScopedGpuTex
 	~ScopedGpuTex() { r.destroyTexture(tex); }
 };
 
-/// The tile of @p texture with @p color, described as ImageLoader::loadForGpu() and PhotoItem do it.
+/// The tile of @p texture with @p color, described as ImageCache and PhotoItem do it.
 inline render::TileDraw tileWithColor(const render::GpuTexture & texture, const core::ColorInfo & color)
 {
 	render::TileDraw tile{};

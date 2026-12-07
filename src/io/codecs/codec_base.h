@@ -8,8 +8,10 @@
 #include <charconv>
 #include <concepts>
 #include <cstdint>
+#include <exception>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -42,6 +44,17 @@ template <typename T> [[nodiscard]] std::optional<T> parseNumber(std::string_vie
 	return value;
 }
 
+/// Thrown when an operation stops because its task was cancelled; its callback does not run, so nobody sees it.
+class Stopped : public std::exception
+{
+};
+
+inline void throwIfStopped(const std::stop_token & stop)
+{
+	if (stop.stop_requested())
+		throw Stopped();
+}
+
 /// Prepared EXIF/IPTC/XMP metadata ready for embedding into any output format.
 struct PreparedMetadata
 {
@@ -67,8 +80,9 @@ public:
 	[[nodiscard]] virtual ImageProbeInfo probe(std::span<const uint8_t> bytes,
 	                                           const std::filesystem::path & path) const = 0;
 
+	/// Decodes the image and its gain map, if it has one. Throws Stopped once @p stop is requested.
 	[[nodiscard]] virtual core::ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & path,
-	                                                 int maxDimension, bool decodeGainMap) const = 0;
+	                                                 int maxDimension, std::stop_token stop) const = 0;
 
 	virtual void encode(const std::filesystem::path & /*dstPath*/, const core::ImageDocument & /*doc*/,
 	                    const ExportSettings & /*settings*/, const PreparedMetadata & /*meta*/) const

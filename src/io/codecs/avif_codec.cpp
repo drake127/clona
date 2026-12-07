@@ -202,23 +202,24 @@ public:
 	}
 
 	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/, int maxDimension,
-	                     bool decodeGainMap) const override
+	                     std::stop_token stop) const override
 	{
 		std::unique_ptr<avifDecoder, decltype(&avifDecoderDestroy)> dec(avifDecoderCreate(), avifDecoderDestroy);
 		if (!dec)
 			throw std::bad_alloc();
 
 		dec->maxThreads = 4;
-		dec->imageContentToDecode = decodeGainMap ? (AVIF_IMAGE_CONTENT_COLOR_AND_ALPHA | AVIF_IMAGE_CONTENT_GAIN_MAP)
-		                                          : AVIF_IMAGE_CONTENT_COLOR_AND_ALPHA;
+		dec->imageContentToDecode = AVIF_IMAGE_CONTENT_COLOR_AND_ALPHA | AVIF_IMAGE_CONTENT_GAIN_MAP;
 
 		avifResult res = avifDecoderSetIOMemory(dec.get(), bytes.data(), bytes.size());
 		if (res == AVIF_RESULT_OK)
 			res = avifDecoderParse(dec.get());
+		throwIfStopped(stop);
 		if (res == AVIF_RESULT_OK)
 			res = avifDecoderNextImage(dec.get());
 		if (res != AVIF_RESULT_OK)
 			throw decoderError(*dec, res);
+		throwIfStopped(stop);
 
 		ImageDocument doc;
 		doc.primary = avifImageToBuffer(dec->image, false);
@@ -242,7 +243,7 @@ public:
 			recordUnknownHdrPeak(doc);
 		}
 
-		if (decodeGainMap && dec->image->gainMap && dec->image->gainMap->image)
+		if (dec->image->gainMap && dec->image->gainMap->image)
 		{
 			GainMapParams params = fromAvifGainMap(*dec->image->gainMap);
 			ImageBuffer gmImg = avifImageToBuffer(dec->image->gainMap->image, !params.isMultichannel);

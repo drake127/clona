@@ -31,19 +31,6 @@ struct DecodedImage
 	core::ImageGeometry geometry; ///< How @c image (and the gain map) is cropped and oriented for display.
 };
 
-/// Stateless, thread-safe image decoder using Clona's native ImageCodec pipeline.
-class ImageLoader
-{
-public:
-	ImageLoader() = default;
-
-	/// Decodes @p path (respecting EXIF orientation) into a GPU-uploadable ImageBuffer + raw ICC profile.
-	/// When @p maxDimension > 0, requests fast codec-level downscaling for Browse previews.
-	/// When @p maxDimension == 0, also decodes any embedded Gain Map alongside the primary image.
-	/// Throws the errors of ImageCodec::decode().
-	[[nodiscard]] static DecodedImage loadForGpu(const QString & path, int maxDimension = 0);
-};
-
 /// Asynchronous multithreaded image decode queue with a bounded LRU RAM cache and priority scheduling.
 /// Guarantees the GUI thread never blocks on disk I/O or image decoding.
 class ImageCache

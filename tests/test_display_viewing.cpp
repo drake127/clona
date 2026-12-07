@@ -643,6 +643,39 @@ private slots:
 		QVERIFY(docRes->ignored.empty());
 	}
 
+	/// An interlaced PNG stores its rows in seven passes, which decoding reads one row at a time.
+	void testInterlacedPng()
+	{
+		const ImageBuffer stored = makeQuadrantRgba8(32, 16);
+		const QString path = m_tmpDir.filePath(QStringLiteral("interlaced.png"));
+		FILE * fp = std::fopen(path.toStdString().c_str(), "wb");
+		QVERIFY(fp != nullptr);
+		png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+		png_infop info = png_create_info_struct(png);
+		png_init_io(png, fp);
+		png_set_IHDR(png, info, static_cast<png_uint_32>(stored.width), static_cast<png_uint_32>(stored.height), 8,
+		             PNG_COLOR_TYPE_RGBA, PNG_INTERLACE_ADAM7, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
+		png_write_info(png, info);
+		std::vector<png_bytep> rows(static_cast<size_t>(stored.height));
+		for (int y = 0; y < stored.height; ++y)
+			rows[static_cast<size_t>(y)] = const_cast<png_bytep>(stored.constScanLine(y));
+		png_write_image(png, rows.data());
+		png_write_end(png, info);
+		png_destroy_write_struct(&png, &info);
+		std::fclose(fp);
+
+		const auto docRes = decodeFile(fsPath(path));
+		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
+		QCOMPARE(docRes->primary.width, stored.width);
+		QCOMPARE(docRes->primary.height, stored.height);
+		for (int y = 0; y < stored.height; ++y)
+		{
+			QVERIFY2(std::memcmp(docRes->primary.constScanLine(y), stored.constScanLine(y),
+			                     static_cast<size_t>(stored.width) * 4) == 0,
+			         qPrintable(QStringLiteral("row %1 differs").arg(y)));
+		}
+	}
+
 	void testUnappliedPngColorReported_data()
 	{
 		QTest::addColumn<int>("gamma"); // gAMA ×100000, 0 for none
@@ -742,7 +775,7 @@ private slots:
 		f.close();
 
 		QCOMPARE(thrownDecoderError([&] { (void)ImageCodec::probe(fsPath(path)); }), error);
-		QCOMPARE(thrownDecoderError([&] { (void)ImageCodec::decode(fsPath(path)); }), error);
+		QCOMPARE(thrownDecoderError([&] { (void)decodeNow(fsPath(path)); }), error);
 	}
 };
 

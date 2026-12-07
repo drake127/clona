@@ -621,7 +621,7 @@ private slots:
 		QVERIFY(std::abs(probeRes->gainMap->gainMapMax[0] - 2.0f) < 0.01f);
 
 		// 2. Full decode with decodeGainMap = true.
-		const auto docRes = decodeFile(fsPath(filePath), 0, true);
+		const auto docRes = decodeFile(fsPath(filePath));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		const ImageDocument & doc = *docRes;
 		QVERIFY2(doc.gainMap.has_value(), "ImageCodec::decode failed to decode Gain Map");

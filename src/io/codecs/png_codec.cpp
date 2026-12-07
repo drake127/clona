@@ -63,8 +63,9 @@ void pngErrorExit(png_structp png, png_const_charp message)
 // setjmp() itself and has only trivially destructible locals; the caller owns the png/info structs and all buffers
 // and releases them on every path (including exceptions).
 
-/// Reads the header and configures RGBA8/RGBA16 output transforms. Returns false on libpng error.
-bool pngReadHeader(png_structp png, png_infop info, PngMemReader & reader, bool & hasAlpha) noexcept
+/// Reads the header and configures RGBA8/RGBA16 output transforms, and the number of passes over the rows that
+/// reading the image takes. Returns false on libpng error.
+bool pngReadHeader(png_structp png, png_infop info, PngMemReader & reader, bool & hasAlpha, int & passes) noexcept
 {
 	if (setjmp(png_jmpbuf(png)))
 		return false;
@@ -90,6 +91,7 @@ bool pngReadHeader(png_structp png, png_infop info, PngMemReader & reader, bool 
 	}
 	if (bitDepth == 16)
 		png_set_swap(png);
+	passes = png_set_interlace_handling(png);
 
 	png_read_update_info(png, info);
 	return true;
@@ -165,12 +167,22 @@ void reportUnappliedColorChunks(png_structp png, png_infop info, std::vector<std
 	}
 }
 
-/// Decodes all rows into caller-owned row pointers. Returns false on libpng error.
-bool pngReadPixels(png_structp png, png_bytepp rows) noexcept
+/// Decodes all rows into caller-owned row pointers, as png_read_image() does, or those before @p stop is requested.
+/// Returns false on libpng error.
+bool pngReadPixels(png_structp png, png_bytepp rows, png_uint_32 height, int passes,
+                   const std::stop_token & stop) noexcept
 {
 	if (setjmp(png_jmpbuf(png)))
 		return false;
-	png_read_image(png, rows);
+	for (int pass = 0; pass < passes; ++pass)
+	{
+		for (png_uint_32 y = 0; y < height; ++y)
+		{
+			if (stop.stop_requested())
+				return true;
+			png_read_row(png, rows[y], nullptr);
+		}
+	}
 	return true;
 }
 
@@ -277,7 +289,7 @@ public:
 	}
 
 	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/, int maxDimension,
-	                     bool /*decodeGainMap*/) const override
+	                     std::stop_token stop) const override
 	{
 		PngErrorText error;
 		png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, &error, pngErrorExit, nullptr);
@@ -288,7 +300,8 @@ public:
 
 		PngMemReader reader{bytes, 0};
 		bool hasAlpha = false;
-		if (!pngReadHeader(png, info, reader, hasAlpha))
+		int passes = 1;
+		if (!pngReadHeader(png, info, reader, hasAlpha, passes))
 			throw PngError(error.text.data());
 
 		const int w = static_cast<int>(png_get_image_width(png, info));
@@ -301,8 +314,9 @@ public:
 		std::vector<png_bytep> rows(static_cast<size_t>(h));
 		for (int y = 0; y < h; ++y)
 			rows[y] = doc.primary.scanLine(y);
-		if (!pngReadPixels(png, rows.data()))
+		if (!pngReadPixels(png, rows.data(), static_cast<png_uint_32>(h), passes, stop))
 			throw PngError(error.text.data());
+		throwIfStopped(stop);
 		// The pixels are complete, so damage after them costs only the chunks there.
 		if (!pngReadEnd(png, info))
 			doc.ignored.push_back("damaged data after the image");

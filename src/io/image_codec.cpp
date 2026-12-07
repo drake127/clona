@@ -117,32 +117,23 @@ bool isSvgPath(const std::filesystem::path & path)
 	return ext == "svg" || ext == "svgz";
 }
 
-} // namespace
-
-ImageProbeInfo ImageCodec::probe(const std::filesystem::path & path)
+ImageDocument decodeFile(const std::filesystem::path & path, int maxDimension, std::stop_token stop)
 {
 	if (isSvgPath(path))
-		return codecs::svgCodec().probe({}, path);
+		return codecs::svgCodec().decode({}, path, maxDimension, stop);
 	const std::vector<uint8_t> bytes = FormatCodec::readWholeFile(path);
+	codecs::throwIfStopped(stop);
 	const FormatCodec * codec = codecForBytes(bytes, path);
 	if (!codec)
 		throw DecoderError("Unknown image format.");
-	return codec->probe(bytes, path);
+	ImageDocument doc = codec->decode(bytes, path, maxDimension, stop);
+	if (maxDimension > 0 && doc.gainMap)
+		doc.gainMap->image = doc.gainMap->image.downscaleToMaxDim(maxDimension);
+	return doc;
 }
 
-ImageDocument ImageCodec::decode(const std::filesystem::path & path, int maxDimension, bool decodeGainMap)
-{
-	if (isSvgPath(path))
-		return codecs::svgCodec().decode({}, path, maxDimension, false);
-	const std::vector<uint8_t> bytes = FormatCodec::readWholeFile(path);
-	const FormatCodec * codec = codecForBytes(bytes, path);
-	if (!codec)
-		throw DecoderError("Unknown image format.");
-	return codec->decode(bytes, path, maxDimension, decodeGainMap);
-}
-
-void ImageCodec::encode(const std::filesystem::path & dstPath, const ImageDocument & doc, ExportFormat format,
-                        const ExportSettings & settings, const EncodeMetadataOptions & metaOpts)
+void encodeFile(const std::filesystem::path & dstPath, const ImageDocument & doc, ExportFormat format,
+                const ExportSettings & settings, const EncodeMetadataOptions & metaOpts)
 {
 	if (doc.primary.isEmpty())
 		throw EncoderError("Cannot encode an empty image.");
@@ -160,7 +151,7 @@ void ImageCodec::encode(const std::filesystem::path & dstPath, const ImageDocume
 			cropped.gainMap->image = doc.gainMap->image.copyRect(*gainGeometry.crop);
 		}
 		cropped.geometry.crop.reset();
-		encode(dstPath, cropped, format, settings, metaOpts);
+		encodeFile(dstPath, cropped, format, settings, metaOpts);
 		return;
 	}
 	const FormatCodec * codec = codecForExportFormat(format);
@@ -171,6 +162,36 @@ void ImageCodec::encode(const std::filesystem::path & dstPath, const ImageDocume
 	const codecs::PreparedMetadata meta = FormatCodec::prepareMetadata(metaOpts, doc.primary.width, doc.primary.height,
 	                                                                   doc.geometry.orientation, stripGContainer);
 	codec->encode(dstPath, doc, settings, meta);
+}
+
+} // namespace
+
+ImageProbeInfo ImageCodec::probe(const std::filesystem::path & path)
+{
+	if (isSvgPath(path))
+		return codecs::svgCodec().probe({}, path);
+	const std::vector<uint8_t> bytes = FormatCodec::readWholeFile(path);
+	const FormatCodec * codec = codecForBytes(bytes, path);
+	if (!codec)
+		throw DecoderError("Unknown image format.");
+	return codec->probe(bytes, path);
+}
+
+Task ImageCodec::decode(ThreadPool & pool, std::filesystem::path path, int maxDimension, DecodeCallback onDone,
+                        int priority)
+{
+	return pool.run([path = std::move(path), maxDimension](std::stop_token stop)
+	                { return decodeFile(path, maxDimension, std::move(stop)); }, std::move(onDone), priority);
+}
+
+Task ImageCodec::encode(ThreadPool & pool, std::filesystem::path dstPath, std::shared_ptr<const ImageDocument> doc,
+                        ExportFormat format, ExportSettings settings, EncodeMetadataOptions metaOpts,
+                        EncodeCallback onDone, int priority)
+{
+	return pool.run([dstPath = std::move(dstPath), doc = std::move(doc), format, settings = std::move(settings),
+	                 metaOpts = std::move(metaOpts)](std::stop_token)
+	                { encodeFile(dstPath, *doc, format, settings, metaOpts); },
+	                std::move(onDone), priority);
 }
 
 bool ImageCodec::formatPreservesGainMap(ExportFormat format) noexcept

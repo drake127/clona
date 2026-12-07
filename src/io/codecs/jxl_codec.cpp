@@ -137,7 +137,10 @@ std::optional<ParametricColor> parametricColor(const JxlColorEncoding & enc)
 	return color;
 }
 
-ImageDocument decodeJxlBytes(std::span<const uint8_t> bytes, int maxDimension, bool decodeGainMap, bool asGray = false)
+/// Decodes a JPEG XL image and, if @p decodeGainMap, the gain map in its 'jhgm' box. Stops between the events of
+/// libjxl.
+ImageDocument decodeJxlBytes(std::span<const uint8_t> bytes, int maxDimension, bool decodeGainMap, bool asGray,
+                             const std::stop_token & stop)
 {
 	auto dec = JxlDecoderMake(nullptr);
 	if (!dec)
@@ -180,6 +183,7 @@ ImageDocument decodeJxlBytes(std::span<const uint8_t> bytes, int maxDimension, b
 
 	for (;;)
 	{
+		throwIfStopped(stop);
 		const JxlDecoderStatus status = JxlDecoderProcessInput(dec.get());
 		if (status == JXL_DEC_ERROR)
 			throw JxlError("libjxl decoding error.");
@@ -302,7 +306,8 @@ ImageDocument decodeJxlBytes(std::span<const uint8_t> bytes, int maxDimension, b
 			{
 				try
 				{
-					ImageDocument gmDoc = decodeJxlBytes(parsed->gainMapCodestream, 0, false, !params->isMultichannel);
+					ImageDocument gmDoc =
+					    decodeJxlBytes(parsed->gainMapCodestream, maxDimension, false, !params->isMultichannel, stop);
 					// A gain map without an orientation of its own is stored like the primary image.
 					const Orientation gmOrient = gmDoc.geometry.orientation;
 					if (gmOrient != Orientation::Normal && gmOrient != doc.geometry.orientation)
@@ -440,9 +445,9 @@ public:
 	}
 
 	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/, int maxDimension,
-	                     bool decodeGainMap) const override
+	                     std::stop_token stop) const override
 	{
-		return decodeJxlBytes(bytes, maxDimension, decodeGainMap, false);
+		return decodeJxlBytes(bytes, maxDimension, true, false, stop);
 	}
 
 	void encode(const std::filesystem::path & dstPath, const ImageDocument & doc, const ExportSettings & settings,

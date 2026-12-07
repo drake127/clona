@@ -6,10 +6,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QRunnable>
 #include <QSet>
 #include <QThread>
-#include <QThreadPool>
 
 #include <algorithm>
 #include <list>
@@ -42,18 +40,13 @@ QSet<QString> supportedExtensions()
 	return exts;
 }
 
-} // namespace
-
-// -----------------------------------------------------------------------------
-// ImageLoader — stateless, thread-safe native decode for GPU color pipeline
-// -----------------------------------------------------------------------------
-
-DecodedImage ImageLoader::loadForGpu(const QString & path, int maxDimension)
+/// Prepares the decoded @p doc of @p path for the GPU color pipeline and logs what it ignores or guesses.
+DecodedImage prepareForGpu(const QString & path, int maxDimension, ImageDocument doc)
 {
-	// Always decode embedded Gain Map alongside full-res views so GPU shader can toggle HDR in <1 ms
-	// with zero CPU FP16 reconstruction or re-decoding.
-	const bool wantGainMap = (maxDimension == 0);
-	ImageDocument doc = ImageCodec::decode(QFile::encodeName(path).toStdString(), maxDimension, wantGainMap);
+	// The gain map stays with full-resolution views, where the GPU shader toggles HDR in <1 ms without decoding
+	// again; previews show the SDR rendition.
+	if (maxDimension > 0)
+		doc.gainMap.reset();
 	for (const std::string & feature : doc.ignored)
 	{
 		std::println(stderr, "clona: {}: ignoring {}", path.toStdString(), feature);
@@ -74,8 +67,10 @@ DecodedImage ImageLoader::loadForGpu(const QString & path, int maxDimension)
 	                    std::move(csName),      gainMapPrimaries,       doc.geometry};
 }
 
+} // namespace
+
 // -----------------------------------------------------------------------------
-// ImageCache — async QThreadPool decoder + bounded LRU RAM cache
+// ImageCache — async decoder + bounded LRU RAM cache
 // -----------------------------------------------------------------------------
 
 struct ImageCache::Impl
@@ -99,10 +94,53 @@ struct ImageCache::Impl
 		size_t bytes = 0;
 	};
 
-	explicit Impl(size_t maxBytes) : maxMemoryBytes(maxBytes)
+	struct InFlight
 	{
-		const int maxWorkers = std::clamp(QThread::idealThreadCount() / 2, 2, 6);
-		pool.setMaxThreadCount(maxWorkers);
+		std::vector<Callback> callbacks;
+		Task task;
+	};
+
+	explicit Impl(size_t maxBytes)
+	    : maxMemoryBytes(maxBytes), pool(static_cast<unsigned>(std::clamp(QThread::idealThreadCount() / 2, 2, 6)))
+	{
+	}
+
+	/// Caches the result of decoding @p key and passes it to the callbacks waiting for it. Runs on a worker.
+	void finish(const CacheKey & key, Result<ImageDocument> decoded)
+	{
+		// Decoding allocates buffers sized by untrusted input; an OOM fails this image only.
+		std::expected<DecodedImage, std::string> result = std::unexpected(std::string{});
+		try
+		{
+			if (!decoded)
+				std::rethrow_exception(decoded.error());
+			result = prepareForGpu(key.path, key.maxDim, std::move(*decoded));
+		}
+		catch (const ClonaError & e)
+		{
+			result = std::unexpected(std::string(e.what()));
+		}
+		catch (const std::bad_alloc &)
+		{
+			result = std::unexpected(std::string("Out of memory while decoding."));
+		}
+		std::vector<Callback> callbacks;
+		{
+			std::scoped_lock lock(mutex);
+			if (result)
+			{
+				insertLocked(key, *result);
+			}
+			if (auto it = inFlight.find(key); it != inFlight.end())
+			{
+				callbacks = std::move(it->second.callbacks);
+				inFlight.erase(it); // Destroys the task of this callback, which it may.
+			}
+		}
+		for (const Callback & cb : callbacks)
+		{
+			cb(key.path, key.maxDim, result);
+		}
 	}
 
 	void insertLocked(const CacheKey & key, const DecodedImage & img)
@@ -135,19 +173,14 @@ struct ImageCache::Impl
 	std::mutex mutex;
 	std::list<CacheEntry> lru;
 	std::unordered_map<CacheKey, std::list<CacheEntry>::iterator, CacheKeyHash> index;
-	std::unordered_map<CacheKey, std::vector<Callback>, CacheKeyHash> inFlight;
-	QThreadPool pool;
+	/// Its tasks must not be destroyed under @c mutex, which their callbacks take.
+	std::unordered_map<CacheKey, InFlight, CacheKeyHash> inFlight;
+	ThreadPool pool; ///< Last, so that its workers stop before the cache they fill goes away.
 };
 
 ImageCache::ImageCache(size_t maxMemoryBytes) : m_impl(std::make_unique<Impl>(maxMemoryBytes)) {}
 
-ImageCache::~ImageCache()
-{
-	if (!m_impl)
-		return;
-	m_impl->pool.clear();
-	m_impl->pool.waitForDone();
-}
+ImageCache::~ImageCache() = default;
 
 std::optional<DecodedImage> ImageCache::get(const QString & path, int maxDimension)
 {
@@ -174,61 +207,25 @@ void ImageCache::requestAsync(const QString & path, int maxDimension, int priori
 		else if (auto it = m_impl->inFlight.find(key); it != m_impl->inFlight.end())
 		{
 			if (onReady)
-				it->second.push_back(std::move(onReady));
+				it->second.callbacks.push_back(std::move(onReady));
 			return;
 		}
 		else
 		{
-			auto & cbs = m_impl->inFlight[key];
+			// Started under the lock, so that the decoding cannot finish before its task is stored.
+			Impl::InFlight & entry = m_impl->inFlight[key];
 			if (onReady)
-				cbs.push_back(std::move(onReady));
+				entry.callbacks.push_back(std::move(onReady));
+			Impl * impl = m_impl.get();
+			entry.task = ImageCodec::decode(
+			    m_impl->pool, QFile::encodeName(path).toStdString(), maxDimension,
+			    [impl, key](Result<ImageDocument> decoded) { impl->finish(key, std::move(decoded)); }, priority);
+			return;
 		}
 	}
 
-	if (immediateHit)
-	{
-		if (onReady)
-			onReady(path, maxDimension, std::move(*immediateHit));
-		return;
-	}
-
-	Impl * impl = m_impl.get();
-	auto * task = QRunnable::create(
-	    [impl, key]
-	    {
-		    // Decoding allocates buffers sized by untrusted input; an OOM fails this image only.
-		    std::expected<DecodedImage, std::string> result = std::unexpected(std::string{});
-		    try
-		    {
-			    result = ImageLoader::loadForGpu(key.path, key.maxDim);
-		    }
-		    catch (const ClonaError & e)
-		    {
-			    result = std::unexpected(std::string(e.what()));
-		    }
-		    catch (const std::bad_alloc &)
-		    {
-			    result = std::unexpected(std::string("Out of memory while decoding."));
-		    }
-		    std::vector<Callback> callbacks;
-		    {
-			    std::scoped_lock lock(impl->mutex);
-			    if (result)
-			    {
-				    impl->insertLocked(key, *result);
-			    }
-			    if (auto it = impl->inFlight.find(key); it != impl->inFlight.end())
-			    {
-				    callbacks = std::move(it->second);
-				    impl->inFlight.erase(it);
-			    }
-		    }
-		    for (const Callback & cb : callbacks)
-		    {
-			    cb(key.path, key.maxDim, result);
-		    }
-	    });
-	m_impl->pool.start(task, priority);
+	if (onReady)
+		onReady(path, maxDimension, std::move(*immediateHit));
 }
 
 void ImageCache::invalidate(const QString & path)
