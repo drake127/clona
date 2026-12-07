@@ -48,26 +48,25 @@ if(NOT HAVE_PLACEBO_LCMS)
     message(FATAL_ERROR "libplacebo must be built with lcms2 support (PL_HAVE_LCMS)")
 endif()
 
-# Generate C client bindings for Wayland's staging color-management-v1 protocol.
+# Generate C client bindings for the Wayland protocols the app uses: color-management-v1 to describe its frames
+# and linux-dmabuf-v1 for the GPU the compositor composes on.
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 pkg_get_variable(WL_PROTOCOLS_DIR wayland-protocols pkgdatadir)
-set(CM_XML "${WL_PROTOCOLS_DIR}/staging/color-management/color-management-v1.xml")
-if(NOT EXISTS "${CM_XML}")
-    message(FATAL_ERROR "Wayland color-management-v1 protocol XML not found at: ${CM_XML}")
-endif()
-set(CM_HDR "${CMAKE_CURRENT_BINARY_DIR}/color-management-v1-client-protocol.h")
-set(CM_SRC "${CMAKE_CURRENT_BINARY_DIR}/color-management-v1-protocol.c")
-
-add_custom_command(
-    OUTPUT "${CM_HDR}"
-    COMMAND "${WAYLAND_SCANNER}" client-header "${CM_XML}" "${CM_HDR}"
-    DEPENDS "${CM_XML}"
-)
-add_custom_command(
-    OUTPUT "${CM_SRC}"
-    COMMAND "${WAYLAND_SCANNER}" private-code "${CM_XML}" "${CM_SRC}"
-    DEPENDS "${CM_XML}"
-)
+set(WL_PROTOCOL_SOURCES)
+foreach(protocol staging/color-management/color-management-v1 stable/linux-dmabuf/linux-dmabuf-v1)
+    get_filename_component(name "${protocol}" NAME)
+    set(xml "${WL_PROTOCOLS_DIR}/${protocol}.xml")
+    if(NOT EXISTS "${xml}")
+        message(FATAL_ERROR "Wayland ${name} protocol XML not found at: ${xml}")
+    endif()
+    set(header "${CMAKE_CURRENT_BINARY_DIR}/${name}-client-protocol.h")
+    set(code "${CMAKE_CURRENT_BINARY_DIR}/${name}-protocol.c")
+    add_custom_command(OUTPUT "${header}" COMMAND "${WAYLAND_SCANNER}" client-header "${xml}" "${header}"
+                       DEPENDS "${xml}")
+    add_custom_command(OUTPUT "${code}" COMMAND "${WAYLAND_SCANNER}" private-code "${xml}" "${code}"
+                       DEPENDS "${xml}")
+    list(APPEND WL_PROTOCOL_SOURCES "${header}" "${code}")
+endforeach()
 
 # The image model shared by the codecs and the renderer: images, their color and geometry.
 add_library(clona_core STATIC
@@ -162,8 +161,7 @@ add_executable(clona
     src/app/view_layout.h
     src/app/wayland_surface.cpp
     src/app/wayland_surface.h
-    "${CM_HDR}"
-    "${CM_SRC}"
+    ${WL_PROTOCOL_SOURCES}
 )
 target_include_directories(clona PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 

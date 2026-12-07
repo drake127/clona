@@ -2,8 +2,10 @@
 
 #include <vulkan/vulkan.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <format>
 #include <print>
 #include <string>
@@ -49,6 +51,45 @@ std::string describe_device(VkPhysicalDevice phys_device)
 	                   type);
 }
 
+/// The physical device with the DRM node @p node, or VK_NULL_HANDLE.
+VkPhysicalDevice find_drm_device(VkInstance instance, const drm_device & node)
+{
+	uint32_t count = 0;
+	if (vkEnumeratePhysicalDevices(instance, &count, nullptr) != VK_SUCCESS)
+		return VK_NULL_HANDLE;
+	std::vector<VkPhysicalDevice> devices(count);
+	if (vkEnumeratePhysicalDevices(instance, &count, devices.data()) != VK_SUCCESS)
+		return VK_NULL_HANDLE;
+	for (VkPhysicalDevice phys_device : devices)
+	{
+		uint32_t ext_count = 0;
+		if (vkEnumerateDeviceExtensionProperties(phys_device, nullptr, &ext_count, nullptr) != VK_SUCCESS)
+			continue;
+		std::vector<VkExtensionProperties> exts(ext_count);
+		if (vkEnumerateDeviceExtensionProperties(phys_device, nullptr, &ext_count, exts.data()) != VK_SUCCESS)
+			continue;
+		// Only devices with the extension may be asked for their DRM properties.
+		if (std::ranges::none_of(
+		        exts, [](const VkExtensionProperties & e)
+		        { return std::strcmp(e.extensionName, VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME) == 0; }))
+		{
+			continue;
+		}
+		VkPhysicalDeviceDrmPropertiesEXT drm{};
+		drm.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT;
+		VkPhysicalDeviceProperties2 props{};
+		props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+		props.pNext = &drm;
+		vkGetPhysicalDeviceProperties2(phys_device, &props);
+		if ((drm.hasRender && drm.renderMajor == node.major && drm.renderMinor == node.minor) ||
+		    (drm.hasPrimary && drm.primaryMajor == node.major && drm.primaryMinor == node.minor))
+		{
+			return phys_device;
+		}
+	}
+	return VK_NULL_HANDLE;
+}
+
 /// $XDG_CACHE_HOME/clona/placebo.cache, by default in ~/.cache; empty when there is no home either.
 std::filesystem::path cache_file()
 {
@@ -62,7 +103,8 @@ std::filesystem::path cache_file()
 
 } // namespace
 
-device::device(std::span<const char * const> surface_extensions) : impl_(std::make_shared<impl>())
+device::device(std::span<const char * const> surface_extensions, const std::optional<drm_device> & primary)
+    : impl_(std::make_shared<impl>())
 {
 	pl_log_params log_params = pl_log_default_params;
 	log_params.log_cb = pl_log_color;
@@ -95,6 +137,13 @@ device::device(std::span<const char * const> surface_extensions) : impl_(std::ma
 	vk_params.instance = impl_->inst->instance;
 	vk_params.get_proc_addr = impl_->inst->get_proc_addr;
 	vk_params.allow_software = true;
+	if (primary)
+	{
+		vk_params.device = find_drm_device(impl_->inst->instance, *primary);
+		if (!vk_params.device)
+			std::println(stderr, "clona: no Vulkan device has the DRM node {}:{} of the compositor", primary->major,
+			             primary->minor);
+	}
 	impl_->vk.reset(pl_vulkan_create(impl_->log.get(), &vk_params));
 	if (!impl_->vk)
 		throw render_error("Failed to create a Vulkan device.");

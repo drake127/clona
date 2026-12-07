@@ -65,9 +65,14 @@ Canvas::Canvas(QWindow * parent)
 	connect(&m_reloadTimer, &QTimer::timeout, this, &Canvas::reloadChangedFiles);
 	// Emitted on a worker, so the connection is queued.
 	connect(&m_cache, &ImageCache::decoded, this, &Canvas::onImageDecoded);
-	// Initializing Vulkan and loading the shader cache take a while; the device needs no window.
+}
+
+void Canvas::startCreatingDevice(const std::optional<render::drm_device> & primary)
+{
+	// Initializing Vulkan and loading the shader cache take a while.
 	m_creatingDevice = m_pool.run(
-	    [](std::stop_token) { return std::make_shared<render::device>(WaylandSurface::vulkanExtensions()); },
+	    [primary](std::stop_token)
+	    { return std::make_shared<render::device>(WaylandSurface::vulkanExtensions(), primary); },
 	    [this](result<std::shared_ptr<render::device>> created)
 	    { QMetaObject::invokeMethod(this, [this, created] { onDeviceCreated(created); }, Qt::QueuedConnection); }, 30);
 }
@@ -375,40 +380,50 @@ bool Canvas::ensureRendererReady()
 {
 	if (m_presenter)
 		return true;
-	// Before the device exists, onDeviceCreated() renders when it does.
-	if (m_rendererFailed || !m_device || !isExposed())
+	if (m_rendererFailed || !isExposed())
 		return false;
 
-	auto * pni = QGuiApplication::platformNativeInterface();
-	if (!pni)
-		return false;
-	auto * wlDisplay = static_cast<wl_display *>(pni->nativeResourceForIntegration("wl_display"));
-	auto * wlSurface = static_cast<wl_surface *>(pni->nativeResourceForWindow("surface", this));
-	if (!wlDisplay || !wlSurface)
-		return false;
-
-	m_surface.emplace(wlDisplay, wlSurface);
-	if (const std::string & missing = m_surface->missingSupport(); !missing.empty())
+	if (!m_surface)
 	{
-		m_surface.reset();
-		m_rendererFailed = true;
-		emit rendererFailed(
-		    QStringLiteral("The compositor's color management (wp_color_management_v1) does not support: %1")
-		        .arg(QString::fromStdString(missing)));
+		auto * pni = QGuiApplication::platformNativeInterface();
+		if (!pni)
+			return false;
+		auto * wlDisplay = static_cast<wl_display *>(pni->nativeResourceForIntegration("wl_display"));
+		auto * wlSurface = static_cast<wl_surface *>(pni->nativeResourceForWindow("surface", this));
+		if (!wlDisplay || !wlSurface)
+			return false;
+
+		m_surface.emplace(wlDisplay, wlSurface);
+		if (const std::string & missing = m_surface->missingSupport(); !missing.empty())
+		{
+			m_surface.reset();
+			m_rendererFailed = true;
+			emit rendererFailed(
+			    QStringLiteral("The compositor's color management (wp_color_management_v1) does not support: %1")
+			        .arg(QString::fromStdString(missing)));
+			return false;
+		}
+		m_surface->setDisplayChangedCallback(
+		    [this]
+		    {
+			    QMetaObject::invokeMethod(
+			        this,
+			        [this]
+			        {
+				        scheduleRender();
+				        emit statusChanged();
+			        },
+			        Qt::QueuedConnection);
+		    });
+	}
+
+	// The device is chosen for the GPU the compositor composes on; onDeviceCreated() renders once it exists.
+	if (!m_device)
+	{
+		if (!m_creatingDevice)
+			startCreatingDevice(m_surface->primaryDevice());
 		return false;
 	}
-	m_surface->setDisplayChangedCallback(
-	    [this]
-	    {
-		    QMetaObject::invokeMethod(
-		        this,
-		        [this]
-		        {
-			        scheduleRender();
-			        emit statusChanged();
-		        },
-		        Qt::QueuedConnection);
-	    });
 
 	try
 	{

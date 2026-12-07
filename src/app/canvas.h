@@ -114,6 +114,7 @@ private:
 		size_t operator()(const QString & s) const noexcept { return qHash(s); }
 	};
 
+	void startCreatingDevice(const std::optional<render::drm_device> & primary);
 	void onDeviceCreated(const core::result<std::shared_ptr<render::device>> & created);
 	bool ensureRendererReady();
 	void releaseRenderer();

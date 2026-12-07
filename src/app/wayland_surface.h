@@ -1,9 +1,11 @@
 #pragma once
 
+#include "device.h"
 #include "surface.h"
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 
@@ -30,6 +32,10 @@ public:
 
 	/// The Vulkan instance extensions create_vk_surface() needs.
 	[[nodiscard]] static std::span<const char * const> vulkanExtensions() noexcept;
+
+	/// The DRM node of the GPU the compositor composes on (the main device of its default dmabuf feedback), if it
+	/// tells.
+	[[nodiscard]] std::optional<render::drm_device> primaryDevice() const noexcept;
 
 	/// The capabilities that describing any output_description needs but the compositor does not advertise
 	/// (comma-separated, empty if all are supported). Nothing is described without them.

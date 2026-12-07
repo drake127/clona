@@ -2,6 +2,7 @@
 #include "wayland_surface.h"
 
 #include "color-management-v1-client-protocol.h"
+#include "linux-dmabuf-v1-client-protocol.h"
 #include <vulkan/vulkan.h>
 #include <wayland-client.h>
 
@@ -11,6 +12,8 @@
 #include <format>
 #include <print>
 #include <string>
+#include <sys/sysmacros.h>
+#include <sys/types.h>
 #include <unistd.h>
 #include <utility>
 
@@ -75,6 +78,8 @@ struct WaylandSurface::Impl
 	render::display_luminance displayLum{};
 	std::function<void()> onDisplayChanged;
 	std::string missingSupport;
+	std::optional<render::drm_device> primaryDevice;
+	UniqueWaylandPtr<zwp_linux_dmabuf_v1, zwp_linux_dmabuf_v1_destroy> dmabuf; ///< Only while binding.
 	wl_display * display = nullptr;
 	wl_surface * surface = nullptr;
 	core::image_size size{1, 1};
@@ -248,6 +253,12 @@ struct WaylandSurface::Impl
 				        wl_registry_bind(reg, name, &wp_color_manager_v1_interface, std::min(ver, 1u))));
 				    wp_color_manager_v1_add_listener(self->manager.get(), &managerListener, self);
 			    }
+			    // Version 4 has the feedback that tells the main device.
+			    else if (std::strcmp(iface, zwp_linux_dmabuf_v1_interface.name) == 0 && ver >= 4)
+			    {
+				    self->dmabuf.reset(static_cast<zwp_linux_dmabuf_v1 *>(
+				        wl_registry_bind(reg, name, &zwp_linux_dmabuf_v1_interface, 4)));
+			    }
 		    },
 		    .global_remove = [](void *, wl_registry *, uint32_t) {},
 		};
@@ -258,6 +269,37 @@ struct WaylandSurface::Impl
 		// The supported_* events (and done) are sent in response to the bind, so they need one more roundtrip.
 		if (manager)
 			wl_display_roundtrip_queue(display, queue.get());
+		readPrimaryDevice(display);
+	}
+
+	/// Reads the main device of the default dmabuf feedback, which the compositor composes on.
+	void readPrimaryDevice(wl_display * display)
+	{
+		if (!dmabuf)
+			return;
+		static constexpr zwp_linux_dmabuf_feedback_v1_listener feedbackListener{
+		    .done = [](void *, zwp_linux_dmabuf_feedback_v1 *) {},
+		    .format_table = [](void *, zwp_linux_dmabuf_feedback_v1 *, int32_t fd, uint32_t) { ::close(fd); },
+		    .main_device =
+		        [](void * d, zwp_linux_dmabuf_feedback_v1 *, wl_array * device)
+		    {
+			    if (device->size != sizeof(dev_t))
+				    return;
+			    dev_t node{};
+			    std::memcpy(&node, device->data, sizeof(node));
+			    static_cast<Impl *>(d)->primaryDevice = render::drm_device{major(node), minor(node)};
+		    },
+		    .tranche_done = [](void *, zwp_linux_dmabuf_feedback_v1 *) {},
+		    .tranche_target_device = [](void *, zwp_linux_dmabuf_feedback_v1 *, wl_array *) {},
+		    .tranche_formats = [](void *, zwp_linux_dmabuf_feedback_v1 *, wl_array *) {},
+		    .tranche_flags = [](void *, zwp_linux_dmabuf_feedback_v1 *, uint32_t) {},
+		};
+		UniqueWaylandPtr<zwp_linux_dmabuf_feedback_v1, zwp_linux_dmabuf_feedback_v1_destroy> feedback{
+		    zwp_linux_dmabuf_v1_get_default_feedback(dmabuf.get())};
+		zwp_linux_dmabuf_feedback_v1_add_listener(feedback.get(), &feedbackListener, this);
+		wl_display_roundtrip_queue(display, queue.get());
+		feedback.reset();
+		dmabuf.reset();
 	}
 };
 
@@ -303,6 +345,11 @@ std::span<const char * const> WaylandSurface::vulkanExtensions() noexcept
 {
 	static constexpr const char * extensions[] = {VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME};
 	return extensions;
+}
+
+std::optional<render::drm_device> WaylandSurface::primaryDevice() const noexcept
+{
+	return m_impl->primaryDevice;
 }
 
 const std::string & WaylandSurface::missingSupport() const noexcept

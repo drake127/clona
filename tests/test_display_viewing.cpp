@@ -225,6 +225,16 @@ private slots:
 		QVERIFY(std::memcmp(rejected_pq.const_scan_line(0), sdr.const_scan_line(0), 8) == 0);
 	}
 
+	/// Without a GPU on the primary DRM node of the platform (lavapipe has none), another one is used.
+	void test_device_without_the_primary_node()
+	{
+		const std::string error =
+		    catch_clona_error(
+		        [] { const device dev(headless_surface::vulkan_extensions(), drm_device{.major = 0, .minor = 0}); })
+		        .error_or(std::string{});
+		QVERIFY2(error.empty(), error.c_str());
+	}
+
 	/// Images and presenters keep their device, so the application may destroy it first.
 	void test_images_and_presenters_keep_their_device()
 	{
