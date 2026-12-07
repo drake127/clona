@@ -41,31 +41,31 @@ QSet<QString> supportedExtensions()
 }
 
 /// Prepares the decoded @p doc of @p path for the GPU color pipeline and logs what it ignores or guesses.
-DecodedImage prepareForGpu(const QString & path, int maxDimension, ImageDocument doc)
+DecodedImage prepareForGpu(const QString & path, int maxDimension, const ImageDocument & doc)
 {
 	ExifSummary summary = summarizeImage(path, doc);
 	// The gain map stays with full-resolution views, where the GPU shader toggles HDR in <1 ms without decoding
 	// again; previews show the SDR rendition.
-	if (maxDimension > 0)
-		doc.gainMap.reset();
+	std::optional<GainMapData> gainMap = (maxDimension > 0) ? std::nullopt : doc.gainMap;
 	for (const std::string & feature : doc.ignored)
 	{
 		std::println(stderr, "clona: {}: ignoring {}", path.toStdString(), feature);
 	}
-	if (doc.gainMap && std::holds_alternative<IccProfile>(doc.color))
+	std::vector<std::string> guesses = doc.guesses;
+	if (gainMap && std::holds_alternative<IccProfile>(doc.color))
 	{
-		doc.guesses.push_back("color space of the gain map (primaries estimated from the ICC profile)");
+		guesses.push_back("color space of the gain map (primaries estimated from the ICC profile)");
 	}
-	for (const std::string & guess : doc.guesses)
+	for (const std::string & guess : guesses)
 	{
 		std::println(stderr, "clona: error: {}: guessing the {}", path.toStdString(), guess);
 	}
 	// Derived here on the worker thread: lcms2 parses the ICC profile for its description and primaries.
-	const ColorPrimaries gainMapPrimaries = doc.gainMap ? estimatePrimaries(doc.color) : ColorPrimaries::Bt709;
+	const ColorPrimaries gainMapPrimaries = gainMap ? estimatePrimaries(doc.color) : ColorPrimaries::Bt709;
 	const uint64_t iccSignature = VulkanRenderer::computeIccSignature(iccBytes(doc.color));
 	QString csName = QString::fromStdString(describeColor(doc.color));
-	return DecodedImage{std::move(doc.primary), std::move(doc.gainMap), std::move(doc.color), iccSignature,
-	                    std::move(csName),      gainMapPrimaries,       doc.geometry,         std::move(summary)};
+	return DecodedImage{doc.primary,       std::move(gainMap), doc.color,    iccSignature,
+	                    std::move(csName), gainMapPrimaries,   doc.geometry, std::move(summary)};
 }
 
 } // namespace
@@ -107,7 +107,7 @@ struct ImageCache::Impl
 	}
 
 	/// Caches the result of decoding @p key and passes it to the callbacks waiting for it. Runs on a worker.
-	void finish(const CacheKey & key, Result<ImageDocument> decoded)
+	void finish(const CacheKey & key, Result<std::shared_ptr<const ImageDocument>> decoded)
 	{
 		// Decoding allocates buffers sized by untrusted input; an OOM fails this image only.
 		std::expected<DecodedImage, std::string> result = std::unexpected(std::string{});
@@ -115,7 +115,7 @@ struct ImageCache::Impl
 		{
 			if (!decoded)
 				std::rethrow_exception(decoded.error());
-			result = prepareForGpu(key.path, key.maxDim, std::move(*decoded));
+			result = prepareForGpu(key.path, key.maxDim, **decoded);
 		}
 		catch (const ClonaError & e)
 		{
@@ -222,7 +222,8 @@ void ImageCache::requestAsync(const QString & path, int maxDimension, int priori
 			    maxDimension > 0 ? std::optional(ImageRegion{Size{maxDimension, maxDimension}}) : std::nullopt;
 			entry.task = io::decode(
 			    m_impl->pool, QFile::encodeName(path).toStdString(), region,
-			    [impl, key](Result<ImageDocument> decoded) { impl->finish(key, std::move(decoded)); }, priority);
+			    [impl, key](Result<std::shared_ptr<const ImageDocument>> decoded)
+			    { impl->finish(key, std::move(decoded)); }, priority);
 			return;
 		}
 	}

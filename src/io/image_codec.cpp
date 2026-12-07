@@ -181,7 +181,8 @@ Task decode(ThreadPool & pool, std::filesystem::path path, std::optional<ImageRe
             int priority)
 {
 	return pool.run([path = std::move(path), region](std::stop_token stop)
-	                { return decodeFile(path, region, std::move(stop)); }, std::move(onDone), priority);
+	                { return std::make_shared<const ImageDocument>(decodeFile(path, region, std::move(stop))); },
+	                std::move(onDone), priority);
 }
 
 Task encode(ThreadPool & pool, std::filesystem::path dstPath, std::shared_ptr<const ImageDocument> doc,

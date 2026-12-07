@@ -80,11 +80,12 @@ inline constexpr std::array<ImageFormat, 7> imageFormats = {{
 	return std::nullopt;
 }
 
-using DecodeCallback = std::move_only_function<void(core::Result<core::ImageDocument>)>;
+using DecodeCallback = std::move_only_function<void(core::Result<std::shared_ptr<const core::ImageDocument>>)>;
 using EncodeCallback = std::move_only_function<void(core::Result<void>)>;
 
 /// Decodes @p path on @p pool into an ImageDocument with its gain map, if it has one, and passes it to
-/// @p onDone on the worker. Failures are FileError or DecoderError (a subclass of it per format).
+/// @p onDone on the worker. The document is shared, so that it can be kept and encoded without a copy. Failures are
+/// FileError or DecoderError (a subclass of it per format).
 /// @param region  What to decode; std::nullopt decodes the whole image at its full resolution.
 [[nodiscard]] core::Task decode(core::ThreadPool & pool, std::filesystem::path path,
                                 std::optional<core::ImageRegion> region, DecodeCallback onDone, int priority = 0);
