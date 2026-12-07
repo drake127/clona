@@ -8,6 +8,7 @@
 #include <cstring>
 #include <format>
 #include <memory>
+#include <new>
 #include <vector>
 
 namespace clona::io::codecs
@@ -17,6 +18,13 @@ using namespace core;
 
 namespace
 {
+
+/// Throws the decoding error @p err, if it is one.
+void check(const heif_error & err)
+{
+	if (err.code != heif_error_Ok)
+		throw HeifError(std::format("libheif: {}", err.message ? err.message : "unknown error"), err.code, err.subcode);
+}
 
 using DecodingOptionsPtr = std::unique_ptr<heif_decoding_options, decltype(&heif_decoding_options_free)>;
 
@@ -111,22 +119,14 @@ class HeifCodec final : public FormatCodec
 {
 public:
 	bool supportsEncode() const noexcept override { return true; }
-	std::expected<ImageProbeInfo, std::string> probe(std::span<const uint8_t> bytes,
-	                                                 const std::filesystem::path & /*path*/) const override
+	ImageProbeInfo probe(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/) const override
 	{
 		std::unique_ptr<heif_context, decltype(&heif_context_free)> ctx(heif_context_alloc(), heif_context_free);
 		if (!ctx)
-			return std::unexpected("Failed to allocate heif_context.");
-		if (heif_context_read_from_memory_without_copy(ctx.get(), bytes.data(), bytes.size(), nullptr).code !=
-		    heif_error_Ok)
-		{
-			return std::unexpected("Failed to parse HEIF container.");
-		}
+			throw std::bad_alloc();
+		check(heif_context_read_from_memory_without_copy(ctx.get(), bytes.data(), bytes.size(), nullptr));
 		heif_image_handle * handle = nullptr;
-		if (heif_context_get_primary_image_handle(ctx.get(), &handle).code != heif_error_Ok || !handle)
-		{
-			return std::unexpected("Failed to get HEIF primary image handle.");
-		}
+		check(heif_context_get_primary_image_handle(ctx.get(), &handle));
 		ImageProbeInfo info{heif_image_handle_get_width(handle), heif_image_handle_get_height(handle), std::nullopt,
 		                    "HEIF"};
 
@@ -160,24 +160,16 @@ public:
 		return info;
 	}
 
-	std::expected<ImageDocument, std::string> decode(std::span<const uint8_t> bytes,
-	                                                 const std::filesystem::path & /*path*/, int maxDimension,
-	                                                 bool decodeGainMap) const override
+	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/, int maxDimension,
+	                     bool decodeGainMap) const override
 	{
 		std::unique_ptr<heif_context, decltype(&heif_context_free)> ctx(heif_context_alloc(), heif_context_free);
 		if (!ctx)
-			return std::unexpected("Failed to allocate heif_context.");
-		if (heif_context_read_from_memory_without_copy(ctx.get(), bytes.data(), bytes.size(), nullptr).code !=
-		    heif_error_Ok)
-		{
-			return std::unexpected("Failed to read HEIF container.");
-		}
+			throw std::bad_alloc();
+		check(heif_context_read_from_memory_without_copy(ctx.get(), bytes.data(), bytes.size(), nullptr));
 
 		heif_image_handle * handle = nullptr;
-		if (heif_context_get_primary_image_handle(ctx.get(), &handle).code != heif_error_Ok || !handle)
-		{
-			return std::unexpected("Failed to get HEIF primary image handle.");
-		}
+		check(heif_context_get_primary_image_handle(ctx.get(), &handle));
 		std::unique_ptr<heif_image_handle, decltype(&heif_image_handle_release)> hGuard(handle,
 		                                                                                heif_image_handle_release);
 
@@ -187,14 +179,11 @@ public:
 
 		const DecodingOptionsPtr decOpts = storedPixelsOptions();
 		if (!decOpts)
-			return std::unexpected("Failed to allocate heif_decoding_options.");
+			throw std::bad_alloc();
 
 		heif_image * hImg = nullptr;
 		const heif_chroma chroma = use16 ? heif_chroma_interleaved_RRGGBBAA_LE : heif_chroma_interleaved_RGBA;
-		if (heif_decode_image(handle, &hImg, heif_colorspace_RGB, chroma, decOpts.get()).code != heif_error_Ok || !hImg)
-		{
-			return std::unexpected("heif_decode_image failed.");
-		}
+		check(heif_decode_image(handle, &hImg, heif_colorspace_RGB, chroma, decOpts.get()));
 		std::unique_ptr<heif_image, decltype(&heif_image_release)> imgGuard(hImg, heif_image_release);
 
 		int stride = 0;
@@ -202,7 +191,7 @@ public:
 		const int w = heif_image_get_width(hImg, heif_channel_interleaved);
 		const int h = heif_image_get_height(hImg, heif_channel_interleaved);
 		if (!plane || w <= 0 || h <= 0)
-			return std::unexpected("HEIF decoded plane is empty.");
+			throw HeifError("libheif: the decoded image is empty.", heif_error_Ok, heif_suberror_Unspecified);
 
 		ImageDocument doc;
 		if (auto geometry = readTransformations(ctx.get(), heif_image_handle_get_item_id(handle), w, h, doc.ignored))
@@ -340,19 +329,18 @@ public:
 		}
 		return doc;
 	}
-	std::expected<void, std::string> encode(const std::filesystem::path & dstPath, const ImageDocument & doc,
-	                                        const ExportSettings & settings,
-	                                        const PreparedMetadata & meta) const override
+	void encode(const std::filesystem::path & dstPath, const ImageDocument & doc, const ExportSettings & settings,
+	            const PreparedMetadata & meta) const override
 	{
 		std::unique_ptr<heif_context, decltype(&heif_context_free)> ctx(heif_context_alloc(), heif_context_free);
 		if (!ctx)
-			return std::unexpected("Failed to allocate heif_context.");
+			throw EncoderError("Failed to allocate heif_context.");
 
 		heif_encoder * encoder = nullptr;
 		if (heif_context_get_encoder_for_format(ctx.get(), heif_compression_HEVC, &encoder).code != heif_error_Ok ||
 		    !encoder)
 		{
-			return std::unexpected("No HEVC encoder available in libheif.");
+			throw EncoderError("No HEVC encoder available in libheif.");
 		}
 		std::unique_ptr<heif_encoder, decltype(&heif_encoder_release)> encGuard(encoder, heif_encoder_release);
 
@@ -368,13 +356,13 @@ public:
 		            .code != heif_error_Ok ||
 		    !hImg)
 		{
-			return std::unexpected("heif_image_create failed.");
+			throw EncoderError("heif_image_create failed.");
 		}
 		std::unique_ptr<heif_image, decltype(&heif_image_release)> imgGuard(hImg, heif_image_release);
 
 		if (heif_image_add_plane(hImg, heif_channel_interleaved, src.width, src.height, 8).code != heif_error_Ok)
 		{
-			return std::unexpected("heif_image_add_plane failed.");
+			throw EncoderError("heif_image_add_plane failed.");
 		}
 		int stride = 0;
 		uint8_t * dst = heif_image_get_plane(hImg, heif_channel_interleaved, &stride);
@@ -405,15 +393,15 @@ public:
 		std::unique_ptr<heif_encoding_options, decltype(&heif_encoding_options_free)> encOpts(
 		    heif_encoding_options_alloc(), heif_encoding_options_free);
 		if (!encOpts)
-			return std::unexpected("Failed to allocate heif_encoding_options.");
+			throw EncoderError("Failed to allocate heif_encoding_options.");
 		encOpts->image_orientation = static_cast<heif_orientation>(doc.geometry.orientation);
 
 		heif_image_handle * outHandle = nullptr;
 		const heif_error encErr = heif_context_encode_image(ctx.get(), hImg, encoder, encOpts.get(), &outHandle);
 		if (encErr.code != heif_error_Ok)
 		{
-			return std::unexpected(std::string("heif_context_encode_image failed: ") +
-			                       (encErr.message ? encErr.message : "unknown"));
+			throw EncoderError(std::string("heif_context_encode_image failed: ") +
+			                   (encErr.message ? encErr.message : "unknown"));
 		}
 		if (outHandle)
 		{
@@ -432,10 +420,9 @@ public:
 		const heif_error wrErr = heif_context_write_to_file(ctx.get(), dstPath.c_str());
 		if (wrErr.code != heif_error_Ok)
 		{
-			return std::unexpected(std::string("heif_context_write_to_file failed: ") +
-			                       (wrErr.message ? wrErr.message : "unknown"));
+			throw EncoderError(std::string("heif_context_write_to_file failed: ") +
+			                   (wrErr.message ? wrErr.message : "unknown"));
 		}
-		return {};
 	}
 };
 

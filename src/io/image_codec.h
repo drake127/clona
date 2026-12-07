@@ -1,10 +1,10 @@
 #pragma once
 
+#include "codec_error.h"
 #include "export_settings.h"
 #include "image_buffer.h"
 
 #include <cstdint>
-#include <expected>
 #include <filesystem>
 #include <optional>
 #include <span>
@@ -41,24 +41,23 @@ struct ReadableFormat
 
 /// Universal native image codec registry (libjxl, libjpeg, libavif, libheif, libpng, libwebp + SVG).
 /// Operates directly on ImageBuffer / ImageDocument with zero QImage round-tripping.
+/// Failures throw FileError, DecoderError (a subclass of it per format) or EncoderError.
 class ImageCodec
 {
 public:
 	/// Header-only probe for dimensions and Gain Map presence (JPEG Ultra HDR, JXL jhgm, AVIF tmap, HEIC aux).
-	[[nodiscard]] static std::expected<ImageProbeInfo, std::string> probe(const std::filesystem::path & path);
+	[[nodiscard]] static ImageProbeInfo probe(const std::filesystem::path & path);
 
 	/// Decodes @p path into an ImageDocument (applying EXIF orientation automatically).
 	/// @param maxDimension   When > 0, requests fast codec-level or box downscaling for Browse thumbnails.
 	/// @param decodeGainMap  When true, also decodes any embedded Gain Map (JPEG/JXL/AVIF/HEIC).
-	[[nodiscard]] static std::expected<core::ImageDocument, std::string>
-	decode(const std::filesystem::path & path, int maxDimension = 0, bool decodeGainMap = false);
+	[[nodiscard]] static core::ImageDocument decode(const std::filesystem::path & path, int maxDimension = 0,
+	                                                bool decodeGainMap = false);
 
 	/// Encodes @p doc to @p dstPath using the native encoder for @p format.
 	/// Preserves embedded ICC profiles, EXIF/XMP metadata, and (for JPEG, JXL, AVIF) ISO 21496-1 Gain Maps.
-	[[nodiscard]] static std::expected<void, std::string> encode(const std::filesystem::path & dstPath,
-	                                                             const core::ImageDocument & doc, ExportFormat format,
-	                                                             const ExportSettings & settings,
-	                                                             const EncodeMetadataOptions & metaOpts = {});
+	static void encode(const std::filesystem::path & dstPath, const core::ImageDocument & doc, ExportFormat format,
+	                   const ExportSettings & settings, const EncodeMetadataOptions & metaOpts = {});
 
 	/// Returns true when @p format preserves ISO 21496-1 Gain Maps natively (JPEG, JXL, AVIF).
 	[[nodiscard]] static bool formatPreservesGainMap(ExportFormat format) noexcept;

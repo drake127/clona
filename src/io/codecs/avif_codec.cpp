@@ -7,6 +7,7 @@
 #include <cstring>
 #include <format>
 #include <memory>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -86,6 +87,11 @@ ImageBuffer avifImageToBuffer(const avifImage * avif, bool preferGray = false)
 	if (avifImageYUVToRGB(avif, &rgb) != AVIF_RESULT_OK)
 		return {};
 	return out;
+}
+
+AvifError decoderError(const avifDecoder & dec, avifResult res)
+{
+	return AvifError(std::format("libavif: {} ({})", avifResultToString(res), dec.diag.error), res);
 }
 
 /// 'irot' turns anti-clockwise in quarter turns; as an orientation that turns clockwise.
@@ -172,19 +178,18 @@ class AvifCodec final : public FormatCodec
 public:
 	bool supportsEncode() const noexcept override { return true; }
 	bool preservesGainMap() const noexcept override { return true; }
-	std::expected<ImageProbeInfo, std::string> probe(std::span<const uint8_t> bytes,
-	                                                 const std::filesystem::path & /*path*/) const override
+	ImageProbeInfo probe(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/) const override
 	{
 		std::unique_ptr<avifDecoder, decltype(&avifDecoderDestroy)> dec(avifDecoderCreate(), avifDecoderDestroy);
 		if (!dec)
-			return std::unexpected("Failed to create avifDecoder.");
+			throw std::bad_alloc();
 
 		dec->imageContentToDecode = AVIF_IMAGE_CONTENT_ALL;
-		if (avifDecoderSetIOMemory(dec.get(), bytes.data(), bytes.size()) != AVIF_RESULT_OK ||
-		    avifDecoderParse(dec.get()) != AVIF_RESULT_OK)
-		{
-			return std::unexpected("Failed to parse AVIF header.");
-		}
+		avifResult res = avifDecoderSetIOMemory(dec.get(), bytes.data(), bytes.size());
+		if (res == AVIF_RESULT_OK)
+			res = avifDecoderParse(dec.get());
+		if (res != AVIF_RESULT_OK)
+			throw decoderError(*dec, res);
 
 		std::vector<std::string> ignored;
 		const ImageGeometry geometry = readTransformations(*dec->image, ignored);
@@ -196,28 +201,29 @@ public:
 		return info;
 	}
 
-	std::expected<ImageDocument, std::string> decode(std::span<const uint8_t> bytes,
-	                                                 const std::filesystem::path & /*path*/, int maxDimension,
-	                                                 bool decodeGainMap) const override
+	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/, int maxDimension,
+	                     bool decodeGainMap) const override
 	{
 		std::unique_ptr<avifDecoder, decltype(&avifDecoderDestroy)> dec(avifDecoderCreate(), avifDecoderDestroy);
 		if (!dec)
-			return std::unexpected("Failed to create avifDecoder.");
+			throw std::bad_alloc();
 
 		dec->maxThreads = 4;
 		dec->imageContentToDecode = decodeGainMap ? (AVIF_IMAGE_CONTENT_COLOR_AND_ALPHA | AVIF_IMAGE_CONTENT_GAIN_MAP)
 		                                          : AVIF_IMAGE_CONTENT_COLOR_AND_ALPHA;
 
-		if (avifDecoderSetIOMemory(dec.get(), bytes.data(), bytes.size()) != AVIF_RESULT_OK ||
-		    avifDecoderParse(dec.get()) != AVIF_RESULT_OK || avifDecoderNextImage(dec.get()) != AVIF_RESULT_OK)
-		{
-			return std::unexpected("Failed to decode AVIF image.");
-		}
+		avifResult res = avifDecoderSetIOMemory(dec.get(), bytes.data(), bytes.size());
+		if (res == AVIF_RESULT_OK)
+			res = avifDecoderParse(dec.get());
+		if (res == AVIF_RESULT_OK)
+			res = avifDecoderNextImage(dec.get());
+		if (res != AVIF_RESULT_OK)
+			throw decoderError(*dec, res);
 
 		ImageDocument doc;
 		doc.primary = avifImageToBuffer(dec->image, false);
 		if (doc.primary.isEmpty())
-			return std::unexpected("AVIF YUV->RGB conversion failed.");
+			throw AvifError("libavif: YUV to RGB conversion failed.", AVIF_RESULT_OK);
 		// libavif leaves the pixels as stored; a gain map must have the same transformations as its image.
 		doc.geometry = readTransformations(*dec->image, doc.ignored);
 
@@ -254,9 +260,8 @@ public:
 		return doc;
 	}
 
-	std::expected<void, std::string> encode(const std::filesystem::path & dstPath, const ImageDocument & doc,
-	                                        const ExportSettings & settings,
-	                                        const PreparedMetadata & meta) const override
+	void encode(const std::filesystem::path & dstPath, const ImageDocument & doc, const ExportSettings & settings,
+	            const PreparedMetadata & meta) const override
 	{
 		const bool lossless = settings.avifLossless;
 		const uint32_t depth = (!lossless && doc.primary.format != PixelFormat::Rgba8) ? 10 : 8;
@@ -266,7 +271,7 @@ public:
 			                lossless ? AVIF_PIXEL_FORMAT_YUV444 : AVIF_PIXEL_FORMAT_YUV420),
 		    avifImageDestroy);
 		if (!img)
-			return std::unexpected("Failed to allocate avifImage.");
+			throw EncoderError("Failed to allocate avifImage.");
 
 		img->yuvRange = AVIF_RANGE_FULL;
 		img->matrixCoefficients = lossless ? AVIF_MATRIX_COEFFICIENTS_IDENTITY : AVIF_MATRIX_COEFFICIENTS_BT601;
@@ -303,14 +308,14 @@ public:
 		rgb.rowBytes = static_cast<uint32_t>(src.strideBytes);
 		if (avifImageRGBToYUV(img.get(), &rgb) != AVIF_RESULT_OK)
 		{
-			return std::unexpected("avifImageRGBToYUV failed.");
+			throw EncoderError("avifImageRGBToYUV failed.");
 		}
 
 		if (doc.gainMap)
 		{
 			avifGainMap * gm = avifGainMapCreate();
 			if (!gm)
-				return std::unexpected("avifGainMapCreate failed.");
+				throw EncoderError("avifGainMapCreate failed.");
 			img->gainMap = gm;
 
 			const GainMapParams & p = doc.gainMap->params;
@@ -325,7 +330,7 @@ public:
 				                avifDoubleToSignedFraction(p.offsetHdr[c], &gm->alternateOffset[c]);
 			}
 			if (!representable)
-				return std::unexpected("Gain map parameters cannot be stored as AVIF fractions.");
+				throw EncoderError("Gain map parameters cannot be stored as AVIF fractions.");
 			gm->useBaseColorSpace = p.useBaseColorSpace ? AVIF_TRUE : AVIF_FALSE;
 
 			const bool isGray = (doc.gainMap->image.format == PixelFormat::Gray8);
@@ -333,7 +338,7 @@ public:
 			                            static_cast<uint32_t>(doc.gainMap->image.height), 8,
 			                            isGray ? AVIF_PIXEL_FORMAT_YUV400 : AVIF_PIXEL_FORMAT_YUV444);
 			if (!gm->image)
-				return std::unexpected("Failed to allocate AVIF gain map image.");
+				throw EncoderError("Failed to allocate AVIF gain map image.");
 			gm->image->yuvRange = AVIF_RANGE_FULL;
 			gm->image->colorPrimaries = AVIF_COLOR_PRIMARIES_UNSPECIFIED;
 			gm->image->transferCharacteristics = AVIF_TRANSFER_CHARACTERISTICS_UNSPECIFIED;
@@ -343,7 +348,7 @@ public:
 			{
 				if (avifImageAllocatePlanes(gm->image, AVIF_PLANES_YUV) != AVIF_RESULT_OK)
 				{
-					return std::unexpected("avifImageAllocatePlanes (gain map) failed.");
+					throw EncoderError("avifImageAllocatePlanes (gain map) failed.");
 				}
 				for (int y = 0; y < doc.gainMap->image.height; ++y)
 				{
@@ -363,14 +368,14 @@ public:
 				gmRgb.rowBytes = static_cast<uint32_t>(gmRgba.strideBytes);
 				if (avifImageRGBToYUV(gm->image, &gmRgb) != AVIF_RESULT_OK)
 				{
-					return std::unexpected("avifImageRGBToYUV (gain map) failed.");
+					throw EncoderError("avifImageRGBToYUV (gain map) failed.");
 				}
 			}
 		}
 
 		std::unique_ptr<avifEncoder, decltype(&avifEncoderDestroy)> enc(avifEncoderCreate(), avifEncoderDestroy);
 		if (!enc)
-			return std::unexpected("avifEncoderCreate failed.");
+			throw EncoderError("avifEncoderCreate failed.");
 		enc->maxThreads = 4;
 		enc->speed = 6;
 		enc->quality = lossless ? AVIF_QUALITY_LOSSLESS : std::clamp(settings.avifQuality, 0, 100);
@@ -378,15 +383,11 @@ public:
 		enc->qualityGainMap = 95;
 
 		avifRWData outData = AVIF_DATA_EMPTY;
+		const std::unique_ptr<avifRWData, decltype(&avifRWDataFree)> outGuard(&outData, avifRWDataFree);
 		const avifResult res = avifEncoderWrite(enc.get(), img.get(), &outData);
 		if (res != AVIF_RESULT_OK)
-		{
-			avifRWDataFree(&outData);
-			return std::unexpected(std::string("avifEncoderWrite failed: ") + avifResultToString(res));
-		}
-		auto wr = writeWholeFile(dstPath, {outData.data, outData.size});
-		avifRWDataFree(&outData);
-		return wr;
+			throw EncoderError(std::string("avifEncoderWrite failed: ") + avifResultToString(res));
+		writeWholeFile(dstPath, {outData.data, outData.size});
 	}
 };
 

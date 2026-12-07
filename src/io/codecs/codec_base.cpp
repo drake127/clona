@@ -1,5 +1,6 @@
 #include "codec_base.h"
 
+#include <cerrno>
 #include <cstring>
 #include <format>
 #include <fstream>
@@ -25,6 +26,12 @@ struct XmpParserSession
 };
 
 const XmpParserSession xmpParserSession;
+
+/// The error of the last failed stream operation; streams do not always set errno, so callers clear it first.
+std::error_code lastError() noexcept
+{
+	return errno != 0 ? std::error_code(errno, std::generic_category()) : std::make_error_code(std::errc::io_error);
+}
 
 std::optional<float> readXmpFloat(const Exiv2::XmpData & xmp, const char * key)
 {
@@ -121,38 +128,34 @@ std::vector<uint8_t> PreparedMetadata::encodeXmpBlob() const
 	return {};
 }
 
-std::expected<std::vector<uint8_t>, std::string> FormatCodec::readWholeFile(const std::filesystem::path & path)
+std::vector<uint8_t> FormatCodec::readWholeFile(const std::filesystem::path & path)
 {
-	std::ifstream f(path, std::ios::binary);
 	std::error_code ec;
 	const std::uintmax_t sz = std::filesystem::file_size(path, ec);
-	if (!f || ec)
-		return std::unexpected("Failed to open file: " + path.string());
+	if (ec)
+		throw FileError("Cannot read", path, ec);
+	errno = 0;
+	std::ifstream f(path, std::ios::binary);
+	if (!f)
+		throw FileError("Cannot open", path, lastError());
 	if (sz == 0)
-		return std::unexpected("File is empty: " + path.string());
+		throw DecoderError("The file is empty.");
 	std::vector<uint8_t> buf(static_cast<size_t>(sz));
 	if (!f.read(reinterpret_cast<char *>(buf.data()), static_cast<std::streamsize>(sz)))
-	{
-		return std::unexpected("Failed to read file: " + path.string());
-	}
+		throw FileError("Cannot read", path, lastError());
 	return buf;
 }
 
-std::expected<void, std::string> FormatCodec::writeWholeFile(const std::filesystem::path & path,
-                                                             std::span<const uint8_t> data)
+void FormatCodec::writeWholeFile(const std::filesystem::path & path, std::span<const uint8_t> data)
 {
+	errno = 0;
 	std::ofstream f(path, std::ios::binary | std::ios::trunc);
 	if (!f)
-	{
-		return std::unexpected("Failed to open output file for writing: " + path.string());
-	}
+		throw FileError("Cannot create", path, lastError());
 	f.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
 	f.close();
 	if (!f)
-	{
-		return std::unexpected("Failed to write output file: " + path.string());
-	}
-	return {};
+		throw FileError("Cannot write", path, lastError());
 }
 
 std::vector<uint8_t> FormatCodec::stripAlphaToRgb8(const ImageBuffer & rgba8)

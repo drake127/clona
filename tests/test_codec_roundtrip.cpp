@@ -1,6 +1,8 @@
 #include "export_settings.h"
 #include "image_buffer.h"
 #include "image_codec.h"
+#include "iso_gain_map.h"
+#include "test_helpers_io.h"
 #include "test_helpers_render.h"
 #include "vulkan_renderer.h"
 
@@ -11,11 +13,13 @@
 #include <libheif/heif.h>
 #include <libheif/heif_properties.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -210,8 +214,23 @@ private slots:
 	{
 		ImageDocument emptyDoc;
 		const QString outPath = m_tmpDir.filePath(QStringLiteral("empty.jpg"));
-		const auto res = ImageCodec::encode(fsPath(outPath), emptyDoc, ExportFormat::Jpeg, ExportSettings{});
-		QVERIFY(!res.has_value());
+		QVERIFY_THROWS_EXCEPTION(EncoderError,
+		                         ImageCodec::encode(fsPath(outPath), emptyDoc, ExportFormat::Jpeg, ExportSettings{}));
+	}
+
+	void testMissingFileReportsTheFileError()
+	{
+		const std::filesystem::path path = fsPath(m_tmpDir.filePath(QStringLiteral("missing.png")));
+		try
+		{
+			(void)ImageCodec::decode(path);
+			QFAIL("decode() succeeded on a missing file");
+		}
+		catch (const FileError & e)
+		{
+			QCOMPARE(e.code(), std::errc::no_such_file_or_directory);
+			QCOMPARE(e.path(), path);
+		}
 	}
 
 	void testGeometryRoundTrip_data()
@@ -251,14 +270,14 @@ private slots:
 		cfg.jpegQuality = 100;
 		cfg.heicLossless = true;
 		cfg.avifLossless = true;
-		const auto enc = ImageCodec::encode(fsPath(path), src, fmt, cfg);
+		const auto enc = encodeFile(fsPath(path), src, fmt, cfg);
 		if (!enc.has_value() && enc.error().find("No HEVC encoder") != std::string::npos)
 		{
 			QSKIP("libheif has no HEVC encoder plugin (e.g. x265) available.");
 		}
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
 
-		const auto dec = ImageCodec::decode(fsPath(path));
+		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(static_cast<int>(dec->geometry.orientation), orientation);
 		// Some formats pad the stored pixels and crop them back (HEVC aligns HEIC to its block size), so
@@ -305,14 +324,14 @@ private slots:
 		const QString path = m_tmpDir.filePath(QStringLiteral("libheif_%1.heic").arg(orientation));
 		ExportSettings cfg{};
 		cfg.heicLossless = true;
-		const auto enc = ImageCodec::encode(fsPath(path), src, ExportFormat::Heic, cfg);
+		const auto enc = encodeFile(fsPath(path), src, ExportFormat::Heic, cfg);
 		if (!enc.has_value() && enc.error().find("No HEVC encoder") != std::string::npos)
 		{
 			QSKIP("libheif has no HEVC encoder plugin (e.g. x265) available.");
 		}
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
 
-		const auto dec = ImageCodec::decode(fsPath(path));
+		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QVERIFY2(dec->geometry.crop.has_value(), "Expected the encoder's padding 'clap'");
 		const ImageBuffer presented = presentOnCpu(dec->primary.convertToRgba8(), dec->geometry);
@@ -343,9 +362,9 @@ private slots:
 		const QString jpegPath = m_tmpDir.filePath(QStringLiteral("libheif_%1.jpg").arg(orientation));
 		ExportSettings jpegCfg{};
 		jpegCfg.jpegQuality = 100;
-		const auto reenc = ImageCodec::encode(fsPath(jpegPath), *dec, ExportFormat::Jpeg, jpegCfg);
+		const auto reenc = encodeFile(fsPath(jpegPath), *dec, ExportFormat::Jpeg, jpegCfg);
 		QVERIFY2(reenc.has_value(), reenc.has_value() ? "" : reenc.error().c_str());
-		const auto jpeg = ImageCodec::decode(fsPath(jpegPath));
+		const auto jpeg = decodeFile(fsPath(jpegPath));
 		QVERIFY2(jpeg.has_value(), jpeg.has_value() ? "" : jpeg.error().c_str());
 		QCOMPARE(jpeg->primary.width, dec->geometry.crop->width);
 		QCOMPARE(jpeg->primary.height, dec->geometry.crop->height);
@@ -385,7 +404,7 @@ private slots:
 		avifRWDataFree(&out);
 		QVERIFY(written);
 
-		const auto dec = ImageCodec::decode(fsPath(path));
+		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(dec->primary.width, 32);
 		QCOMPARE(dec->primary.height, 16);
@@ -398,7 +417,7 @@ private slots:
 		// the bottom right: the top-left and bottom-right corners swap, a transverse.
 		QCOMPARE(static_cast<int>(dec->geometry.orientation), static_cast<int>(Orientation::Transverse));
 
-		const auto probe = ImageCodec::probe(fsPath(path));
+		const auto probe = probeFile(fsPath(path));
 		QVERIFY2(probe.has_value(), probe.has_value() ? "" : probe.error().c_str());
 		QCOMPARE(probe->width, 8);
 		QCOMPARE(probe->height, 16);
@@ -423,10 +442,10 @@ private slots:
 		cfg.jpegQuality = 100;
 		cfg.jpegProgressive = false;
 
-		const auto enc = ImageCodec::encode(fsPath(path), src, ExportFormat::Jpeg, cfg);
+		const auto enc = encodeFile(fsPath(path), src, ExportFormat::Jpeg, cfg);
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
 
-		const auto dec = ImageCodec::decode(fsPath(path));
+		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(estimatePrimaries(dec->color), displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
 		renderAndCheckRed(m_renderer, *dec, displayP3);
@@ -439,18 +458,48 @@ private slots:
 		ExportSettings cfg{};
 		cfg.jpegQuality = 100;
 
-		const auto enc = ImageCodec::encode(fsPath(path), src, ExportFormat::Jpeg, cfg);
+		const auto enc = encodeFile(fsPath(path), src, ExportFormat::Jpeg, cfg);
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
 
-		const auto probe = ImageCodec::probe(fsPath(path));
+		const auto probe = probeFile(fsPath(path));
 		QVERIFY2(probe.has_value(), probe.has_value() ? "" : probe.error().c_str());
 		QVERIFY(probe->gainMap.has_value());
 
-		const auto dec = ImageCodec::decode(fsPath(path), 0, true);
+		const auto dec = decodeFile(fsPath(path), 0, true);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QVERIFY(dec->gainMap.has_value());
 		QCOMPARE(estimatePrimaries(dec->color), ColorPrimaries::DisplayP3);
 		renderAndCheckRed(m_renderer, *dec, /*expectDisplayP3=*/true, /*applyGainMap=*/true);
+	}
+
+	/// A gain map that libjpeg cannot decode leaves the image and is recorded as ignored.
+	void testJpegUndecodableGainMapIsReported()
+	{
+		const QString path = m_tmpDir.filePath(QStringLiteral("uhdr_broken_gain_map.jpg"));
+		const auto enc = encodeFile(fsPath(path), makeUltraHdrRedDoc(), ExportFormat::Jpeg, ExportSettings{});
+		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
+
+		// Erase the gain map image from its frame header on; its metadata before it stays readable.
+		QFile f(path);
+		QVERIFY(f.open(QIODevice::ReadWrite));
+		QByteArray bytes = f.readAll();
+		const std::span<const uint8_t> file(reinterpret_cast<const uint8_t *>(bytes.constData()),
+		                                    static_cast<size_t>(bytes.size()));
+		const auto secondary = parseJpegMpfSecondary(file);
+		QVERIFY(secondary.has_value());
+		const qsizetype gainMapStart = secondary->data() - file.data();
+		const qsizetype frameHeader = bytes.indexOf(QByteArrayView("\xFF\xC0", 2), gainMapStart);
+		QVERIFY(frameHeader > gainMapStart);
+		std::fill(bytes.begin() + frameHeader, bytes.end(), '\0');
+		QVERIFY(f.seek(0));
+		QCOMPARE(f.write(bytes), bytes.size());
+		f.close();
+
+		const auto dec = decodeFile(fsPath(path), 0, true);
+		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
+		QVERIFY(!dec->gainMap.has_value());
+		QVERIFY(std::ranges::any_of(dec->ignored, [](const std::string & feature)
+		                            { return feature.starts_with("gain map that cannot be decoded"); }));
 	}
 
 	void testPngColorSpaceRoundTrip_data()
@@ -474,10 +523,10 @@ private slots:
 			src.primary = src.primary.convertToRgba16();
 
 		const QString path = m_tmpDir.filePath(QStringLiteral("%1.png").arg(QTest::currentDataTag()));
-		const auto enc = ImageCodec::encode(fsPath(path), src, ExportFormat::Png, ExportSettings{});
+		const auto enc = encodeFile(fsPath(path), src, ExportFormat::Png, ExportSettings{});
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
 
-		const auto dec = ImageCodec::decode(fsPath(path));
+		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(dec->primary.format, use16Bit ? PixelFormat::Rgba16 : PixelFormat::Rgba8);
 		QCOMPARE(dec->primary.hasAlpha, withAlpha);
@@ -493,14 +542,14 @@ private slots:
 	void testNonUtf8FileName()
 	{
 		const std::filesystem::path path = fsPath(m_tmpDir.path()) / "non-utf8-\xff\xfe.png";
-		const auto enc = ImageCodec::encode(path, makeSolidRedDoc(false, false, 255), ExportFormat::Png, {});
+		const auto enc = encodeFile(path, makeSolidRedDoc(false, false, 255), ExportFormat::Png, {});
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
 		QVERIFY(std::filesystem::exists(path));
 
-		const auto probe = ImageCodec::probe(path);
+		const auto probe = probeFile(path);
 		QVERIFY2(probe.has_value(), probe.has_value() ? "" : probe.error().c_str());
 		QCOMPARE(probe->width, kW);
-		const auto dec = ImageCodec::decode(path);
+		const auto dec = decodeFile(path);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(dec->primary.width, kW);
 	}
@@ -524,10 +573,10 @@ private slots:
 		ExportSettings cfg{};
 		cfg.webpLossless = true;
 
-		const auto enc = ImageCodec::encode(fsPath(path), src, ExportFormat::Webp, cfg);
+		const auto enc = encodeFile(fsPath(path), src, ExportFormat::Webp, cfg);
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
 
-		const auto dec = ImageCodec::decode(fsPath(path));
+		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(estimatePrimaries(dec->color), displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
 		const uint8_t * px = dec->primary.constScanLine(kH / 2) + (kW / 2) * 4;
@@ -560,10 +609,10 @@ private slots:
 		const QString path = m_tmpDir.filePath(QStringLiteral("%1.jxl").arg(QTest::currentDataTag()));
 		ExportSettings cfg{};
 		cfg.jxlLossless = true;
-		const auto enc = ImageCodec::encode(fsPath(path), src, ExportFormat::Jxl, cfg);
+		const auto enc = encodeFile(fsPath(path), src, ExportFormat::Jxl, cfg);
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
 
-		const auto dec = ImageCodec::decode(fsPath(path));
+		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(estimatePrimaries(dec->color), displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
 		renderAndCheckRed(m_renderer, *dec, displayP3);
@@ -589,10 +638,10 @@ private slots:
 		ExportSettings cfg{};
 		cfg.jxlLossless = false;
 		cfg.jxlQuality = 100;
-		const auto enc = ImageCodec::encode(fsPath(path), src, ExportFormat::Jxl, cfg);
+		const auto enc = encodeFile(fsPath(path), src, ExportFormat::Jxl, cfg);
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
 
-		const auto dec = ImageCodec::decode(fsPath(path));
+		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(dec->primary.format, PixelFormat::Rgba16F);
 		QCOMPARE(dec->color, src.color);
@@ -615,14 +664,14 @@ private slots:
 		const QString path = m_tmpDir.filePath(QStringLiteral("gainmap_roundtrip.jxl"));
 		ExportSettings cfg{};
 		cfg.jxlLossless = true;
-		const auto enc = ImageCodec::encode(fsPath(path), src, ExportFormat::Jxl, cfg);
+		const auto enc = encodeFile(fsPath(path), src, ExportFormat::Jxl, cfg);
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
 
-		const auto probe = ImageCodec::probe(fsPath(path));
+		const auto probe = probeFile(fsPath(path));
 		QVERIFY2(probe.has_value(), probe.has_value() ? "" : probe.error().c_str());
 		QVERIFY(probe->gainMap.has_value());
 
-		const auto dec = ImageCodec::decode(fsPath(path), 0, true);
+		const auto dec = decodeFile(fsPath(path), 0, true);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QVERIFY(dec->gainMap.has_value());
 		QCOMPARE(estimatePrimaries(dec->color), ColorPrimaries::DisplayP3);
@@ -646,10 +695,10 @@ private slots:
 		const QString path = m_tmpDir.filePath(QStringLiteral("%1.avif").arg(QTest::currentDataTag()));
 		ExportSettings cfg{};
 		cfg.avifLossless = true;
-		const auto enc = ImageCodec::encode(fsPath(path), src, ExportFormat::Avif, cfg);
+		const auto enc = encodeFile(fsPath(path), src, ExportFormat::Avif, cfg);
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
 
-		const auto dec = ImageCodec::decode(fsPath(path));
+		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(estimatePrimaries(dec->color), displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
 		QVERIFY(dec->ignored.empty());
@@ -662,14 +711,14 @@ private slots:
 		const QString path = m_tmpDir.filePath(QStringLiteral("gainmap_roundtrip.avif"));
 		ExportSettings cfg{};
 		cfg.avifLossless = true;
-		const auto enc = ImageCodec::encode(fsPath(path), src, ExportFormat::Avif, cfg);
+		const auto enc = encodeFile(fsPath(path), src, ExportFormat::Avif, cfg);
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
 
-		const auto probe = ImageCodec::probe(fsPath(path));
+		const auto probe = probeFile(fsPath(path));
 		QVERIFY2(probe.has_value(), probe.has_value() ? "" : probe.error().c_str());
 		QVERIFY(probe->gainMap.has_value());
 
-		const auto dec = ImageCodec::decode(fsPath(path), 0, true);
+		const auto dec = decodeFile(fsPath(path), 0, true);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QVERIFY(dec->gainMap.has_value());
 		QCOMPARE(estimatePrimaries(dec->color), ColorPrimaries::DisplayP3);
@@ -692,14 +741,14 @@ private slots:
 		const QString path = m_tmpDir.filePath(QStringLiteral("%1.heic").arg(QTest::currentDataTag()));
 		ExportSettings cfg{};
 		cfg.heicLossless = true;
-		const auto enc = ImageCodec::encode(fsPath(path), src, ExportFormat::Heic, cfg);
+		const auto enc = encodeFile(fsPath(path), src, ExportFormat::Heic, cfg);
 		if (!enc.has_value() && enc.error().find("No HEVC encoder") != std::string::npos)
 		{
 			QSKIP("libheif has no HEVC encoder plugin (e.g. x265) available.");
 		}
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
 
-		const auto dec = ImageCodec::decode(fsPath(path));
+		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(estimatePrimaries(dec->color), displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
 		QVERIFY(dec->ignored.empty());
@@ -762,7 +811,7 @@ private slots:
 			                      static_cast<avifTransferCharacteristics>(transfer), gray));
 		}
 
-		const auto dec = ImageCodec::decode(fsPath(path));
+		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		const auto * parametric = std::get_if<ParametricColor>(&dec->color);
 		QVERIFY(parametric);

@@ -54,16 +54,17 @@ ExifSummary readExifMetadata(const QString & path)
 	std::optional<GainMapParams> probedGm;
 	try
 	{
-		if (auto probe = ImageCodec::probe(QFile::encodeName(path).toStdString()))
+		const ImageProbeInfo probe = ImageCodec::probe(QFile::encodeName(path).toStdString());
+		if (probe.width > 0 && probe.height > 0)
 		{
-			if (probe->width > 0 && probe->height > 0)
-			{
-				const double mp = (static_cast<double>(probe->width) * probe->height) / 1'000'000.0;
-				out.dimensions =
-				    QStringLiteral("%1 × %2 (%3 MP)").arg(probe->width).arg(probe->height).arg(mp, 0, 'f', 1);
-			}
-			probedGm = probe->gainMap;
+			const double mp = (static_cast<double>(probe.width) * probe.height) / 1'000'000.0;
+			out.dimensions = QStringLiteral("%1 × %2 (%3 MP)").arg(probe.width).arg(probe.height).arg(mp, 0, 'f', 1);
 		}
+		probedGm = probe.gainMap;
+	}
+	catch (const ClonaError &)
+	{
+		// Exiv2 below may still read the metadata of a file Clona cannot decode.
 	}
 	catch (const std::bad_alloc &)
 	{

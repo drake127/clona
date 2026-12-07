@@ -24,23 +24,21 @@ QString toQString(const std::filesystem::path & path)
 class SvgCodec final : public FormatCodec
 {
 public:
-	std::expected<ImageProbeInfo, std::string> probe(std::span<const uint8_t> /*bytes*/,
-	                                                 const std::filesystem::path & path) const override
+	ImageProbeInfo probe(std::span<const uint8_t> /*bytes*/, const std::filesystem::path & path) const override
 	{
 		QSvgRenderer svg(toQString(path));
 		if (!svg.isValid())
-			return std::unexpected("Invalid SVG file.");
+			throw SvgError("Qt SVG cannot load the image.");
 		const QSize sz = svg.defaultSize();
 		return ImageProbeInfo{sz.width(), sz.height(), std::nullopt, "SVG"};
 	}
 
-	std::expected<ImageDocument, std::string> decode(std::span<const uint8_t> /*bytes*/,
-	                                                 const std::filesystem::path & path, int maxDimension,
-	                                                 bool /*decodeGainMap*/) const override
+	ImageDocument decode(std::span<const uint8_t> /*bytes*/, const std::filesystem::path & path, int maxDimension,
+	                     bool /*decodeGainMap*/) const override
 	{
 		QSvgRenderer svg(toQString(path));
 		if (!svg.isValid())
-			return std::unexpected("Failed to load SVG: " + path.string());
+			throw SvgError("Qt SVG cannot load the image.");
 		QSize sz = svg.defaultSize();
 		if (!sz.isValid() || sz.isEmpty())
 			sz = QSize(512, 512);

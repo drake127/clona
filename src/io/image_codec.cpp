@@ -119,41 +119,33 @@ bool isSvgPath(const std::filesystem::path & path)
 
 } // namespace
 
-std::expected<ImageProbeInfo, std::string> ImageCodec::probe(const std::filesystem::path & path)
+ImageProbeInfo ImageCodec::probe(const std::filesystem::path & path)
 {
 	if (isSvgPath(path))
 		return codecs::svgCodec().probe({}, path);
-	auto bytesRes = FormatCodec::readWholeFile(path);
-	if (!bytesRes)
-		return std::unexpected(bytesRes.error());
-
-	const FormatCodec * codec = codecForBytes(*bytesRes, path);
+	const std::vector<uint8_t> bytes = FormatCodec::readWholeFile(path);
+	const FormatCodec * codec = codecForBytes(bytes, path);
 	if (!codec)
-		return std::unexpected("Unsupported image format: " + path.string());
-	return codec->probe(*bytesRes, path);
+		throw DecoderError("Unknown image format.");
+	return codec->probe(bytes, path);
 }
 
-std::expected<ImageDocument, std::string> ImageCodec::decode(const std::filesystem::path & path, int maxDimension,
-                                                             bool decodeGainMap)
+ImageDocument ImageCodec::decode(const std::filesystem::path & path, int maxDimension, bool decodeGainMap)
 {
 	if (isSvgPath(path))
 		return codecs::svgCodec().decode({}, path, maxDimension, false);
-	auto bytesRes = FormatCodec::readWholeFile(path);
-	if (!bytesRes)
-		return std::unexpected(bytesRes.error());
-
-	const FormatCodec * codec = codecForBytes(*bytesRes, path);
+	const std::vector<uint8_t> bytes = FormatCodec::readWholeFile(path);
+	const FormatCodec * codec = codecForBytes(bytes, path);
 	if (!codec)
-		return std::unexpected("Unsupported image format: " + path.string());
-	return codec->decode(*bytesRes, path, maxDimension, decodeGainMap);
+		throw DecoderError("Unknown image format.");
+	return codec->decode(bytes, path, maxDimension, decodeGainMap);
 }
 
-std::expected<void, std::string> ImageCodec::encode(const std::filesystem::path & dstPath, const ImageDocument & doc,
-                                                    ExportFormat format, const ExportSettings & settings,
-                                                    const EncodeMetadataOptions & metaOpts)
+void ImageCodec::encode(const std::filesystem::path & dstPath, const ImageDocument & doc, ExportFormat format,
+                        const ExportSettings & settings, const EncodeMetadataOptions & metaOpts)
 {
 	if (doc.primary.isEmpty())
-		return std::unexpected("Cannot encode empty image.");
+		throw EncoderError("Cannot encode an empty image.");
 	// Not every format can store a crop, so every encoder gets just the presented region of the stored
 	// pixels (rows are copied, nothing is resampled); the orientation is still written as metadata.
 	if (doc.geometry.crop)
@@ -168,16 +160,17 @@ std::expected<void, std::string> ImageCodec::encode(const std::filesystem::path 
 			cropped.gainMap->image = doc.gainMap->image.copyRect(*gainGeometry.crop);
 		}
 		cropped.geometry.crop.reset();
-		return encode(dstPath, cropped, format, settings, metaOpts);
+		encode(dstPath, cropped, format, settings, metaOpts);
+		return;
 	}
 	const FormatCodec * codec = codecForExportFormat(format);
 	if (!codec)
-		return std::unexpected("Unsupported export format.");
+		throw EncoderError("Unsupported export format.");
 
 	const bool stripGContainer = (format != ExportFormat::Jpeg);
 	const codecs::PreparedMetadata meta = FormatCodec::prepareMetadata(metaOpts, doc.primary.width, doc.primary.height,
 	                                                                   doc.geometry.orientation, stripGContainer);
-	return codec->encode(dstPath, doc, settings, meta);
+	codec->encode(dstPath, doc, settings, meta);
 }
 
 bool ImageCodec::formatPreservesGainMap(ExportFormat format) noexcept

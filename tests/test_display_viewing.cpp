@@ -1,5 +1,6 @@
 #include "image_buffer.h"
 #include "image_codec.h"
+#include "test_helpers_io.h"
 #include "test_helpers_render.h"
 #include "vulkan_renderer.h"
 
@@ -126,6 +127,48 @@ bool writeJpegWithExifOrient(const QString & path, const ImageBuffer & rgba, uin
 	return true;
 }
 
+/// The class of the decoder error @p call throws, "none" if it throws nothing.
+template <typename F> QString thrownDecoderError(F && call)
+{
+	try
+	{
+		call();
+	}
+	catch (const JpegError &)
+	{
+		return QStringLiteral("JpegError");
+	}
+	catch (const JxlError &)
+	{
+		return QStringLiteral("JxlError");
+	}
+	catch (const AvifError &)
+	{
+		return QStringLiteral("AvifError");
+	}
+	catch (const HeifError &)
+	{
+		return QStringLiteral("HeifError");
+	}
+	catch (const PngError &)
+	{
+		return QStringLiteral("PngError");
+	}
+	catch (const WebpError &)
+	{
+		return QStringLiteral("WebpError");
+	}
+	catch (const SvgError &)
+	{
+		return QStringLiteral("SvgError");
+	}
+	catch (const DecoderError &)
+	{
+		return QStringLiteral("DecoderError");
+	}
+	return QStringLiteral("none");
+}
+
 } // namespace
 
 class TestDisplayViewing : public QObject
@@ -200,13 +243,13 @@ private slots:
 		QVERIFY(writeJpegWithExifOrient(path, stored, static_cast<uint16_t>(orientation)));
 
 		// 1. Header-only probe must report canonical (oriented) dimensions.
-		const auto probeRes = ImageCodec::probe(fsPath(path));
+		const auto probeRes = probeFile(fsPath(path));
 		QVERIFY2(probeRes.has_value(), probeRes.has_value() ? "" : probeRes.error().c_str());
 		QCOMPARE(probeRes->width, kW);
 		QCOMPARE(probeRes->height, kH);
 
 		// 2. Decode returns the stored pixels untouched and the orientation as geometry.
-		const auto docRes = ImageCodec::decode(fsPath(path));
+		const auto docRes = decodeFile(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(docRes->primary.width, stored.width);
 		QCOMPARE(docRes->primary.height, stored.height);
@@ -466,7 +509,7 @@ private slots:
 			avifRWDataFree(&outData);
 		}
 
-		const auto docRes = ImageCodec::decode(fsPath(path));
+		const auto docRes = decodeFile(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(docRes->primary.width, kW);
 		QCOMPARE(docRes->primary.height, kH);
@@ -527,7 +570,7 @@ private slots:
 		QVERIFY(writeBytesFile(path,
 		                       {reinterpret_cast<const uint8_t *>(svg.constData()), static_cast<size_t>(svg.size())}));
 
-		const auto docRes = ImageCodec::decode(fsPath(path));
+		const auto docRes = decodeFile(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QVERIFY2(docRes->primary.width >= 256 && docRes->primary.height >= 256,
 		         "Small SVG was not rasterized to at least 256x256");
@@ -551,7 +594,7 @@ private slots:
 		png_destroy_write_struct(&png, &info);
 		std::fclose(fp);
 
-		const auto docRes = ImageCodec::decode(fsPath(path));
+		const auto docRes = decodeFile(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(docRes->primary.width, 1);
 		QCOMPARE(docRes->primary.height, 1);
@@ -589,12 +632,12 @@ private slots:
 		const QByteArray bytes = f.readAll();
 		QVERIFY(bytes.indexOf("eXIf") > bytes.indexOf("IDAT"));
 
-		const auto probeRes = ImageCodec::probe(fsPath(path));
+		const auto probeRes = probeFile(fsPath(path));
 		QVERIFY2(probeRes.has_value(), probeRes.has_value() ? "" : probeRes.error().c_str());
 		QCOMPARE(probeRes->width, 32);
 		QCOMPARE(probeRes->height, 16);
 
-		const auto docRes = ImageCodec::decode(fsPath(path));
+		const auto docRes = decodeFile(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(static_cast<int>(docRes->geometry.orientation), 6);
 		QVERIFY(docRes->ignored.empty());
@@ -652,7 +695,7 @@ private slots:
 		png_destroy_write_struct(&png, &info);
 		std::fclose(fp);
 
-		const auto docRes = ImageCodec::decode(fsPath(path));
+		const auto docRes = decodeFile(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QStringList ignored;
 		for (const std::string & feature : docRes->ignored)
@@ -664,20 +707,32 @@ private slots:
 	{
 		QTest::addColumn<QString>("filename");
 		QTest::addColumn<QByteArray>("payload");
+		QTest::addColumn<QString>("error");
 
-		QTest::newRow("truncated_jpg") << QStringLiteral("bad.jpg") << QByteArray("\xFF\xD8\xFF\xE0\x00\x10JFIF", 10);
+		QTest::newRow("truncated_jpg") << QStringLiteral("bad.jpg") << QByteArray("\xFF\xD8\xFF\xE0\x00\x10JFIF", 10)
+		                               << QStringLiteral("JpegError");
 		QTest::newRow("truncated_png") << QStringLiteral("bad.png")
-		                               << QByteArray("\x89PNG\r\n\x1A\n\x00\x00\x00\x0DIHDR", 16);
-		QTest::newRow("truncated_jxl") << QStringLiteral("bad.jxl") << QByteArray("\xFF\x0A", 2);
-		QTest::newRow("garbage_avif") << QStringLiteral("bad.avif") << QByteArray("not an avif file at all");
-		QTest::newRow("garbage_webp") << QStringLiteral("bad.webp") << QByteArray("RIFF\x08\x00\x00\x00WEBPVP8 ", 16);
-		QTest::newRow("empty_file") << QStringLiteral("empty.png") << QByteArray();
+		                               << QByteArray("\x89PNG\r\n\x1A\n\x00\x00\x00\x0DIHDR", 16)
+		                               << QStringLiteral("PngError");
+		QTest::newRow("truncated_jxl") << QStringLiteral("bad.jxl") << QByteArray("\xFF\x0A", 2)
+		                               << QStringLiteral("JxlError");
+		QTest::newRow("garbage_avif") << QStringLiteral("bad.avif") << QByteArray("not an avif file at all")
+		                              << QStringLiteral("AvifError");
+		QTest::newRow("garbage_webp") << QStringLiteral("bad.webp") << QByteArray("RIFF\x08\x00\x00\x00WEBPVP8 ", 16)
+		                              << QStringLiteral("WebpError");
+		QTest::newRow("garbage_heic") << QStringLiteral("bad.heic") << QByteArray("not a heic file at all")
+		                              << QStringLiteral("HeifError");
+		QTest::newRow("garbage_svg") << QStringLiteral("bad.svg") << QByteArray("<svg") << QStringLiteral("SvgError");
+		QTest::newRow("unknown_format") << QStringLiteral("bad.bin") << QByteArray("not an image")
+		                                << QStringLiteral("DecoderError");
+		QTest::newRow("empty_file") << QStringLiteral("empty.png") << QByteArray() << QStringLiteral("DecoderError");
 	}
 
 	void testCorruptFilesRejectedCleanly()
 	{
 		QFETCH(QString, filename);
 		QFETCH(QByteArray, payload);
+		QFETCH(QString, error);
 
 		const QString path = m_tmpDir.filePath(filename);
 		QFile f(path);
@@ -686,11 +741,8 @@ private slots:
 			f.write(payload);
 		f.close();
 
-		const auto probeRes = ImageCodec::probe(fsPath(path));
-		QVERIFY2(!probeRes.has_value(), "probe() unexpectedly succeeded on corrupt file");
-
-		const auto decodeRes = ImageCodec::decode(fsPath(path));
-		QVERIFY2(!decodeRes.has_value(), "decode() unexpectedly succeeded on corrupt file");
+		QCOMPARE(thrownDecoderError([&] { (void)ImageCodec::probe(fsPath(path)); }), error);
+		QCOMPARE(thrownDecoderError([&] { (void)ImageCodec::decode(fsPath(path)); }), error);
 	}
 };
 

@@ -6,11 +6,13 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <csetjmp>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <new>
 #include <span>
 #include <string>
 #include <string_view>
@@ -40,6 +42,19 @@ void pngReadCallback(png_structp pngPtr, png_bytep outBytes, png_size_t byteCoun
 	}
 	std::memcpy(outBytes, r->data.data() + r->pos, byteCount);
 	r->pos += byteCount;
+}
+
+/// The message of the fatal error libpng reported last.
+struct PngErrorText
+{
+	std::array<char, 256> text{};
+};
+
+void pngErrorExit(png_structp png, png_const_charp message)
+{
+	auto * error = static_cast<PngErrorText *>(png_get_error_ptr(png));
+	std::snprintf(error->text.data(), error->text.size(), "libpng: %s", message ? message : "unknown error");
+	png_longjmp(png, 1);
 }
 
 // libpng reports fatal errors by longjmp'ing to png_jmpbuf(). In C++ such a jump is undefined behaviour if it skips a
@@ -229,21 +244,21 @@ class PngCodec final : public FormatCodec
 public:
 	bool supportsEncode() const noexcept override { return true; }
 
-	std::expected<ImageProbeInfo, std::string> probe(std::span<const uint8_t> bytes,
-	                                                 const std::filesystem::path & /*path*/) const override
+	ImageProbeInfo probe(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/) const override
 	{
-		png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+		PngErrorText error;
+		png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, &error, pngErrorExit, nullptr);
 		png_infop info = png ? png_create_info_struct(png) : nullptr;
 		if (!png || !info)
 		{
 			if (png)
 				png_destroy_read_struct(&png, &info, nullptr);
-			return std::unexpected("libpng init failed.");
+			throw std::bad_alloc();
 		}
 		if (setjmp(png_jmpbuf(png)))
 		{
 			png_destroy_read_struct(&png, &info, nullptr);
-			return std::unexpected("libpng probe error.");
+			throw PngError(error.text.data());
 		}
 		PngMemReader reader{bytes, 0};
 		png_set_read_fn(png, &reader, pngReadCallback);
@@ -261,20 +276,20 @@ public:
 		return out;
 	}
 
-	std::expected<ImageDocument, std::string> decode(std::span<const uint8_t> bytes,
-	                                                 const std::filesystem::path & /*path*/, int maxDimension,
-	                                                 bool /*decodeGainMap*/) const override
+	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/, int maxDimension,
+	                     bool /*decodeGainMap*/) const override
 	{
-		png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+		PngErrorText error;
+		png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, &error, pngErrorExit, nullptr);
 		png_infop info = png ? png_create_info_struct(png) : nullptr;
 		const auto cleanup = qScopeGuard([&png, &info] { png_destroy_read_struct(&png, &info, nullptr); });
 		if (!png || !info)
-			return std::unexpected("libpng init failed.");
+			throw std::bad_alloc();
 
 		PngMemReader reader{bytes, 0};
 		bool hasAlpha = false;
 		if (!pngReadHeader(png, info, reader, hasAlpha))
-			return std::unexpected("libpng decode error.");
+			throw PngError(error.text.data());
 
 		const int w = static_cast<int>(png_get_image_width(png, info));
 		const int h = static_cast<int>(png_get_image_height(png, info));
@@ -287,7 +302,7 @@ public:
 		for (int y = 0; y < h; ++y)
 			rows[y] = doc.primary.scanLine(y);
 		if (!pngReadPixels(png, rows.data()))
-			return std::unexpected("libpng decode error.");
+			throw PngError(error.text.data());
 		// The pixels are complete, so damage after them costs only the chunks there.
 		if (!pngReadEnd(png, info))
 			doc.ignored.push_back("damaged data after the image");
@@ -308,9 +323,8 @@ public:
 		return doc;
 	}
 
-	std::expected<void, std::string> encode(const std::filesystem::path & dstPath, const ImageDocument & doc,
-	                                        const ExportSettings & settings,
-	                                        const PreparedMetadata & meta) const override
+	void encode(const std::filesystem::path & dstPath, const ImageDocument & doc, const ExportSettings & settings,
+	            const PreparedMetadata & meta) const override
 	{
 		const bool use16 = (doc.primary.format != PixelFormat::Rgba8 && doc.primary.format != PixelFormat::Gray8);
 		const bool hasAlpha = doc.primary.hasAlpha;
@@ -320,7 +334,9 @@ public:
 		const std::span<const uint8_t> icc = settings.stripIcc ? std::span<const uint8_t>{} : iccBytes(doc.color);
 
 		{
+			errno = 0;
 			FILE * fp = std::fopen(dstPath.c_str(), "wb");
+			const int openErrno = errno;
 			png_structp png = fp ? png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr) : nullptr;
 			png_infop info = png ? png_create_info_struct(png) : nullptr;
 			const auto cleanup = qScopeGuard(
@@ -331,18 +347,15 @@ public:
 					    std::fclose(fp);
 			    });
 			if (!fp)
-				return std::unexpected("Failed to open PNG output file.");
+				throw FileError("Cannot create", dstPath, std::error_code(openErrno, std::generic_category()));
 			if (!png || !info)
-				return std::unexpected("libpng write init failed.");
+				throw std::bad_alloc();
 
 			if (!pngWriteImage(png, info, fp, src, use16, hasAlpha, icc, rowBuf.data()))
-			{
-				return std::unexpected("libpng write error.");
-			}
+				throw EncoderError("libpng cannot write the image.");
 		} // Closes the file before Exiv2 reopens it.
 
 		writeExiv2MetadataToFile(dstPath, meta);
-		return {};
 	}
 };
 

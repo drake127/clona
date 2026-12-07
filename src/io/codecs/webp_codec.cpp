@@ -35,14 +35,11 @@ class WebpCodec final : public FormatCodec
 public:
 	bool supportsEncode() const noexcept override { return true; }
 
-	std::expected<ImageProbeInfo, std::string> probe(std::span<const uint8_t> bytes,
-	                                                 const std::filesystem::path & /*path*/) const override
+	ImageProbeInfo probe(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/) const override
 	{
 		WebPBitstreamFeatures feat{};
-		if (WebPGetFeatures(bytes.data(), bytes.size(), &feat) != VP8_STATUS_OK)
-		{
-			return std::unexpected("Invalid WebP header.");
-		}
+		if (const VP8StatusCode status = WebPGetFeatures(bytes.data(), bytes.size(), &feat); status != VP8_STATUS_OK)
+			throw WebpError("libwebp cannot read the header.", status);
 		const WebPData wdata{bytes.data(), bytes.size()};
 		std::unique_ptr<WebPDemuxer, decltype(&WebPDemuxDelete)> demux(WebPDemux(&wdata), WebPDemuxDelete);
 		const ImageGeometry geometry{demux ? webpOrientation(demux.get()) : Orientation::Normal, std::nullopt};
@@ -50,14 +47,13 @@ public:
 		                      geometry.displayHeight(feat.width, feat.height), std::nullopt, "WebP"};
 	}
 
-	std::expected<ImageDocument, std::string> decode(std::span<const uint8_t> bytes,
-	                                                 const std::filesystem::path & /*path*/, int maxDimension,
-	                                                 bool /*decodeGainMap*/) const override
+	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/, int maxDimension,
+	                     bool /*decodeGainMap*/) const override
 	{
 		WebPData wdata{bytes.data(), bytes.size()};
 		std::unique_ptr<WebPDemuxer, decltype(&WebPDemuxDelete)> demux(WebPDemux(&wdata), WebPDemuxDelete);
 		if (!demux)
-			return std::unexpected("WebPDemux failed.");
+			throw WebpError("libwebp cannot read the container.", VP8_STATUS_BITSTREAM_ERROR);
 
 		const int w = static_cast<int>(WebPDemuxGetI(demux.get(), WEBP_FF_CANVAS_WIDTH));
 		const int h = static_cast<int>(WebPDemuxGetI(demux.get(), WEBP_FF_CANVAS_HEIGHT));
@@ -68,7 +64,7 @@ public:
 		if (!WebPDecodeRGBAInto(bytes.data(), bytes.size(), doc.primary.rawData(), doc.primary.sizeInBytes(),
 		                        static_cast<int>(doc.primary.strideBytes)))
 		{
-			return std::unexpected("WebPDecodeRGBAInto failed.");
+			throw WebpError("libwebp cannot decode the image.", VP8_STATUS_BITSTREAM_ERROR);
 		}
 
 		WebPChunkIterator chunk{};
@@ -87,9 +83,8 @@ public:
 		return doc;
 	}
 
-	std::expected<void, std::string> encode(const std::filesystem::path & dstPath, const ImageDocument & doc,
-	                                        const ExportSettings & settings,
-	                                        const PreparedMetadata & meta) const override
+	void encode(const std::filesystem::path & dstPath, const ImageDocument & doc, const ExportSettings & settings,
+	            const PreparedMetadata & meta) const override
 	{
 		const ImageBuffer src = doc.primary.convertToRgba8();
 		uint8_t * webpOut = nullptr;
@@ -107,7 +102,7 @@ public:
 			    WebPEncodeRGBA(src.rawData(), src.width, src.height, static_cast<int>(src.strideBytes), q, &webpOut);
 		}
 		if (!webpOut || webpSize == 0)
-			return std::unexpected("WebPEncode failed.");
+			throw EncoderError("WebPEncode failed.");
 
 		std::vector<uint8_t> finalBytes(webpOut, webpOut + webpSize);
 		WebPFree(webpOut);
@@ -129,11 +124,8 @@ public:
 			}
 		}
 
-		auto wr = writeWholeFile(dstPath, finalBytes);
-		if (!wr)
-			return wr;
+		writeWholeFile(dstPath, finalBytes);
 		writeExiv2MetadataToFile(dstPath, meta);
-		return {};
 	}
 };
 

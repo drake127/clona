@@ -70,6 +70,7 @@ add_custom_command(
 
 # The image model shared by the codecs and the renderer: images, their color and geometry.
 add_library(clona_core STATIC
+    src/core/clona_error.h
     src/core/image_buffer.cpp
     src/core/image_buffer.h
     src/core/image_geometry.cpp
@@ -81,6 +82,7 @@ target_link_libraries(clona_core PRIVATE PkgConfig::LCMS2)
 
 # Image formats to and from the image model.
 add_library(clona_io STATIC
+    src/io/codec_error.h
     src/io/image_codec.cpp
     src/io/image_codec.h
     src/io/iso_gain_map.cpp

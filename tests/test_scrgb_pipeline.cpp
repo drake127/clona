@@ -1,5 +1,6 @@
 #include "image_buffer.h"
 #include "image_codec.h"
+#include "test_helpers_io.h"
 #include "test_helpers_render.h"
 #include "vulkan_renderer.h"
 
@@ -527,7 +528,7 @@ private slots:
 		QVERIFY2(wrote, "Failed to encode synthetic test pattern");
 
 		// 1. Decode via Clona's production ImageCodec.
-		auto decoded = ImageCodec::decode(fsPath(filePath));
+		auto decoded = decodeFile(fsPath(filePath));
 		QVERIFY2(decoded.has_value(), decoded.has_value() ? "" : decoded.error().c_str());
 
 		const ImageDocument & doc = *decoded;

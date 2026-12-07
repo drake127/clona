@@ -2,6 +2,7 @@
 #include "image_buffer.h"
 #include "image_codec.h"
 #include "iso_gain_map.h"
+#include "test_helpers_io.h"
 #include "test_helpers_render.h"
 #include "vulkan_renderer.h"
 
@@ -612,7 +613,7 @@ private slots:
 		}
 
 		// 1. Header-only probe must detect Gain Map without decoding pixels.
-		const auto probeRes = ImageCodec::probe(fsPath(filePath));
+		const auto probeRes = probeFile(fsPath(filePath));
 		QVERIFY2(probeRes.has_value(), probeRes.has_value() ? "" : probeRes.error().c_str());
 		QCOMPARE(probeRes->width, kImgW);
 		QCOMPARE(probeRes->height, kImgH);
@@ -620,7 +621,7 @@ private slots:
 		QVERIFY(std::abs(probeRes->gainMap->gainMapMax[0] - 2.0f) < 0.01f);
 
 		// 2. Full decode with decodeGainMap = true.
-		const auto docRes = ImageCodec::decode(fsPath(filePath), 0, true);
+		const auto docRes = decodeFile(fsPath(filePath), 0, true);
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		const ImageDocument & doc = *docRes;
 		QVERIFY2(doc.gainMap.has_value(), "ImageCodec::decode failed to decode Gain Map");

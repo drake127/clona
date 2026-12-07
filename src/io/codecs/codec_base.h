@@ -8,7 +8,6 @@
 #include <charconv>
 #include <concepts>
 #include <cstdint>
-#include <expected>
 #include <optional>
 #include <span>
 #include <string>
@@ -65,28 +64,22 @@ public:
 	[[nodiscard]] virtual bool supportsEncode() const noexcept { return false; }
 	[[nodiscard]] virtual bool preservesGainMap() const noexcept { return false; }
 
-	[[nodiscard]] virtual std::expected<ImageProbeInfo, std::string>
-	probe(std::span<const uint8_t> bytes, const std::filesystem::path & path) const = 0;
+	[[nodiscard]] virtual ImageProbeInfo probe(std::span<const uint8_t> bytes,
+	                                           const std::filesystem::path & path) const = 0;
 
-	[[nodiscard]] virtual std::expected<core::ImageDocument, std::string> decode(std::span<const uint8_t> bytes,
-	                                                                             const std::filesystem::path & path,
-	                                                                             int maxDimension,
-	                                                                             bool decodeGainMap) const = 0;
+	[[nodiscard]] virtual core::ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & path,
+	                                                 int maxDimension, bool decodeGainMap) const = 0;
 
-	[[nodiscard]] virtual std::expected<void, std::string> encode(const std::filesystem::path & /*dstPath*/,
-	                                                              const core::ImageDocument & /*doc*/,
-	                                                              const ExportSettings & /*settings*/,
-	                                                              const PreparedMetadata & /*meta*/) const
+	virtual void encode(const std::filesystem::path & /*dstPath*/, const core::ImageDocument & /*doc*/,
+	                    const ExportSettings & /*settings*/, const PreparedMetadata & /*meta*/) const
 	{
-		return std::unexpected("Encoding is not supported for this format.");
+		throw EncoderError("Encoding is not supported for this format.");
 	}
 
 	// --- Shared utilities for concrete codec implementations ---
 
-	[[nodiscard]] static std::expected<std::vector<uint8_t>, std::string>
-	readWholeFile(const std::filesystem::path & path);
-	[[nodiscard]] static std::expected<void, std::string> writeWholeFile(const std::filesystem::path & path,
-	                                                                     std::span<const uint8_t> data);
+	[[nodiscard]] static std::vector<uint8_t> readWholeFile(const std::filesystem::path & path);
+	static void writeWholeFile(const std::filesystem::path & path, std::span<const uint8_t> data);
 
 	/// Strips alpha from Rgba8 -> tight RGB8 buffer (3 bytes/px).
 	[[nodiscard]] static std::vector<uint8_t> stripAlphaToRgb8(const core::ImageBuffer & rgba8);

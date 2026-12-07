@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <format>
 #include <vector>
 
 namespace clona::io::codecs
@@ -128,8 +129,7 @@ bool jpegReadPixels(jpeg_decompress_struct & cinfo, uint8_t * dst, size_t stride
 	return true;
 }
 
-std::expected<ImageDocument, std::string> decodeJpegRawBytes(std::span<const uint8_t> bytes, int maxDimension,
-                                                             bool asGray = false)
+ImageDocument decodeJpegRawBytes(std::span<const uint8_t> bytes, int maxDimension, bool asGray = false)
 {
 	jpeg_decompress_struct cinfo{};
 	JpegErrorMgr jerr{};
@@ -138,9 +138,7 @@ std::expected<ImageDocument, std::string> decodeJpegRawBytes(std::span<const uin
 	const auto cleanup = qScopeGuard([&cinfo] { jpeg_destroy_decompress(&cinfo); }); // Safe if never created.
 
 	if (!jpegReadHeader(cinfo, bytes, maxDimension, asGray))
-	{
-		return std::unexpected(std::string("libjpeg decode error: ") + jerr.msg);
-	}
+		throw JpegError(jerr.msg, jerr.pub.msg_code);
 
 	ImageDocument doc;
 	const bool outGray = (cinfo.out_color_space == JCS_GRAYSCALE);
@@ -151,9 +149,7 @@ std::expected<ImageDocument, std::string> decodeJpegRawBytes(std::span<const uin
 		doc.color = IccProfile{std::move(icc)};
 
 	if (!jpegReadPixels(cinfo, doc.primary.rawData(), doc.primary.strideBytes))
-	{
-		return std::unexpected(std::string("libjpeg decode error: ") + jerr.msg);
-	}
+		throw JpegError(jerr.msg, jerr.pub.msg_code);
 	return doc;
 }
 
@@ -310,8 +306,8 @@ bool jpegCompress(jpeg_compress_struct & cinfo, JpegMemoryDestination & dest, co
 	return true;
 }
 
-std::expected<std::vector<uint8_t>, std::string>
-encodeJpegToMemory(const ImageBuffer & img, std::span<const uint8_t> iccProfile, int quality, bool progressive)
+std::vector<uint8_t> encodeJpegToMemory(const ImageBuffer & img, std::span<const uint8_t> iccProfile, int quality,
+                                        bool progressive)
 {
 	const bool isGray = (img.format == PixelFormat::Gray8);
 	const ImageBuffer src = isGray ? img : img.convertToRgba8();
@@ -351,9 +347,7 @@ encodeJpegToMemory(const ImageBuffer & img, std::span<const uint8_t> iccProfile,
 	    });
 
 	if (!jpegCompress(cinfo, dest, src, isGray, std::clamp(quality, 1, 100), progressive, iccMarkers))
-	{
-		return std::unexpected(std::string("libjpeg encode error: ") + jerr.msg);
-	}
+		throw EncoderError(std::string("libjpeg: ") + jerr.msg);
 	return std::vector<uint8_t>(dest.buffer, dest.buffer + (dest.capacity - dest.pub.free_in_buffer));
 }
 
@@ -362,8 +356,7 @@ class JpegCodec final : public FormatCodec
 public:
 	bool supportsEncode() const noexcept override { return true; }
 	bool preservesGainMap() const noexcept override { return true; }
-	std::expected<ImageProbeInfo, std::string> probe(std::span<const uint8_t> bytes,
-	                                                 const std::filesystem::path & /*path*/) const override
+	ImageProbeInfo probe(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/) const override
 	{
 		jpeg_decompress_struct cinfo{};
 		JpegErrorMgr jerr{};
@@ -372,9 +365,7 @@ public:
 		const auto cleanup = qScopeGuard([&cinfo] { jpeg_destroy_decompress(&cinfo); });
 
 		if (!jpegReadHeader(cinfo, bytes, 0, false))
-		{
-			return std::unexpected(std::string("libjpeg probe error: ") + jerr.msg);
-		}
+			throw JpegError(jerr.msg, jerr.pub.msg_code);
 		int w = static_cast<int>(cinfo.image_width);
 		int h = static_cast<int>(cinfo.image_height);
 
@@ -388,59 +379,55 @@ public:
 		return info;
 	}
 
-	std::expected<ImageDocument, std::string> decode(std::span<const uint8_t> bytes,
-	                                                 const std::filesystem::path & /*path*/, int maxDimension,
-	                                                 bool decodeGainMap) const override
+	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/, int maxDimension,
+	                     bool decodeGainMap) const override
 	{
-		auto docRes = decodeJpegRawBytes(bytes, maxDimension, false);
-		if (!docRes)
-			return std::unexpected(docRes.error());
+		ImageDocument doc = decodeJpegRawBytes(bytes, maxDimension, false);
 
 		const int primOrient = readJpegExifOrientationFast(bytes);
-		docRes->geometry.orientation = orientationFromExif(primOrient).value_or(Orientation::Normal);
+		doc.geometry.orientation = orientationFromExif(primOrient).value_or(Orientation::Normal);
 		if (maxDimension > 0)
-			docRes->primary = docRes->primary.downscaleToMaxDim(maxDimension);
+			doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
 
 		if (decodeGainMap)
 		{
 			if (auto extracted = extractJpegGainMapInfo(bytes))
 			{
-				if (auto gmDoc = decodeJpegRawBytes(extracted->jpegSpan, 0, !extracted->params.isMultichannel))
+				// A gain map without an orientation of its own is stored like the primary image.
+				const int gmOrient = readJpegExifOrientationFast(extracted->jpegSpan);
+				if (gmOrient != 1 && gmOrient != primOrient)
 				{
-					// A gain map without an orientation of its own is stored like the primary image.
-					const int gmOrient = readJpegExifOrientationFast(extracted->jpegSpan);
-					if (gmOrient != 1 && gmOrient != primOrient)
+					doc.ignored.push_back("gain map stored in another orientation than the image");
+				}
+				else
+				{
+					try
 					{
-						docRes->ignored.push_back("gain map stored in another orientation than the image");
+						ImageDocument gmDoc =
+						    decodeJpegRawBytes(extracted->jpegSpan, 0, !extracted->params.isMultichannel);
+						doc.gainMap = GainMapData{extracted->params, std::move(gmDoc.primary), {}};
 					}
-					else
+					catch (const JpegError & e)
 					{
-						docRes->gainMap = GainMapData{extracted->params, std::move(gmDoc->primary), {}};
+						doc.ignored.push_back(std::format("gain map that cannot be decoded ({})", e.what()));
 					}
 				}
 			}
 		}
-		return docRes;
+		return doc;
 	}
 
-	std::expected<void, std::string> encode(const std::filesystem::path & dstPath, const ImageDocument & doc,
-	                                        const ExportSettings & settings,
-	                                        const PreparedMetadata & meta) const override
+	void encode(const std::filesystem::path & dstPath, const ImageDocument & doc, const ExportSettings & settings,
+	            const PreparedMetadata & meta) const override
 	{
 		const std::span<const uint8_t> icc = settings.stripIcc ? std::span<const uint8_t>{} : iccBytes(doc.color);
-		auto primRes = encodeJpegToMemory(doc.primary, icc, settings.jpegQuality, settings.jpegProgressive);
-		if (!primRes)
-			return std::unexpected(primRes.error());
-
-		std::vector<uint8_t> primaryBytes = std::move(*primRes);
+		std::vector<uint8_t> primaryBytes =
+		    encodeJpegToMemory(doc.primary, icc, settings.jpegQuality, settings.jpegProgressive);
 		std::vector<uint8_t> gmBytes;
 
 		if (doc.gainMap)
 		{
-			auto gmEnc = encodeJpegToMemory(doc.gainMap->image, {}, 95, false);
-			if (!gmEnc)
-				return std::unexpected(gmEnc.error());
-			gmBytes = std::move(*gmEnc);
+			gmBytes = encodeJpegToMemory(doc.gainMap->image, {}, 95, false);
 
 			try
 			{
@@ -472,7 +459,7 @@ public:
 
 			auto iso = serializeIso214961(doc.gainMap->params);
 			if (!iso)
-				return std::unexpected(iso.error());
+				throw EncoderError(iso.error());
 			injectJpegApp2Segment(gmBytes, buildJpegIsoApp2Payload(*iso));
 		}
 
@@ -518,7 +505,7 @@ public:
 			primaryBytes.insert(primaryBytes.end(), gmBytes.begin(), gmBytes.end());
 		}
 
-		return writeWholeFile(dstPath, primaryBytes);
+		writeWholeFile(dstPath, primaryBytes);
 	}
 };
 

@@ -48,16 +48,12 @@ QSet<QString> supportedExtensions()
 // ImageLoader — stateless, thread-safe native decode for GPU color pipeline
 // -----------------------------------------------------------------------------
 
-std::expected<DecodedImage, std::string> ImageLoader::loadForGpu(const QString & path, int maxDimension)
+DecodedImage ImageLoader::loadForGpu(const QString & path, int maxDimension)
 {
 	// Always decode embedded Gain Map alongside full-res views so GPU shader can toggle HDR in <1 ms
 	// with zero CPU FP16 reconstruction or re-decoding.
 	const bool wantGainMap = (maxDimension == 0);
-	auto docRes = ImageCodec::decode(QFile::encodeName(path).toStdString(), maxDimension, wantGainMap);
-	if (!docRes)
-		return std::unexpected(docRes.error());
-
-	ImageDocument & doc = *docRes;
+	ImageDocument doc = ImageCodec::decode(QFile::encodeName(path).toStdString(), maxDimension, wantGainMap);
 	for (const std::string & feature : doc.ignored)
 	{
 		std::println(stderr, "clona: {}: ignoring {}", path.toStdString(), feature);
@@ -205,6 +201,10 @@ void ImageCache::requestAsync(const QString & path, int maxDimension, int priori
 		    try
 		    {
 			    result = ImageLoader::loadForGpu(key.path, key.maxDim);
+		    }
+		    catch (const ClonaError & e)
+		    {
+			    result = std::unexpected(std::string(e.what()));
 		    }
 		    catch (const std::bad_alloc &)
 		    {
