@@ -5,6 +5,7 @@
 #include <array>
 #include <cctype>
 #include <cstring>
+#include <optional>
 #include <stdexcept>
 
 namespace clona::io
@@ -17,17 +18,58 @@ namespace
 
 using codecs::FormatCodec;
 
-/// Lowercase extension of @p path without the dot.
-std::string lowerExtension(const std::filesystem::path & path)
+/// One readable format: how the file dialogs name it, its extensions (the first is written), its decoder and
+/// encoder, and whether the encoder stores a gain map.
+struct Format
+{
+	ReadableFormat readable;
+	const FormatCodec & (*codec)();
+	std::optional<ExportFormat> exportFormat;
+	bool storesGainMap = false;
+};
+
+constexpr std::array<std::string_view, 1> kJxlExtensions = {"jxl"};
+constexpr std::array<std::string_view, 2> kJpegExtensions = {"jpg", "jpeg"};
+constexpr std::array<std::string_view, 1> kAvifExtensions = {"avif"};
+constexpr std::array<std::string_view, 3> kHeifExtensions = {"heic", "heif", "hif"};
+constexpr std::array<std::string_view, 1> kPngExtensions = {"png"};
+constexpr std::array<std::string_view, 1> kWebpExtensions = {"webp"};
+constexpr std::array<std::string_view, 2> kSvgExtensions = {"svg", "svgz"};
+
+constexpr std::array kFormats = {
+    Format{{"JPEG XL", kJxlExtensions}, codecs::jxlCodec, ExportFormat::Jxl, true},
+    Format{{"JPEG", kJpegExtensions}, codecs::jpegCodec, ExportFormat::Jpeg, true},
+    Format{{"AVIF", kAvifExtensions}, codecs::avifCodec, ExportFormat::Avif, true},
+    Format{{"HEIC", kHeifExtensions}, codecs::heifCodec, ExportFormat::Heic, false},
+    Format{{"PNG", kPngExtensions}, codecs::pngCodec, ExportFormat::Png, false},
+    Format{{"WebP", kWebpExtensions}, codecs::webpCodec, ExportFormat::Webp, false},
+    Format{{"SVG", kSvgExtensions}, codecs::svgCodec, std::nullopt, false},
+};
+
+const Format & formatFor(ExportFormat format) noexcept
+{
+	return *std::ranges::find(kFormats, std::optional(format), &Format::exportFormat);
+}
+
+/// @p text in lowercase ASCII.
+std::string lowercase(std::string_view text)
+{
+	std::string out(text);
+	std::ranges::transform(out, out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	return out;
+}
+
+/// SVG has no signature to recognize it by, only its extension.
+bool isSvgPath(const std::filesystem::path & path)
 {
 	std::string ext = path.extension().string();
 	if (!ext.empty())
 		ext.erase(0, 1);
-	std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-	return ext;
+	return std::ranges::contains(kSvgExtensions, lowercase(ext));
 }
 
-const FormatCodec * codecForBytes(std::span<const uint8_t> head, const std::filesystem::path & path)
+/// The decoder for the file starting with @p head, recognized by its signature.
+const FormatCodec * codecForBytes(std::span<const uint8_t> head)
 {
 	if (head.size() >= 12)
 	{
@@ -72,48 +114,7 @@ const FormatCodec * codecForBytes(std::span<const uint8_t> head, const std::file
 	if (head.size() >= 2 && head[0] == 0xFF && head[1] == 0x0A)
 		return &codecs::jxlCodec();
 
-	const std::string ext = lowerExtension(path);
-	if (ext == "svg" || ext == "svgz")
-		return &codecs::svgCodec();
-	if (ext == "jxl")
-		return &codecs::jxlCodec();
-	if (ext == "jpg" || ext == "jpeg")
-		return &codecs::jpegCodec();
-	if (ext == "avif")
-		return &codecs::avifCodec();
-	if (ext == "heic" || ext == "heif" || ext == "hif")
-		return &codecs::heifCodec();
-	if (ext == "png")
-		return &codecs::pngCodec();
-	if (ext == "webp")
-		return &codecs::webpCodec();
 	return nullptr;
-}
-
-const FormatCodec * codecForExportFormat(ExportFormat format) noexcept
-{
-	switch (format)
-	{
-	case ExportFormat::Jxl:
-		return &codecs::jxlCodec();
-	case ExportFormat::Jpeg:
-		return &codecs::jpegCodec();
-	case ExportFormat::Avif:
-		return &codecs::avifCodec();
-	case ExportFormat::Heic:
-		return &codecs::heifCodec();
-	case ExportFormat::Png:
-		return &codecs::pngCodec();
-	case ExportFormat::Webp:
-		return &codecs::webpCodec();
-	}
-	return nullptr;
-}
-
-bool isSvgPath(const std::filesystem::path & path)
-{
-	const std::string ext = lowerExtension(path);
-	return ext == "svg" || ext == "svgz";
 }
 
 /// Reduces @p doc to fit into @p region as displayed, its gain map to the size of the image at most.
@@ -142,7 +143,7 @@ ImageDocument decodeFile(const std::filesystem::path & path, const std::optional
 	{
 		const std::vector<uint8_t> bytes = FormatCodec::readWholeFile(path);
 		codecs::throwIfStopped(stop);
-		const FormatCodec * codec = codecForBytes(bytes, path);
+		const FormatCodec * codec = codecForBytes(bytes);
 		if (!codec)
 			throw DecoderError("Unknown image format.");
 		doc = codec->decode(bytes, path, region, stop);
@@ -177,15 +178,13 @@ void encodeFile(const std::filesystem::path & dstPath, const ImageDocument & doc
 		encodeFile(dstPath, cropped, format, settings);
 		return;
 	}
-	const FormatCodec * codec = codecForExportFormat(format);
-	if (!codec)
-		throw EncoderError("Unsupported export format.");
+	const FormatCodec & codec = formatFor(format).codec();
 
 	const bool stripGContainer = (format != ExportFormat::Jpeg);
 	const codecs::PreparedMetadata meta =
 	    FormatCodec::prepareMetadata(doc.metadata, settings.stripExif, doc.primary.width, doc.primary.height,
 		                             doc.geometry.orientation, stripGContainer);
-	codec->encode(dstPath, doc, settings, meta);
+	codec.encode(dstPath, doc, settings, meta);
 }
 
 } // namespace
@@ -207,29 +206,34 @@ Task ImageCodec::encode(ThreadPool & pool, std::filesystem::path dstPath, std::s
 
 bool ImageCodec::formatPreservesGainMap(ExportFormat format) noexcept
 {
-	const FormatCodec * codec = codecForExportFormat(format);
-	return codec && codec->preservesGainMap();
+	return formatFor(format).storesGainMap;
 }
 
 std::span<const ReadableFormat> ImageCodec::readableFormats() noexcept
 {
-	static constexpr std::array<std::string_view, 1> kJxl = {"jxl"};
-	static constexpr std::array<std::string_view, 2> kJpeg = {"jpg", "jpeg"};
-	static constexpr std::array<std::string_view, 1> kAvif = {"avif"};
-	static constexpr std::array<std::string_view, 3> kHeif = {"heic", "heif", "hif"};
-	static constexpr std::array<std::string_view, 1> kPng = {"png"};
-	static constexpr std::array<std::string_view, 1> kWebp = {"webp"};
-	static constexpr std::array<std::string_view, 2> kSvg = {"svg", "svgz"};
-	static constexpr std::array<ReadableFormat, 7> kFormats = {{
-	    {"JPEG XL", kJxl},
-	    {"JPEG", kJpeg},
-	    {"AVIF", kAvif},
-	    {"HEIC", kHeif},
-	    {"PNG", kPng},
-	    {"WebP", kWebp},
-	    {"SVG", kSvg},
-	}};
-	return kFormats;
+	static constexpr auto kReadable = []
+	{
+		std::array<ReadableFormat, kFormats.size()> readable{};
+		std::ranges::transform(kFormats, readable.begin(), &Format::readable);
+		return readable;
+	}();
+	return kReadable;
+}
+
+std::string_view extensionForFormat(ExportFormat format) noexcept
+{
+	return formatFor(format).readable.extensions.front();
+}
+
+std::optional<ExportFormat> formatFromExtension(std::string_view extension)
+{
+	const std::string ext = lowercase(extension);
+	for (const Format & format : kFormats)
+	{
+		if (std::ranges::contains(format.readable.extensions, ext))
+			return format.exportFormat;
+	}
+	return std::nullopt;
 }
 
 } // namespace clona::io

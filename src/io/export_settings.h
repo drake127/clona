@@ -1,7 +1,5 @@
 #pragma once
 
-#include <algorithm>
-#include <cctype>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -49,45 +47,10 @@ struct ExportSettings
 	bool webpLossless = false;
 };
 
-/// Returns canonical lowercase file extension for a concrete ExportFormat.
-[[nodiscard]] constexpr std::string_view extensionForFormat(ExportFormat fmt) noexcept
-{
-	switch (fmt)
-	{
-	case ExportFormat::Jxl:
-		return "jxl";
-	case ExportFormat::Jpeg:
-		return "jpg";
-	case ExportFormat::Png:
-		return "png";
-	case ExportFormat::Heic:
-		return "heic";
-	case ExportFormat::Avif:
-		return "avif";
-	case ExportFormat::Webp:
-		return "webp";
-	}
-	return {};
-}
+/// The extension a file of @p format is written with, lowercase and without the dot.
+[[nodiscard]] std::string_view extensionForFormat(ExportFormat format) noexcept;
 
-/// Maps a file suffix (e.g. "jpg", "jxl", "heif", case-insensitive) to an ExportFormat, if Clona writes it.
-[[nodiscard]] inline std::optional<ExportFormat> formatFromExtension(std::string_view suffix)
-{
-	std::string ext(suffix);
-	std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-	if (ext == "jxl")
-		return ExportFormat::Jxl;
-	if (ext == "jpg" || ext == "jpeg")
-		return ExportFormat::Jpeg;
-	if (ext == "png")
-		return ExportFormat::Png;
-	if (ext == "heic" || ext == "heif")
-		return ExportFormat::Heic;
-	if (ext == "avif")
-		return ExportFormat::Avif;
-	if (ext == "webp")
-		return ExportFormat::Webp;
-	return std::nullopt;
-}
+/// The format Clona writes files with the extension @p extension (case-insensitive) in, if any.
+[[nodiscard]] std::optional<ExportFormat> formatFromExtension(std::string_view extension);
 
 } // namespace clona::io

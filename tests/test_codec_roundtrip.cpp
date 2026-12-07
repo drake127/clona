@@ -206,6 +206,8 @@ private slots:
 		QCOMPARE(formatFromExtension("JPEG"), std::optional(ExportFormat::Jpeg));
 		QCOMPARE(formatFromExtension("heif"), std::optional(ExportFormat::Heic));
 		QCOMPARE(formatFromExtension("unknown"), std::nullopt);
+		QCOMPARE(formatFromExtension("svg"), std::nullopt); // read, not written
+		QVERIFY(!ImageCodec::formatPreservesGainMap(ExportFormat::Png));
 	}
 
 	void testEncodeRejectsEmptyImage()

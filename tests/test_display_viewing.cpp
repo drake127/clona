@@ -740,12 +740,21 @@ private slots:
 		                               << QStringLiteral("PngError");
 		QTest::newRow("truncated_jxl") << QStringLiteral("bad.jxl") << QByteArray("\xFF\x0A", 2)
 		                               << QStringLiteral("JxlError");
-		QTest::newRow("garbage_avif") << QStringLiteral("bad.avif") << QByteArray("not an avif file at all")
-		                              << QStringLiteral("AvifError");
+		QTest::newRow("truncated_avif") << QStringLiteral("bad.avif")
+		                                << QByteArray("\0\0\0\x18"
+		                                              "ftypavif\0\0\0\0avifmif1",
+		                                              24)
+		                                << QStringLiteral("AvifError");
 		QTest::newRow("garbage_webp") << QStringLiteral("bad.webp") << QByteArray("RIFF\x08\x00\x00\x00WEBPVP8 ", 16)
 		                              << QStringLiteral("WebpError");
-		QTest::newRow("garbage_heic") << QStringLiteral("bad.heic") << QByteArray("not a heic file at all")
-		                              << QStringLiteral("HeifError");
+		QTest::newRow("truncated_heic") << QStringLiteral("bad.heic")
+		                                << QByteArray("\0\0\0\x18"
+		                                              "ftypheic\0\0\0\0mif1heic",
+		                                              24)
+		                                << QStringLiteral("HeifError");
+		// A file is recognized by its signature, not by its extension.
+		QTest::newRow("garbage_avif") << QStringLiteral("garbage.avif") << QByteArray("not an avif file at all")
+		                              << QStringLiteral("DecoderError");
 		QTest::newRow("garbage_svg") << QStringLiteral("bad.svg") << QByteArray("<svg") << QStringLiteral("SvgError");
 		QTest::newRow("unknown_format") << QStringLiteral("bad.bin") << QByteArray("not an image")
 		                                << QStringLiteral("DecoderError");
