@@ -17,9 +17,16 @@ namespace
 // Exiv2 initializes the XMP Toolkit lazily and unsynchronized on first use, which would happen concurrently
 // from decode workers, and frees the namespaces it registers for unknown XMP schemas only in terminate().
 // Initialize it during static initialization, before any thread exists, and terminate it after main().
+// Exiv2 knows the prefixes of Ultra HDR only once a file has declared them; until then, keys with them throw.
 struct xmp_parser_session
 {
-	xmp_parser_session() { Exiv2::XmpParser::initialize(); }
+	xmp_parser_session()
+	{
+		Exiv2::XmpParser::initialize();
+		Exiv2::XmpProperties::registerNs("http://ns.adobe.com/hdr-gain-map/1.0/", "hdrgm");
+		Exiv2::XmpProperties::registerNs("http://ns.google.com/photos/1.0/container/", "Container");
+		Exiv2::XmpProperties::registerNs("http://ns.google.com/photos/1.0/container/item/", "Item");
+	}
 	~xmp_parser_session() { Exiv2::XmpParser::terminate(); }
 	xmp_parser_session(const xmp_parser_session &) = delete;
 	xmp_parser_session & operator=(const xmp_parser_session &) = delete;

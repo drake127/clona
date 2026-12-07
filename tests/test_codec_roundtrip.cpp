@@ -544,20 +544,24 @@ private slots:
 	void test_metadata_round_trip_data()
 	{
 		QTest::addColumn<int>("format");
+		QTest::addColumn<bool>("gain_map");
 		const std::pair<const char *, export_format> formats[] = {
 		    {"JPEG", export_format::jpeg}, {"JXL", export_format::jxl}, {"HEIC", export_format::heic},
 		    {"AVIF", export_format::avif}, {"PNG", export_format::png}, {"WebP", export_format::webp},
 		};
 		for (const auto & [name, fmt] : formats)
-			QTest::newRow(name) << static_cast<int>(fmt);
+			QTest::newRow(name) << static_cast<int>(fmt) << false;
+		// Ultra HDR describes its gain map in XMP besides the image's own metadata.
+		QTest::newRow("JPEG_gain_map") << static_cast<int>(export_format::jpeg) << true;
 	}
 
 	/// The metadata of a document is written with it and read back when it is decoded.
 	void test_metadata_round_trip()
 	{
 		QFETCH(int, format);
+		QFETCH(bool, gain_map);
 		const auto fmt = static_cast<export_format>(format);
-		image_document src = make_solid_red_doc(false);
+		image_document src = gain_map ? make_ultra_hdr_red_doc() : make_solid_red_doc(false);
 		src.metadata =
 		    image_metadata(build_exif(false),
 			               "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF "
@@ -579,6 +583,12 @@ private slots:
 		QVERIFY(dec->metadata.exif().exposure_time &&
 		        std::abs(*dec->metadata.exif().exposure_time - 1.0 / 250.0) < 1e-12);
 		QVERIFY(dec->metadata.xmp_packet().find("Rating") != std::string_view::npos);
+		if (gain_map)
+		{
+			QVERIFY(dec->gain_map.has_value());
+			QVERIFY(dec->metadata.xmp_packet().find("hdrgm:Version") != std::string_view::npos);
+			QVERIFY(dec->metadata.xmp_packet().find("GainMap") != std::string_view::npos);
+		}
 
 		export_settings strip;
 		strip.strip_exif = true;

@@ -436,7 +436,9 @@ public:
 					if (!gm_bytes.empty())
 					{
 						xmp["Xmp.hdrgm.Version"] = "1.0";
-						xmp["Xmp.Container.Directory"] = "";
+						Exiv2::XmpTextValue directory;
+						directory.setXmpArrayType(Exiv2::XmpValue::xaSeq);
+						xmp.add(Exiv2::XmpKey("Xmp.Container.Directory"), &directory);
 						xmp["Xmp.Container.Directory[1]/Container:Item/Item:Mime"] = "image/jpeg";
 						xmp["Xmp.Container.Directory[1]/Container:Item/Item:Semantic"] = "Primary";
 						xmp["Xmp.Container.Directory[2]/Container:Item/Item:Mime"] = "image/jpeg";
