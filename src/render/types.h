@@ -3,14 +3,14 @@
 namespace clona::render
 {
 
-/// Selectable libplacebo downscaling filter (always runs in linear light).
+/// How an image is reduced (in linear light).
 enum class downscaler
 {
 	hermite,
 	mitchell,
 };
 
-/// Selectable upscaling filter; nearest-neighbor shows the pixels of the image as blocks.
+/// How an image is magnified; nearest-neighbor shows the pixels of the image as blocks.
 enum class upscaler
 {
 	auto_nearest,      ///< EWA LanczosSharp below 400 %, nearest-neighbor from 400 % on.

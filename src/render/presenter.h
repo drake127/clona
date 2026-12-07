@@ -36,7 +36,6 @@ struct frame_metrics
 /// How a frame is drawn besides its tiles.
 struct frame_options
 {
-	render::downscaler downscaler = render::downscaler::hermite;
 	highlight_rect highlight{};
 };
 

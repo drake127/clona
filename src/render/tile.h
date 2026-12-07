@@ -16,6 +16,13 @@ enum class scale_mode
 	one_to_one, ///< One physical pixel per pixel of the file the image was decoded from.
 };
 
+/// What a tile shows instead of the plain image.
+enum class filter
+{
+	none,
+	gamut, ///< Dimmed gray inside sRGB, magenta outside it, amber above SDR white.
+};
+
 /// A point in physical pixels, or in normalized image coordinates.
 struct point_f
 {
@@ -32,14 +39,9 @@ struct tile_view
 	/// independent of the resolution, it stays when a preview is replaced by the full image.
 	point_f center{0.5f, 0.5f};
 	render::upscaler upscaler = render::upscaler::auto_nearest;
+	render::downscaler downscaler = render::downscaler::hermite;
 	bool gain_map = true; ///< Weights the gain map of the image, if it has one, by the display's headroom.
-};
-
-/// A diagnostic view of a tile's image.
-enum class visualization
-{
-	none,
-	gamut, ///< Dimmed gray inside sRGB, magenta outside it, amber above SDR white.
+	render::filter filter = render::filter::none;
 };
 
 /// One image in a rectangle of the frame, clipped to it.
@@ -48,7 +50,6 @@ struct tile
 	core::rect_f rect; ///< In top-left physical pixels of the frame.
 	std::shared_ptr<const render_image> image;
 	tile_view view;
-	visualization vis = visualization::none;
 };
 
 /// Where the whole displayed image of @p t lies in the frame, possibly beyond its tile. Empty without an image.

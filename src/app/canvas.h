@@ -60,12 +60,12 @@ public:
 	void togglePixelized();
 	[[nodiscard]] render::upscaler upscaler() const noexcept { return m_view.upscaler; }
 	void setDownscaler(render::downscaler filter);
-	[[nodiscard]] render::downscaler downscaler() const noexcept { return m_downscaler; }
+	[[nodiscard]] render::downscaler downscaler() const noexcept { return m_view.downscaler; }
 	void setGamutOverlay(bool enabled);
 	void toggleGamutOverlay();
-	[[nodiscard]] bool gamutOverlay() const noexcept { return m_gamutOverlay; }
+	[[nodiscard]] bool gamutOverlay() const noexcept { return m_view.filter == render::filter::gamut; }
 	void setUltraHdrEnabled(bool enabled);
-	[[nodiscard]] bool ultraHdrEnabled() const noexcept { return m_ultraHdrEnabled; }
+	[[nodiscard]] bool ultraHdrEnabled() const noexcept { return m_view.gain_map; }
 	void resetFit();
 	void setOneToOne();
 	void zoomBy(float factor);
@@ -143,9 +143,6 @@ private:
 	int m_index = 0;
 	ViewMode m_viewMode = ViewMode::Single;
 	int m_browseTileSize = kDefaultTileSize;
-	render::downscaler m_downscaler = render::downscaler::hermite;
-	bool m_gamutOverlay = false;
-	bool m_ultraHdrEnabled = true;
 
 	std::shared_ptr<render::device> m_device; ///< Only the canvas owns it; its images and presenter keep it too.
 	core::thread_pool m_pool;                 ///< Decodes, uploads and creates the device.
@@ -170,7 +167,7 @@ private:
 	bool m_scrollAnimating = false;
 	QElapsedTimer m_scrollAnimTimer;
 
-	render::tile_view m_view; ///< Of the tiles outside Browse mode.
+	render::tile_view m_view; ///< Of all tiles; Browse shows whole images, smoothly.
 	QPointF m_pressPos;
 	QPointF m_lastPos;
 };

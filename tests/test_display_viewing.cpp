@@ -345,14 +345,14 @@ private slots:
 		QVERIFY(compare_rect(image_rect(tile), {after.x0 + 10.0f, after.y0 - 4.0f, after.x1 + 10.0f, after.y1 - 4.0f}));
 	}
 
-	/// A visualization replaces the pixels of its tile, not the background around it.
-	void test_visualization_stays_in_its_tile()
+	/// A filter replaces the pixels of its tile, not the background around it.
+	void test_filter_stays_in_its_tile()
 	{
 		render::tile tile = tile_of(prepare_now(*gpu_, document_of(make_quadrant_rgba8(16, 16))));
 		tile.rect = {16.0f, 16.0f, 32.0f, 32.0f};
 		image_buffer plain;
 		QVERIFY(capture_tiles(*gpu_, std::span(&tile, 1), 48, 48, plain));
-		tile.vis = visualization::gamut;
+		tile.view.filter = render::filter::gamut;
 		image_buffer gamut;
 		QVERIFY(capture_tiles(*gpu_, std::span(&tile, 1), 48, 48, gamut));
 

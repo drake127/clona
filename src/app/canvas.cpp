@@ -153,25 +153,25 @@ void Canvas::setScrollY(int physicalPx)
 
 void Canvas::setGamutOverlay(bool enabled)
 {
-	if (m_gamutOverlay == enabled)
+	if (gamutOverlay() == enabled)
 		return;
-	m_gamutOverlay = enabled;
-	emit gamutOverlayChanged(m_gamutOverlay);
+	m_view.filter = enabled ? render::filter::gamut : render::filter::none;
+	emit gamutOverlayChanged(enabled);
 	emit statusChanged();
 	scheduleRender();
 }
 
 void Canvas::toggleGamutOverlay()
 {
-	setGamutOverlay(!m_gamutOverlay);
+	setGamutOverlay(!gamutOverlay());
 }
 
 void Canvas::setUltraHdrEnabled(bool enabled)
 {
-	if (m_ultraHdrEnabled == enabled)
+	if (m_view.gain_map == enabled)
 		return;
-	m_ultraHdrEnabled = enabled;
-	emit ultraHdrChanged(m_ultraHdrEnabled);
+	m_view.gain_map = enabled;
+	emit ultraHdrChanged(enabled);
 	emit statusChanged();
 	scheduleRender();
 }
@@ -238,9 +238,9 @@ void Canvas::togglePixelized()
 
 void Canvas::setDownscaler(render::downscaler filter)
 {
-	if (m_downscaler == filter)
+	if (m_view.downscaler == filter)
 		return;
-	m_downscaler = filter;
+	m_view.downscaler = filter;
 	emit statusChanged();
 	scheduleRender();
 }
@@ -297,11 +297,15 @@ render::tile Canvas::tileFor(const LayoutCell & cell, const PhotoItem & item) co
 	    .rect = {r.x + pad, r.y + pad, r.x + pad + std::max(r.w - 2.0f * pad, 1.0f),
 		         r.y + pad + std::max(r.h - 2.0f * pad, 1.0f)},
 	    .image = item.image,
-	    // Browse shows the whole images, smoothly.
-	    .view = browse ? tile_view{.upscaler = render::upscaler::ewa_lanczos_sharp} : m_view,
+	    .view = m_view,
 	};
-	tile.view.gain_map = m_ultraHdrEnabled;
-	tile.vis = m_gamutOverlay ? visualization::gamut : visualization::none;
+	if (browse)
+	{
+		tile.view.mode = scale_mode::fit;
+		tile.view.zoom = 1.0f;
+		tile.view.center = {0.5f, 0.5f};
+		tile.view.upscaler = render::upscaler::ewa_lanczos_sharp;
+	}
 	return tile;
 }
 
@@ -564,7 +568,7 @@ void Canvas::renderFrame()
 
 	m_surface->setSize({reqW, reqH});
 	frame_metrics metrics{};
-	if (m_presenter->render(tiles, {m_downscaler, highlight}, metrics))
+	if (m_presenter->render(tiles, {highlight}, metrics))
 	{
 		m_metrics = metrics;
 		if (metrics.changed)
@@ -1038,7 +1042,7 @@ QString Canvas::currentStatusText() const
 	                                  .arg(m_metrics.out_bits)
 	                                  .arg(m_metrics.output.peak_nits / sdr_white_nits, 0, 'f', 1)
 	                            : QStringLiteral("%1-bit Vulkan BT.2020 Gamma 2.2 (SDR)").arg(m_metrics.out_bits);
-	const QString gamutTag = m_gamutOverlay ? QStringLiteral("  |  GAMUT OVERLAY") : QString();
+	const QString gamutTag = gamutOverlay() ? QStringLiteral("  |  GAMUT OVERLAY") : QString();
 	const QString rejectedTag =
 	    m_metrics.output_rejected ? QStringLiteral("  |  COMPOSITOR REJECTED THE OUTPUT FOR THIS DISPLAY") : QString();
 
@@ -1056,7 +1060,7 @@ QString Canvas::currentStatusText() const
 		    .arg(m_files.size())
 		    .arg(fname)
 		    .arg(m_layout.cols)
-		    .arg(item.displayColorSpace(m_ultraHdrEnabled))
+		    .arg(item.displayColorSpace(m_view.gain_map))
 		    .arg(outMode)
 		    .arg(gamutTag + rejectedTag);
 	}
@@ -1076,7 +1080,7 @@ QString Canvas::currentStatusText() const
 	const int pct = qRound(scale * 100.0f);
 	const QString upName = nearest ? QStringLiteral("Nearest") : QStringLiteral("EWA LanczosSharp");
 	const QString downName =
-	    (m_downscaler == downscaler::hermite) ? QStringLiteral("Hermite") : QStringLiteral("Mitchell");
+	    (m_view.downscaler == downscaler::hermite) ? QStringLiteral("Hermite") : QStringLiteral("Mitchell");
 
 	return QStringLiteral("[%1/%2] %3  |  %4×%5  |  %6  |  %7%  |  %8 / %9  |  %10%11")
 	    .arg(m_index + 1)
@@ -1084,7 +1088,7 @@ QString Canvas::currentStatusText() const
 	    .arg(fname)
 	    .arg(item.displaySize().width)
 	    .arg(item.displaySize().height)
-	    .arg(item.displayColorSpace(m_ultraHdrEnabled))
+	    .arg(item.displayColorSpace(m_view.gain_map))
 	    .arg(pct)
 	    .arg(upName)
 	    .arg(downName)

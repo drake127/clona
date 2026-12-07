@@ -115,7 +115,7 @@ constexpr pl_hook universal_gamut_hook{
 /// Uses colorimetric gamut mapping (pl_gamut_map_clip) so libplacebo's perceptual 3D-LUT gamut
 /// mapper does not desaturate ICC-profiled sRGB / P3 / AdobeRGB / BT.2020 primaries on either
 /// the linear scRGB scene or the BT.2020 outputs.
-pl_render_params make_still_render_params(downscaler downscaler, bool gamut_overlay) noexcept
+pl_render_params make_still_render_params(bool gamut_overlay = false) noexcept
 {
 	static const pl_color_map_params still_color_map_params = []()
 	{
@@ -130,7 +130,7 @@ pl_render_params make_still_render_params(downscaler downscaler, bool gamut_over
 	params.deband_params = nullptr;
 	params.peak_detect_params = nullptr;
 	params.color_map_params = &still_color_map_params;
-	params.downscaler = (downscaler == downscaler::hermite) ? &pl_filter_hermite : &pl_filter_mitchell;
+	params.downscaler = &pl_filter_hermite;
 	params.background = PL_CLEAR_COLOR;
 	params.border = PL_CLEAR_SKIP;
 	static constexpr const pl_hook * gamut_hooks[] = {&universal_gamut_hook};
@@ -198,7 +198,8 @@ struct tile_draw
 	int clockwise_turns = 0;
 	float dst_x0 = 0.0f, dst_y0 = 0.0f, dst_x1 = 0.0f, dst_y1 = 0.0f; ///< Clipped rect in top-left physical pixels.
 	bool nearest_upscale = false;
-	visualization vis = visualization::none;
+	render::downscaler downscaler = render::downscaler::hermite;
+	render::filter filter = render::filter::none;
 };
 
 /// Where @p t is drawn in a @p frame_w x @p frame_h frame, or nothing when none of it is visible.
@@ -244,7 +245,8 @@ std::optional<tile_draw> place(const tile & t, int frame_w, int frame_h) noexcep
 	    .dst_x1 = clip_x1,
 	    .dst_y1 = clip_y1,
 	    .nearest_upscale = upscales_nearest(t),
-	    .vis = t.vis,
+	    .downscaler = t.view.downscaler,
+	    .filter = t.view.filter,
 	};
 }
 
@@ -493,7 +495,7 @@ struct presenter::impl
 
 	/// Composes the scene into scene_tex: the cleared background, @p highlight, and @p tiles blended over them in
 	/// linear light. Nothing is tone-mapped. Rects are top-left based. Returns whether every tile was drawn.
-	bool compose_scene(downscaler downscaler, const highlight_rect & highlight, std::span<const tile_draw> tiles)
+	bool compose_scene(const highlight_rect & highlight, std::span<const tile_draw> tiles)
 	{
 		const float clear_rgba[4] = {clear_gray_linear, clear_gray_linear, clear_gray_linear, 1.0f};
 		pl_tex_clear(gpu, scene_tex, clear_rgba);
@@ -518,7 +520,7 @@ struct presenter::impl
 			pl_render_image(renderer.get(), &bg_src, &scene, &bg_params);
 		}
 
-		pl_render_params base_params = make_still_render_params(downscaler, false);
+		pl_render_params base_params = make_still_render_params();
 		// Tiles are blended onto the background in linear light. libplacebo's own background color would be
 		// taken as sRGB and scaled to the scene's peak.
 		base_params.background = PL_CLEAR_SKIP;
@@ -531,6 +533,7 @@ struct presenter::impl
 
 			pl_render_params params = base_params;
 			params.upscaler = tile.nearest_upscale ? &pl_filter_nearest : &pl_filter_ewa_lanczossharp;
+			params.downscaler = (tile.downscaler == downscaler::hermite) ? &pl_filter_hermite : &pl_filter_mitchell;
 
 			pl_frame src_frame = make_tile_src_frame(tile);
 			src_frame.crop = {tile.src_x0, tile.src_y0, tile.src_x1, tile.src_y1};
@@ -655,7 +658,7 @@ struct presenter::impl
 		src.crop = crop;
 		pl_frame dst = texture_frame(adapted_tex, scene_color(display_peak_nits));
 		dst.crop = crop;
-		pl_render_params params = make_still_render_params(downscaler::hermite, false);
+		pl_render_params params = make_still_render_params();
 		params.upscaler = &pl_filter_nearest;
 		params.background = PL_CLEAR_SKIP;
 		return pl_render_image(renderer.get(), &src, &dst, &params);
@@ -716,7 +719,7 @@ struct presenter::impl
 	/// Composes @p tiles into the scene, adapts it to a display peaking at @p display_peak_nits (if any) and draws the
 	/// result into the whole @p target, which has the color it is described with and is stored bottom-up when
 	/// @p flipped. Without a display, @p target gets the scene itself. Returns whether every tile was drawn.
-	bool compose_frame(pl_frame & target, bool flipped, std::optional<float> display_peak_nits, downscaler downscaler,
+	bool compose_frame(pl_frame & target, bool flipped, std::optional<float> display_peak_nits,
 	                   const highlight_rect & highlight, std::span<const tile_draw> tiles)
 	{
 		const int w = target.planes[0].texture->params.w;
@@ -724,7 +727,7 @@ struct presenter::impl
 		if (!ensure_frame_tex(scene_tex, w, h))
 			return false;
 
-		bool all_drawn = compose_scene(downscaler, highlight, tiles);
+		bool all_drawn = compose_scene(highlight, tiles);
 		pl_tex shown = scene_tex;
 		float shown_peak_nits = pq_peak_nits;
 		if (display_peak_nits)
@@ -738,7 +741,7 @@ struct presenter::impl
 		pl_frame src = texture_frame(shown, scene_color(shown_peak_nits));
 		const auto draw = [&](const pl_rect2d & rect, bool gamut_overlay)
 		{
-			pl_render_params params = make_still_render_params(downscaler, gamut_overlay);
+			pl_render_params params = make_still_render_params(gamut_overlay);
 			params.upscaler = &pl_filter_nearest;
 			const auto x0 = static_cast<float>(rect.x0);
 			const auto y0 = static_cast<float>(rect.y0);
@@ -750,11 +753,11 @@ struct presenter::impl
 			return pl_render_image(renderer.get(), &src, &target, &params);
 		};
 		all_drawn = draw({0, 0, w, h}, false) && all_drawn;
-		// Visualizations replace the pixels of their tiles, not the background around them.
+		// Filters replace the pixels of their tiles, not the background around them.
 		for (const tile_draw & tile : tiles)
 		{
 			const pl_rect2d rect = tile_pixel_rect(tile, w, h);
-			if (tile.vis == visualization::gamut && rect.x1 > rect.x0 && rect.y1 > rect.y0)
+			if (tile.filter == filter::gamut && rect.x1 > rect.x0 && rect.y1 > rect.y0)
 				all_drawn = draw(rect, true) && all_drawn;
 		}
 		return all_drawn;
@@ -880,7 +883,7 @@ bool presenter::render(std::span<const tile> tiles, const frame_options & option
 	pl_frame dst_frame{};
 	pl_frame_from_swapchain(&dst_frame, &sw_frame);
 	dst_frame.color = output_color(output);
-	impl_->compose_frame(dst_frame, sw_frame.flipped, output.peak_nits, options.downscaler, options.highlight,
+	impl_->compose_frame(dst_frame, sw_frame.flipped, output.peak_nits, options.highlight,
 	                     place(tiles, total_w, total_h));
 
 	if (pl_swapchain_submit_frame(swapchain))
@@ -924,8 +927,8 @@ bool presenter::capture(std::span<const tile> tiles, capture_stage stage, image_
 		display_peak_nits = output.peak_nits;
 		dst_frame.color = encoded ? output_color(output) : scene_color(output.peak_nits);
 	}
-	const bool rendered = impl_->compose_frame(dst_frame, false, display_peak_nits, options.downscaler,
-	                                           options.highlight, place(tiles, size.width, size.height));
+	const bool rendered = impl_->compose_frame(dst_frame, false, display_peak_nits, options.highlight,
+	                                           place(tiles, size.width, size.height));
 
 	bool downloaded = false;
 	if (rendered)

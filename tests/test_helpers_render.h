@@ -154,9 +154,9 @@ inline bool render_tile(test_gpu & gpu, const render::tile & tile, core::image_b
 	render::tile placed = tile;
 	placed.rect = {0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)};
 	if (gamut_overlay)
-		placed.vis = render::visualization::gamut;
-	return capture_tiles(gpu, std::span<const render::tile>(&placed, 1), w, h, out, display, encode_output,
-	                     {.downscaler = downscaler});
+		placed.view.filter = render::filter::gamut;
+	placed.view.downscaler = downscaler;
+	return capture_tiles(gpu, std::span<const render::tile>(&placed, 1), w, h, out, display, encode_output);
 }
 
 } // namespace clona::test_helpers
