@@ -90,11 +90,11 @@ add_library(clona_io STATIC
     src/io/codec_error.h
     src/io/image_codec.cpp
     src/io/image_codec.h
-    src/io/iso_gain_map.cpp
-    src/io/iso_gain_map.h
     src/io/export_settings.h
     src/io/codecs/codec_base.cpp
     src/io/codecs/codec_base.h
+    src/io/codecs/iso_gain_map.cpp
+    src/io/codecs/iso_gain_map.h
     src/io/codecs/jxl_codec.cpp
     src/io/codecs/jpeg_codec.cpp
     src/io/codecs/avif_codec.cpp

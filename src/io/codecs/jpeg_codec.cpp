@@ -1,5 +1,5 @@
-#include "../iso_gain_map.h"
 #include "codec_base.h"
+#include "iso_gain_map.h"
 
 #include <QScopeGuard>
 

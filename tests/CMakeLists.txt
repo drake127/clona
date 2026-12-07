@@ -19,6 +19,11 @@ clona_add_test(display_fidelity clona_io clona_render PkgConfig::LIBJXL PkgConfi
 clona_add_test(ultrahdr_display clona_io clona_render PkgConfig::LIBJXL PkgConfig::LIBJPEG)
 clona_add_test(codec_roundtrip clona_io clona_render PkgConfig::EXIV2 PkgConfig::LIBHEIF)
 
+# Tests of the parsers inside the codecs.
+foreach(test iso_gain_map ultrahdr_display codec_roundtrip)
+    target_include_directories(test_${test} PRIVATE "${PROJECT_SOURCE_DIR}/src/io/codecs")
+endforeach()
+
 # Application code that needs no window.
 clona_add_test(app clona_io clona_render PkgConfig::EXIV2)
 target_sources(test_app PRIVATE "${PROJECT_SOURCE_DIR}/src/app/exif_reader.cpp"
