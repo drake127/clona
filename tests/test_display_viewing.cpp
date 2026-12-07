@@ -4,6 +4,7 @@
 #include "test_helpers_render.h"
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
@@ -20,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -247,6 +249,64 @@ private slots:
 		QCOMPARE(read_fp16_pixel(out, 4, 4)[0], 1.0f); // The red quadrant.
 		shown.reset();
 		image.reset();
+	}
+
+	/// Images are uploaded on workers while the presenter draws others, as in the application.
+	void test_upload_while_presenting()
+	{
+		gpu_->surface.resize({64, 64});
+		render::tile tile = tile_of(prepare_now(*gpu_, document_of(make_quadrant_rgba8(64, 64))));
+		tile.rect = {0.0f, 0.0f, 64.0f, 64.0f};
+		// The first frames create the swapchain and compile the shaders.
+		frame_metrics metrics{};
+		for (int i = 0; i < 3; ++i)
+			QVERIFY(gpu_->presenter.render(std::span(&tile, 1), {}, metrics));
+
+		constexpr int uploads = 16;
+		std::atomic<int> uploaded = 0;
+		std::atomic<int> failed = 0;
+		std::vector<std::shared_ptr<const render_image>> images(uploads);
+		std::vector<task> tasks;
+		thread_pool workers(4);
+		for (int i = 0; i < uploads; ++i)
+		{
+			tasks.push_back(render_image::prepare(
+			    gpu_->device, workers,
+			    std::make_shared<const image_document>(document_of(make_quadrant_rgba8(1024, 1024))),
+			    [&, i](result<std::shared_ptr<const render_image>> image)
+			    {
+				    if (image)
+				    {
+					    images[i] = *image;
+					    ++uploaded;
+				    }
+				    else
+				    {
+					    ++failed;
+				    }
+			    }));
+		}
+		QElapsedTimer timer;
+		timer.start();
+		int frames = 0;
+		while (uploaded + failed < uploads && timer.elapsed() < 30000)
+		{
+			QVERIFY(gpu_->presenter.render(std::span(&tile, 1), {}, metrics));
+			++frames;
+		}
+		QVERIFY(frames > 0);
+		QCOMPARE(failed.load(), 0);
+		QCOMPARE(uploaded.load(), uploads);
+
+		// Every upload is complete when it is handed over.
+		for (const std::shared_ptr<const render_image> & image : images)
+		{
+			render::tile uploaded_tile = tile_of(image);
+			image_buffer out;
+			QVERIFY(render_tile(*gpu_, uploaded_tile, out));
+			QCOMPARE(read_fp16_pixel(out, 10, 10)[0], 1.0f);   // red top left
+			QCOMPARE(read_fp16_pixel(out, 1000, 10)[1], 1.0f); // green top right
+		}
 	}
 
 	void test_tile_view_places_the_image()
