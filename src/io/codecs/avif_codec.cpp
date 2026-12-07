@@ -201,8 +201,8 @@ public:
 		return info;
 	}
 
-	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/, int maxDimension,
-	                     std::stop_token stop) const override
+	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
+	                     const std::optional<ImageRegion> & /*region*/, std::stop_token stop) const override
 	{
 		std::unique_ptr<avifDecoder, decltype(&avifDecoderDestroy)> dec(avifDecoderCreate(), avifDecoderDestroy);
 		if (!dec)
@@ -249,14 +249,6 @@ public:
 			ImageBuffer gmImg = avifImageToBuffer(dec->image->gainMap->image, !params.isMultichannel);
 			if (!gmImg.isEmpty())
 				doc.gainMap = GainMapData{params, std::move(gmImg), {}};
-		}
-
-		if (maxDimension > 0)
-		{
-			const int w = doc.primary.width;
-			const int h = doc.primary.height;
-			doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
-			scaleCrop(doc.geometry, w, h, doc.primary.width, doc.primary.height);
 		}
 		return doc;
 	}

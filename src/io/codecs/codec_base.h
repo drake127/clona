@@ -81,8 +81,11 @@ public:
 	                                           const std::filesystem::path & path) const = 0;
 
 	/// Decodes the image and its gain map, if it has one. Throws Stopped once @p stop is requested.
+	/// A decoder may reduce the image towards @p region where its library does so faster than decoding it whole;
+	/// ImageCodec fits the result into the region.
 	[[nodiscard]] virtual core::ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & path,
-	                                                 int maxDimension, std::stop_token stop) const = 0;
+	                                                 const std::optional<core::ImageRegion> & region,
+	                                                 std::stop_token stop) const = 0;
 
 	virtual void encode(const std::filesystem::path & /*dstPath*/, const core::ImageDocument & /*doc*/,
 	                    const ExportSettings & /*settings*/, const PreparedMetadata & /*meta*/) const
@@ -94,6 +97,10 @@ public:
 
 	[[nodiscard]] static std::vector<uint8_t> readWholeFile(const std::filesystem::path & path);
 	static void writeWholeFile(const std::filesystem::path & path, std::span<const uint8_t> data);
+
+	/// The size of @p region in the orientation of stored pixels displayed with @p orientation.
+	[[nodiscard]] static core::Size storedSize(const core::ImageRegion & region,
+	                                           core::Orientation orientation) noexcept;
 
 	/// Strips alpha from Rgba8 -> tight RGB8 buffer (3 bytes/px).
 	[[nodiscard]] static std::vector<uint8_t> stripAlphaToRgb8(const core::ImageBuffer & rgba8);

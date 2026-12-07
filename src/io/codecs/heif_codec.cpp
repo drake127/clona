@@ -160,8 +160,8 @@ public:
 		return info;
 	}
 
-	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/, int maxDimension,
-	                     std::stop_token stop) const override
+	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
+	                     const std::optional<ImageRegion> & /*region*/, std::stop_token stop) const override
 	{
 		std::unique_ptr<heif_context, decltype(&heif_context_free)> ctx(heif_context_alloc(), heif_context_free);
 		if (!ctx)
@@ -321,12 +321,6 @@ public:
 					heif_image_handle_release(auxH);
 				}
 			}
-		}
-
-		if (maxDimension > 0)
-		{
-			doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
-			scaleCrop(doc.geometry, w, h, doc.primary.width, doc.primary.height);
 		}
 		return doc;
 	}

@@ -151,8 +151,8 @@ struct ImageBuffer
 		return data.get() + static_cast<size_t>(y) * strideBytes;
 	}
 
-	/// High-quality box/bilinear downscale to fit within @p maxDimension (preserving aspect ratio).
-	[[nodiscard]] ImageBuffer downscaleToMaxDim(int maxDimension) const;
+	/// High-quality box/bilinear downscale to fit within @p maxWidth x @p maxHeight (preserving aspect ratio).
+	[[nodiscard]] ImageBuffer downscaleToFit(int maxWidth, int maxHeight) const;
 
 	/// Copies the pixels inside @p rect (clamped to the image) without resampling.
 	[[nodiscard]] ImageBuffer copyRect(const PixelRect & rect) const;
@@ -236,6 +236,8 @@ struct GainMapData
 struct ImageDocument
 {
 	ImageBuffer primary;
+	/// Stored size of the image in the file, larger than @c primary when it is decoded reduced.
+	Size sourceSize;
 	ImageGeometry geometry;
 	ColorInfo color;
 	std::optional<GainMapData> gainMap;

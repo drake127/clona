@@ -35,6 +35,20 @@ struct OrientationSteps
 /// The orientation that presents pixels like applying @p first and then @p second.
 [[nodiscard]] Orientation composeOrientations(Orientation first, Orientation second) noexcept;
 
+/// The size of an image in pixels.
+struct Size
+{
+	int width = 0;
+	int height = 0;
+	bool operator==(const Size &) const = default;
+};
+
+/// What to decode of an image: today the whole image, reduced to fit into @c pixels as it is displayed.
+struct ImageRegion
+{
+	Size pixels;
+};
+
 /// Integer rectangle in stored pixel coordinates.
 struct PixelRect
 {

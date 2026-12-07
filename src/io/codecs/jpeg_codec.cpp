@@ -76,9 +76,9 @@ std::vector<uint8_t> extractJpegIcc(j_decompress_ptr cinfo)
 // arms setjmp() itself and has only trivially destructible locals; the caller owns the decompressor and all buffers
 // and releases them on every path (including exceptions).
 
-/// Parses the header and computes the (optionally DCT-scaled) output geometry. Returns false on libjpeg error.
-bool jpegReadHeader(jpeg_decompress_struct & cinfo, std::span<const uint8_t> bytes, int maxDimension,
-                    bool asGray) noexcept
+/// Parses the header and computes the output geometry, DCT-scaled no further than fitting stored pixels into
+/// @p fit (when not empty). Returns false on libjpeg error.
+bool jpegReadHeader(jpeg_decompress_struct & cinfo, std::span<const uint8_t> bytes, Size fit, bool asGray) noexcept
 {
 	if (setjmp(reinterpret_cast<JpegErrorMgr *>(cinfo.err)->env))
 		return false;
@@ -88,23 +88,18 @@ bool jpegReadHeader(jpeg_decompress_struct & cinfo, std::span<const uint8_t> byt
 	jpeg_mem_src(&cinfo, bytes.data(), static_cast<unsigned long>(bytes.size()));
 	jpeg_read_header(&cinfo, TRUE);
 
-	if (maxDimension > 0)
+	if (fit.width > 0 && fit.height > 0)
 	{
-		const int longest = std::max(static_cast<int>(cinfo.image_width), static_cast<int>(cinfo.image_height));
-		if (longest >= maxDimension * 8)
+		const double scale = std::min(static_cast<double>(fit.width) / cinfo.image_width,
+		                              static_cast<double>(fit.height) / cinfo.image_height);
+		for (const unsigned int denom : {8u, 4u, 2u})
 		{
-			cinfo.scale_num = 1;
-			cinfo.scale_denom = 8;
-		}
-		else if (longest >= maxDimension * 4)
-		{
-			cinfo.scale_num = 1;
-			cinfo.scale_denom = 4;
-		}
-		else if (longest >= maxDimension * 2)
-		{
-			cinfo.scale_num = 1;
-			cinfo.scale_denom = 2;
+			if (scale * denom <= 1.0)
+			{
+				cinfo.scale_num = 1;
+				cinfo.scale_denom = denom;
+				break;
+			}
 		}
 	}
 
@@ -132,8 +127,7 @@ bool jpegReadPixels(jpeg_decompress_struct & cinfo, uint8_t * dst, size_t stride
 	return true;
 }
 
-ImageDocument decodeJpegRawBytes(std::span<const uint8_t> bytes, int maxDimension, bool asGray,
-                                 const std::stop_token & stop)
+ImageDocument decodeJpegRawBytes(std::span<const uint8_t> bytes, Size fit, bool asGray, const std::stop_token & stop)
 {
 	jpeg_decompress_struct cinfo{};
 	JpegErrorMgr jerr{};
@@ -141,10 +135,11 @@ ImageDocument decodeJpegRawBytes(std::span<const uint8_t> bytes, int maxDimensio
 	jerr.pub.error_exit = jpegErrorExit;
 	const auto cleanup = qScopeGuard([&cinfo] { jpeg_destroy_decompress(&cinfo); }); // Safe if never created.
 
-	if (!jpegReadHeader(cinfo, bytes, maxDimension, asGray))
+	if (!jpegReadHeader(cinfo, bytes, fit, asGray))
 		throw JpegError(jerr.msg, jerr.pub.msg_code);
 
 	ImageDocument doc;
+	doc.sourceSize = Size{static_cast<int>(cinfo.image_width), static_cast<int>(cinfo.image_height)};
 	const bool outGray = (cinfo.out_color_space == JCS_GRAYSCALE);
 	doc.primary.allocate(static_cast<int>(cinfo.output_width), static_cast<int>(cinfo.output_height),
 	                     outGray ? PixelFormat::Gray8 : PixelFormat::Rgba8, false);
@@ -369,7 +364,7 @@ public:
 		jerr.pub.error_exit = jpegErrorExit;
 		const auto cleanup = qScopeGuard([&cinfo] { jpeg_destroy_decompress(&cinfo); });
 
-		if (!jpegReadHeader(cinfo, bytes, 0, false))
+		if (!jpegReadHeader(cinfo, bytes, {}, false))
 			throw JpegError(jerr.msg, jerr.pub.msg_code);
 		int w = static_cast<int>(cinfo.image_width);
 		int h = static_cast<int>(cinfo.image_height);
@@ -384,15 +379,14 @@ public:
 		return info;
 	}
 
-	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/, int maxDimension,
-	                     std::stop_token stop) const override
+	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
+	                     const std::optional<ImageRegion> & region, std::stop_token stop) const override
 	{
-		ImageDocument doc = decodeJpegRawBytes(bytes, maxDimension, false, stop);
-
 		const int primOrient = readJpegExifOrientationFast(bytes);
-		doc.geometry.orientation = orientationFromExif(primOrient).value_or(Orientation::Normal);
-		if (maxDimension > 0)
-			doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
+		const Orientation orientation = orientationFromExif(primOrient).value_or(Orientation::Normal);
+		const Size fit = region ? storedSize(*region, orientation) : Size{};
+		ImageDocument doc = decodeJpegRawBytes(bytes, fit, false, stop);
+		doc.geometry.orientation = orientation;
 
 		if (auto extracted = extractJpegGainMapInfo(bytes))
 		{
@@ -407,7 +401,7 @@ public:
 				try
 				{
 					ImageDocument gmDoc =
-					    decodeJpegRawBytes(extracted->jpegSpan, maxDimension, !extracted->params.isMultichannel, stop);
+					    decodeJpegRawBytes(extracted->jpegSpan, fit, !extracted->params.isMultichannel, stop);
 					doc.gainMap = GainMapData{extracted->params, std::move(gmDoc.primary), {}};
 				}
 				catch (const JpegError & e)

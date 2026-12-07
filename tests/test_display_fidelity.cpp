@@ -838,7 +838,7 @@ private slots:
 		}
 	}
 
-	/// Verifies Browse-mode maxDimension thumbnail downscaling preserves aspect ratio and color.
+	/// Verifies that decoding a reduced region for a Browse thumbnail preserves aspect ratio and color.
 	void testThumbnailDownscaleMaxDimension_data()
 	{
 		QTest::addColumn<QString>("format");
@@ -873,7 +873,7 @@ private slots:
 				QVERIFY(writeJxlUint16(path, kW, kH, 16, rgb16));
 		}
 
-		const auto docRes = decodeFile(fsPath(path), 64);
+		const auto docRes = decodeFile(fsPath(path), ImageRegion{{64, 64}});
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(docRes->primary.width, 64);
 		QCOMPARE(docRes->primary.height, 32);

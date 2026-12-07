@@ -59,12 +59,6 @@ Orientation composeOrientations(Orientation first, Orientation second) noexcept
 namespace
 {
 
-struct Size
-{
-	int width;
-	int height;
-};
-
 Size croppedSize(const ImageGeometry & geometry, int storedWidth, int storedHeight) noexcept
 {
 	if (geometry.crop)

@@ -90,15 +90,12 @@ ImageBuffer ImageBuffer::copyRect(const PixelRect & rect) const
 	return dst;
 }
 
-ImageBuffer ImageBuffer::downscaleToMaxDim(int maxDimension) const
+ImageBuffer ImageBuffer::downscaleToFit(int maxWidth, int maxHeight) const
 {
-	if (isEmpty() || maxDimension <= 0)
-		return *this;
-	const int longest = std::max(width, height);
-	if (longest <= maxDimension)
+	if (isEmpty() || maxWidth <= 0 || maxHeight <= 0 || (width <= maxWidth && height <= maxHeight))
 		return *this;
 
-	const double scale = static_cast<double>(maxDimension) / static_cast<double>(longest);
+	const double scale = std::min(static_cast<double>(maxWidth) / width, static_cast<double>(maxHeight) / height);
 	const int dstW = std::max(1, static_cast<int>(std::lround(width * scale)));
 	const int dstH = std::max(1, static_cast<int>(std::lround(height * scale)));
 

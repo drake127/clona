@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -472,6 +473,38 @@ private slots:
 		renderAndCheckRed(m_renderer, *dec, /*expectDisplayP3=*/true, /*applyGainMap=*/true);
 	}
 
+	void testRegionFitsDisplayedImage_data()
+	{
+		QTest::addColumn<int>("format");
+		QTest::newRow("JPEG") << static_cast<int>(ExportFormat::Jpeg); // reduced by libjpeg
+		QTest::newRow("PNG") << static_cast<int>(ExportFormat::Png);
+		QTest::newRow("WebP") << static_cast<int>(ExportFormat::Webp);
+	}
+
+	/// The region is given as displayed: a 32x16 image turned upright is 16x32, so it fits into 8x16 at half its
+	/// size. The document keeps the size of the image in the file.
+	void testRegionFitsDisplayedImage()
+	{
+		QFETCH(int, format);
+		const auto fmt = static_cast<ExportFormat>(format);
+		ImageDocument src;
+		src.primary = makeQuadrantRgba8(32, 16);
+		src.geometry.orientation = Orientation::Rotate90;
+		const QString path = m_tmpDir.filePath(
+		    QStringLiteral("region_%1.%2").arg(QTest::currentDataTag(), QString::fromLatin1(extensionForFormat(fmt))));
+		const auto enc = encodeFile(fsPath(path), src, fmt, ExportSettings{});
+		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
+
+		const auto dec = decodeFile(fsPath(path), ImageRegion{{8, 16}});
+		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
+		QCOMPARE(dec->geometry.orientation, Orientation::Rotate90);
+		QCOMPARE(dec->primary.width, 16);
+		QCOMPARE(dec->primary.height, 8);
+		QCOMPARE(dec->sourceSize, (Size{32, 16}));
+
+		QVERIFY_THROWS_EXCEPTION(std::invalid_argument, (void)decodeNow(fsPath(path), ImageRegion{{0, 16}}));
+	}
+
 	/// A preview carries its gain map, reduced to the size of the preview.
 	void testPreviewScalesGainMap()
 	{
@@ -479,7 +512,7 @@ private slots:
 		const auto enc = encodeFile(fsPath(path), makeUltraHdrRedDoc(), ExportFormat::Jpeg, ExportSettings{});
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
 
-		const auto dec = decodeFile(fsPath(path), 10);
+		const auto dec = decodeFile(fsPath(path), ImageRegion{{10, 10}});
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QVERIFY(dec->gainMap.has_value());
 		QCOMPARE(std::max(dec->primary.width, dec->primary.height), 10);

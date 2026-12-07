@@ -5,6 +5,7 @@
 #include <array>
 #include <cctype>
 #include <cstring>
+#include <stdexcept>
 
 namespace clona::io
 {
@@ -117,18 +118,41 @@ bool isSvgPath(const std::filesystem::path & path)
 	return ext == "svg" || ext == "svgz";
 }
 
-ImageDocument decodeFile(const std::filesystem::path & path, int maxDimension, std::stop_token stop)
+/// Reduces @p doc to fit into @p region as displayed, its gain map to the size of the image at most.
+void fitInto(ImageDocument & doc, const ImageRegion & region)
 {
+	const Size fit = FormatCodec::storedSize(region, doc.geometry.orientation);
+	const int w = doc.primary.width;
+	const int h = doc.primary.height;
+	doc.primary = doc.primary.downscaleToFit(fit.width, fit.height);
+	scaleCrop(doc.geometry, w, h, doc.primary.width, doc.primary.height);
+	if (doc.gainMap)
+		doc.gainMap->image = doc.gainMap->image.downscaleToFit(doc.primary.width, doc.primary.height);
+}
+
+ImageDocument decodeFile(const std::filesystem::path & path, const std::optional<ImageRegion> & region,
+                         std::stop_token stop)
+{
+	if (region && (region->pixels.width <= 0 || region->pixels.height <= 0))
+		throw std::invalid_argument("The region to decode is empty.");
+	ImageDocument doc;
 	if (isSvgPath(path))
-		return codecs::svgCodec().decode({}, path, maxDimension, stop);
-	const std::vector<uint8_t> bytes = FormatCodec::readWholeFile(path);
-	codecs::throwIfStopped(stop);
-	const FormatCodec * codec = codecForBytes(bytes, path);
-	if (!codec)
-		throw DecoderError("Unknown image format.");
-	ImageDocument doc = codec->decode(bytes, path, maxDimension, stop);
-	if (maxDimension > 0 && doc.gainMap)
-		doc.gainMap->image = doc.gainMap->image.downscaleToMaxDim(maxDimension);
+	{
+		doc = codecs::svgCodec().decode({}, path, region, stop);
+	}
+	else
+	{
+		const std::vector<uint8_t> bytes = FormatCodec::readWholeFile(path);
+		codecs::throwIfStopped(stop);
+		const FormatCodec * codec = codecForBytes(bytes, path);
+		if (!codec)
+			throw DecoderError("Unknown image format.");
+		doc = codec->decode(bytes, path, region, stop);
+	}
+	if (doc.sourceSize == Size{})
+		doc.sourceSize = Size{doc.primary.width, doc.primary.height};
+	if (region)
+		fitInto(doc, *region);
 	return doc;
 }
 
@@ -177,11 +201,11 @@ ImageProbeInfo ImageCodec::probe(const std::filesystem::path & path)
 	return codec->probe(bytes, path);
 }
 
-Task ImageCodec::decode(ThreadPool & pool, std::filesystem::path path, int maxDimension, DecodeCallback onDone,
-                        int priority)
+Task ImageCodec::decode(ThreadPool & pool, std::filesystem::path path, std::optional<ImageRegion> region,
+                        DecodeCallback onDone, int priority)
 {
-	return pool.run([path = std::move(path), maxDimension](std::stop_token stop)
-	                { return decodeFile(path, maxDimension, std::move(stop)); }, std::move(onDone), priority);
+	return pool.run([path = std::move(path), region](std::stop_token stop)
+	                { return decodeFile(path, region, std::move(stop)); }, std::move(onDone), priority);
 }
 
 Task ImageCodec::encode(ThreadPool & pool, std::filesystem::path dstPath, std::shared_ptr<const ImageDocument> doc,

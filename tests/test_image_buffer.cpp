@@ -310,7 +310,7 @@ private slots:
 		QCOMPARE(gray.constScanLine(0)[1], uint8_t{100});
 	}
 
-	void testDownscaleToMaxDim()
+	void testDownscaleToFit()
 	{
 		ImageBuffer big;
 		big.allocate(16, 8, PixelFormat::Rgba8, false);
@@ -325,7 +325,7 @@ private slots:
 				row[x * 4 + 3] = 255;
 			}
 		}
-		const ImageBuffer small = big.downscaleToMaxDim(4);
+		const ImageBuffer small = big.downscaleToFit(8, 2);
 		QCOMPARE(small.width, 4);
 		QCOMPARE(small.height, 2);
 		QCOMPARE(small.format, PixelFormat::Rgba8);

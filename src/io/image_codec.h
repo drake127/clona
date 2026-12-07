@@ -56,9 +56,10 @@ public:
 
 	/// Decodes @p path on @p pool into an ImageDocument with its gain map, if it has one, and passes it to
 	/// @p onDone on the worker.
-	/// @param maxDimension   When > 0, requests fast codec-level or box downscaling for Browse thumbnails.
-	[[nodiscard]] static core::Task decode(core::ThreadPool & pool, std::filesystem::path path, int maxDimension,
-	                                       DecodeCallback onDone, int priority = 0);
+	/// @param region  What to decode; std::nullopt decodes the whole image at its full resolution.
+	[[nodiscard]] static core::Task decode(core::ThreadPool & pool, std::filesystem::path path,
+	                                       std::optional<core::ImageRegion> region, DecodeCallback onDone,
+	                                       int priority = 0);
 
 	/// Encodes @p doc to @p dstPath on @p pool using the native encoder for @p format, and calls @p onDone on the
 	/// worker. Preserves embedded ICC profiles, EXIF/XMP metadata, and (for JPEG, JXL, AVIF) ISO 21496-1 Gain Maps.

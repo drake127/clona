@@ -33,8 +33,8 @@ public:
 		return ImageProbeInfo{sz.width(), sz.height(), std::nullopt, "SVG"};
 	}
 
-	ImageDocument decode(std::span<const uint8_t> /*bytes*/, const std::filesystem::path & path, int maxDimension,
-	                     std::stop_token /*stop*/) const override
+	ImageDocument decode(std::span<const uint8_t> /*bytes*/, const std::filesystem::path & path,
+	                     const std::optional<ImageRegion> & region, std::stop_token /*stop*/) const override
 	{
 		QSvgRenderer svg(toQString(path));
 		if (!svg.isValid())
@@ -42,18 +42,15 @@ public:
 		QSize sz = svg.defaultSize();
 		if (!sz.isValid() || sz.isEmpty())
 			sz = QSize(512, 512);
-		const int longest = std::max(sz.width(), sz.height());
-		if (maxDimension > 0 && longest > maxDimension)
-		{
-			sz = sz.scaled(maxDimension, maxDimension, Qt::KeepAspectRatio);
-		}
-		else if (longest < 256)
-		{
-			const int target = (maxDimension > 0) ? std::min(maxDimension, 256) : 256;
-			sz = sz.scaled(target, target, Qt::KeepAspectRatio);
-		}
+		// Small drawings are rendered with at least 256 pixels along their longer side.
+		if (std::max(sz.width(), sz.height()) < 256)
+			sz = sz.scaled(256, 256, Qt::KeepAspectRatio);
+		const Size sourceSize{sz.width(), sz.height()};
+		if (region && (sz.width() > region->pixels.width || sz.height() > region->pixels.height))
+			sz = sz.scaled(region->pixels.width, region->pixels.height, Qt::KeepAspectRatio);
 
 		ImageDocument doc;
+		doc.sourceSize = sourceSize;
 		doc.primary.allocate(sz.width(), sz.height(), PixelFormat::Rgba8, true);
 		QImage wrap(doc.primary.rawData(), sz.width(), sz.height(), static_cast<qsizetype>(doc.primary.strideBytes),
 		            QImage::Format_RGBA8888_Premultiplied);

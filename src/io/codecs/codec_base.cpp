@@ -158,6 +158,12 @@ void FormatCodec::writeWholeFile(const std::filesystem::path & path, std::span<c
 		throw FileError("Cannot write", path, lastError());
 }
 
+Size FormatCodec::storedSize(const ImageRegion & region, Orientation orientation) noexcept
+{
+	const bool swapsAxes = static_cast<int>(orientation) >= static_cast<int>(Orientation::Transpose);
+	return swapsAxes ? Size{region.pixels.height, region.pixels.width} : region.pixels;
+}
+
 std::vector<uint8_t> FormatCodec::stripAlphaToRgb8(const ImageBuffer & rgba8)
 {
 	std::vector<uint8_t> out(static_cast<size_t>(rgba8.width) * static_cast<size_t>(rgba8.height) * 3);

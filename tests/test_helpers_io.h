@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <future>
 #include <memory>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -59,11 +60,11 @@ template <typename T, typename Start> T await(Start && start)
 		return std::move(*result);
 }
 
-[[nodiscard]] inline core::ImageDocument decodeNow(const std::filesystem::path & path, int maxDimension = 0)
+[[nodiscard]] inline core::ImageDocument decodeNow(const std::filesystem::path & path,
+                                                   std::optional<core::ImageRegion> region = std::nullopt)
 {
-	return await<core::ImageDocument>(
-	    [&](io::ImageCodec::DecodeCallback onDone)
-	    { return io::ImageCodec::decode(ioPool(), path, maxDimension, std::move(onDone)); });
+	return await<core::ImageDocument>([&](io::ImageCodec::DecodeCallback onDone)
+	                                  { return io::ImageCodec::decode(ioPool(), path, region, std::move(onDone)); });
 }
 
 inline void encodeNow(const std::filesystem::path & path, const core::ImageDocument & doc, io::ExportFormat format,
@@ -77,10 +78,10 @@ inline void encodeNow(const std::filesystem::path & path, const core::ImageDocum
 	    });
 }
 
-[[nodiscard]] inline std::expected<core::ImageDocument, std::string> decodeFile(const std::filesystem::path & path,
-                                                                                int maxDimension = 0)
+[[nodiscard]] inline std::expected<core::ImageDocument, std::string>
+decodeFile(const std::filesystem::path & path, std::optional<core::ImageRegion> region = std::nullopt)
 {
-	return catchClonaError([&] { return decodeNow(path, maxDimension); });
+	return catchClonaError([&] { return decodeNow(path, region); });
 }
 
 [[nodiscard]] inline std::expected<void, std::string>

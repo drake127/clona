@@ -217,8 +217,10 @@ void ImageCache::requestAsync(const QString & path, int maxDimension, int priori
 			if (onReady)
 				entry.callbacks.push_back(std::move(onReady));
 			Impl * impl = m_impl.get();
+			const std::optional<ImageRegion> region =
+			    maxDimension > 0 ? std::optional(ImageRegion{Size{maxDimension, maxDimension}}) : std::nullopt;
 			entry.task = ImageCodec::decode(
-			    m_impl->pool, QFile::encodeName(path).toStdString(), maxDimension,
+			    m_impl->pool, QFile::encodeName(path).toStdString(), region,
 			    [impl, key](Result<ImageDocument> decoded) { impl->finish(key, std::move(decoded)); }, priority);
 			return;
 		}

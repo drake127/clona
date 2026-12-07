@@ -137,9 +137,9 @@ std::optional<ParametricColor> parametricColor(const JxlColorEncoding & enc)
 	return color;
 }
 
-/// Decodes a JPEG XL image and, if @p decodeGainMap, the gain map in its 'jhgm' box. Stops between the events of
-/// libjxl.
-ImageDocument decodeJxlBytes(std::span<const uint8_t> bytes, int maxDimension, bool decodeGainMap, bool asGray,
+/// Decodes a JPEG XL image and, if @p decodeGainMap, the gain map in its 'jhgm' box, on one thread when it is
+/// @p reduced afterwards. Stops between the events of libjxl.
+ImageDocument decodeJxlBytes(std::span<const uint8_t> bytes, bool reduced, bool decodeGainMap, bool asGray,
                              const std::stop_token & stop)
 {
 	auto dec = JxlDecoderMake(nullptr);
@@ -147,9 +147,7 @@ ImageDocument decodeJxlBytes(std::span<const uint8_t> bytes, int maxDimension, b
 		throw std::bad_alloc();
 
 	const size_t jxlThreads =
-	    (maxDimension > 0)
-	        ? 1u
-	        : std::min<size_t>(4u, std::max<size_t>(1u, JxlThreadParallelRunnerDefaultNumWorkerThreads()));
+	    reduced ? 1u : std::min<size_t>(4u, std::max<size_t>(1u, JxlThreadParallelRunnerDefaultNumWorkerThreads()));
 	auto runner = JxlThreadParallelRunnerMake(nullptr, jxlThreads);
 	if (JxlDecoderSetParallelRunner(dec.get(), JxlThreadParallelRunner, runner.get()) != JXL_DEC_SUCCESS)
 	{
@@ -307,7 +305,7 @@ ImageDocument decodeJxlBytes(std::span<const uint8_t> bytes, int maxDimension, b
 				try
 				{
 					ImageDocument gmDoc =
-					    decodeJxlBytes(parsed->gainMapCodestream, maxDimension, false, !params->isMultichannel, stop);
+					    decodeJxlBytes(parsed->gainMapCodestream, reduced, false, !params->isMultichannel, stop);
 					// A gain map without an orientation of its own is stored like the primary image.
 					const Orientation gmOrient = gmDoc.geometry.orientation;
 					if (gmOrient != Orientation::Normal && gmOrient != doc.geometry.orientation)
@@ -326,9 +324,6 @@ ImageDocument decodeJxlBytes(std::span<const uint8_t> bytes, int maxDimension, b
 			}
 		}
 	}
-
-	if (maxDimension > 0)
-		doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
 	return doc;
 }
 
@@ -444,10 +439,10 @@ public:
 		return out;
 	}
 
-	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/, int maxDimension,
-	                     std::stop_token stop) const override
+	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
+	                     const std::optional<ImageRegion> & region, std::stop_token stop) const override
 	{
-		return decodeJxlBytes(bytes, maxDimension, true, false, stop);
+		return decodeJxlBytes(bytes, region.has_value(), true, false, stop);
 	}
 
 	void encode(const std::filesystem::path & dstPath, const ImageDocument & doc, const ExportSettings & settings,

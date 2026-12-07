@@ -47,8 +47,8 @@ public:
 		                      geometry.displayHeight(feat.width, feat.height), std::nullopt, "WebP"};
 	}
 
-	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/, int maxDimension,
-	                     std::stop_token /*stop*/) const override
+	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
+	                     const std::optional<ImageRegion> & /*region*/, std::stop_token /*stop*/) const override
 	{
 		WebPData wdata{bytes.data(), bytes.size()};
 		std::unique_ptr<WebPDemuxer, decltype(&WebPDemuxDelete)> demux(WebPDemux(&wdata), WebPDemuxDelete);
@@ -77,9 +77,6 @@ public:
 			WebPDemuxReleaseChunkIterator(&chunk);
 		}
 		doc.geometry.orientation = webpOrientation(demux.get());
-
-		if (maxDimension > 0)
-			doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
 		return doc;
 	}
 

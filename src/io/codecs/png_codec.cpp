@@ -288,8 +288,8 @@ public:
 		return out;
 	}
 
-	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/, int maxDimension,
-	                     std::stop_token stop) const override
+	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
+	                     const std::optional<ImageRegion> & /*region*/, std::stop_token stop) const override
 	{
 		PngErrorText error;
 		png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, &error, pngErrorExit, nullptr);
@@ -331,9 +331,6 @@ public:
 			doc.color = IccProfile{std::vector<uint8_t>(iccPtr, iccPtr + iccLen)};
 		}
 		reportUnappliedColorChunks(png, info, doc.ignored);
-
-		if (maxDimension > 0)
-			doc.primary = doc.primary.downscaleToMaxDim(maxDimension);
 		return doc;
 	}
 
