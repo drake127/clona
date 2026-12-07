@@ -354,7 +354,6 @@ std::vector<uint8_t> encodeJpegToMemory(const ImageBuffer & img, std::span<const
 class JpegCodec final : public FormatCodec
 {
 public:
-	bool supportsEncode() const noexcept override { return true; }
 	bool preservesGainMap() const noexcept override { return true; }
 	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
 	                     const std::optional<ImageRegion> & region, std::stop_token stop) const override

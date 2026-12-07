@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -11,7 +12,6 @@ namespace clona::io
 /// Supported output image formats for Save As / Export.
 enum class ExportFormat
 {
-	SameAsSource,
 	Jxl,
 	Jpeg,
 	Png,
@@ -20,21 +20,10 @@ enum class ExportFormat
 	Webp,
 };
 
-/// Color space handling applied during export across all output formats.
-enum class ExportColorSpace
-{
-	KeepOriginal,
-	ConvertToSrgb,
-};
-
 /// Encoder and export options.
 struct ExportSettings
 {
-	ExportFormat defaultFormat = ExportFormat::SameAsSource;
-	std::string filenameSuffix = "_edited";
-
 	// Universal options
-	ExportColorSpace colorSpace = ExportColorSpace::KeepOriginal;
 	bool stripExif = false; ///< Writes no EXIF, XMP or IPTC metadata, only the orientation.
 	bool stripIcc = false;
 
@@ -77,15 +66,12 @@ struct ExportSettings
 		return "avif";
 	case ExportFormat::Webp:
 		return "webp";
-	case ExportFormat::SameAsSource:
-		return {};
 	}
 	return {};
 }
 
-/// Maps a file suffix (e.g. "jpg", "jxl", "heif", case-insensitive) to an ExportFormat, or SameAsSource if
-/// unrecognized.
-[[nodiscard]] inline ExportFormat formatFromExtension(std::string_view suffix)
+/// Maps a file suffix (e.g. "jpg", "jxl", "heif", case-insensitive) to an ExportFormat, if Clona writes it.
+[[nodiscard]] inline std::optional<ExportFormat> formatFromExtension(std::string_view suffix)
 {
 	std::string ext(suffix);
 	std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -101,7 +87,7 @@ struct ExportSettings
 		return ExportFormat::Avif;
 	if (ext == "webp")
 		return ExportFormat::Webp;
-	return ExportFormat::SameAsSource;
+	return std::nullopt;
 }
 
 } // namespace clona::io

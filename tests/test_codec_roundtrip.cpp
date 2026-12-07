@@ -195,21 +195,17 @@ private slots:
 
 	void cleanupTestCase() { m_renderer.shutdown(); }
 
-	void testExportSettingsDefaultsAndExtensions()
+	void testFormatExtensions()
 	{
-		const ExportSettings def{};
-		QCOMPARE(def.defaultFormat, ExportFormat::SameAsSource);
-		QCOMPARE(def.colorSpace, ExportColorSpace::KeepOriginal);
 		QCOMPARE(extensionForFormat(ExportFormat::Jxl), std::string_view("jxl"));
 		QCOMPARE(extensionForFormat(ExportFormat::Jpeg), std::string_view("jpg"));
 		QCOMPARE(extensionForFormat(ExportFormat::Png), std::string_view("png"));
 		QCOMPARE(extensionForFormat(ExportFormat::Heic), std::string_view("heic"));
 		QCOMPARE(extensionForFormat(ExportFormat::Avif), std::string_view("avif"));
 		QCOMPARE(extensionForFormat(ExportFormat::Webp), std::string_view("webp"));
-		QCOMPARE(formatFromExtension("JPEG"), ExportFormat::Jpeg);
-		QCOMPARE(formatFromExtension("heif"), ExportFormat::Heic);
-		QCOMPARE(formatFromExtension("unknown"), ExportFormat::SameAsSource);
-		QVERIFY(ImageCodec::isFormatWritable(ExportFormat::SameAsSource));
+		QCOMPARE(formatFromExtension("JPEG"), std::optional(ExportFormat::Jpeg));
+		QCOMPARE(formatFromExtension("heif"), std::optional(ExportFormat::Heic));
+		QCOMPARE(formatFromExtension("unknown"), std::nullopt);
 	}
 
 	void testEncodeRejectsEmptyImage()
@@ -433,7 +429,6 @@ private slots:
 	void testJpegColorSpaceRoundTrip()
 	{
 		QFETCH(bool, displayP3);
-		QVERIFY(ImageCodec::isFormatWritable(ExportFormat::Jpeg));
 		QVERIFY(ImageCodec::formatPreservesGainMap(ExportFormat::Jpeg));
 
 		const ImageDocument src = makeSolidRedDoc(displayP3);
@@ -636,7 +631,6 @@ private slots:
 		QFETCH(bool, displayP3);
 		QFETCH(bool, use16Bit);
 		QFETCH(bool, withAlpha);
-		QVERIFY(ImageCodec::isFormatWritable(ExportFormat::Png));
 
 		ImageDocument src = makeSolidRedDoc(displayP3, withAlpha, 128);
 		if (use16Bit)
@@ -683,7 +677,6 @@ private slots:
 	{
 		QFETCH(bool, displayP3);
 		QFETCH(bool, withAlpha);
-		QVERIFY(ImageCodec::isFormatWritable(ExportFormat::Webp));
 
 		const ImageDocument src = makeSolidRedDoc(displayP3, withAlpha, 128);
 		const QString path = m_tmpDir.filePath(QStringLiteral("%1.webp").arg(QTest::currentDataTag()));
@@ -716,7 +709,6 @@ private slots:
 	{
 		QFETCH(bool, displayP3);
 		QFETCH(bool, use16Bit);
-		QVERIFY(ImageCodec::isFormatWritable(ExportFormat::Jxl));
 		QVERIFY(ImageCodec::formatPreservesGainMap(ExportFormat::Jxl));
 
 		ImageDocument src = makeSolidRedDoc(displayP3);
@@ -801,7 +793,6 @@ private slots:
 	void testAvifColorSpaceRoundTrip()
 	{
 		QFETCH(bool, displayP3);
-		QVERIFY(ImageCodec::isFormatWritable(ExportFormat::Avif));
 		QVERIFY(ImageCodec::formatPreservesGainMap(ExportFormat::Avif));
 
 		const ImageDocument src = makeSolidRedDoc(displayP3);
@@ -844,7 +835,6 @@ private slots:
 	void testHeicColorSpaceRoundTrip()
 	{
 		QFETCH(bool, displayP3);
-		QVERIFY(ImageCodec::isFormatWritable(ExportFormat::Heic));
 
 		const ImageDocument src = makeSolidRedDoc(displayP3);
 		const QString path = m_tmpDir.filePath(QStringLiteral("%1.heic").arg(QTest::currentDataTag()));

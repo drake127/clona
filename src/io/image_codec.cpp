@@ -106,8 +106,6 @@ const FormatCodec * codecForExportFormat(ExportFormat format) noexcept
 		return &codecs::pngCodec();
 	case ExportFormat::Webp:
 		return &codecs::webpCodec();
-	case ExportFormat::SameAsSource:
-		return nullptr;
 	}
 	return nullptr;
 }
@@ -211,14 +209,6 @@ bool ImageCodec::formatPreservesGainMap(ExportFormat format) noexcept
 {
 	const FormatCodec * codec = codecForExportFormat(format);
 	return codec && codec->preservesGainMap();
-}
-
-bool ImageCodec::isFormatWritable(ExportFormat format) noexcept
-{
-	if (format == ExportFormat::SameAsSource)
-		return true;
-	const FormatCodec * codec = codecForExportFormat(format);
-	return codec && codec->supportsEncode();
 }
 
 std::span<const ReadableFormat> ImageCodec::readableFormats() noexcept

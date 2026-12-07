@@ -52,9 +52,6 @@ public:
 	/// Returns true when @p format preserves ISO 21496-1 Gain Maps natively (JPEG, JXL, AVIF).
 	[[nodiscard]] static bool formatPreservesGainMap(ExportFormat format) noexcept;
 
-	/// Returns true when Clona has a native encoder compiled in for @p format.
-	[[nodiscard]] static bool isFormatWritable(ExportFormat format) noexcept;
-
 	/// Formats supported by Clona's native decoders.
 	[[nodiscard]] static std::span<const ReadableFormat> readableFormats() noexcept;
 };

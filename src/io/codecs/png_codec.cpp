@@ -233,8 +233,6 @@ bool pngWriteImage(png_structp png, png_infop info, FILE * fp, const ImageBuffer
 class PngCodec final : public FormatCodec
 {
 public:
-	bool supportsEncode() const noexcept override { return true; }
-
 	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
 	                     const std::optional<ImageRegion> & /*region*/, std::stop_token stop) const override
 	{

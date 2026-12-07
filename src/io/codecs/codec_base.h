@@ -74,7 +74,6 @@ class FormatCodec
 public:
 	virtual ~FormatCodec() = default;
 
-	[[nodiscard]] virtual bool supportsEncode() const noexcept { return false; }
 	[[nodiscard]] virtual bool preservesGainMap() const noexcept { return false; }
 
 	/// Decodes the image and its gain map, if it has one. Throws Stopped once @p stop is requested.
