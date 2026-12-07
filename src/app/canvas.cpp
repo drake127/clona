@@ -1,6 +1,5 @@
 #include "canvas.h"
 
-#include <QCoreApplication>
 #include <QDir>
 #include <QEvent>
 #include <QFile>
@@ -73,9 +72,6 @@ Canvas::~Canvas()
 {
 	m_creatingDevice.cancel();
 	releaseRenderer();
-	// The images go before the device they are on, including those posted by uploads that just finished.
-	m_items.clear();
-	QCoreApplication::removePostedEvents(this);
 }
 
 // -----------------------------------------------------------------------------

@@ -62,7 +62,7 @@ std::filesystem::path cache_file()
 
 } // namespace
 
-device::device(std::span<const char * const> surface_extensions) : impl_(std::make_unique<impl>())
+device::device(std::span<const char * const> surface_extensions) : impl_(std::make_shared<impl>())
 {
 	pl_log_params log_params = pl_log_default_params;
 	log_params.log_cb = pl_log_color;
@@ -125,19 +125,23 @@ device::device(std::span<const char * const> surface_extensions) : impl_(std::ma
 		throw render_error("The Vulkan device cannot compose frames in a half-float texture.");
 }
 
-device::~device()
+device::impl::~impl()
 {
-	pl_gpu_finish(impl_->vk->gpu);
-	if (impl_->cache && !impl_->cache_path.empty())
+	if (!vk)
+		return; // Creating the device failed.
+	pl_gpu_finish(vk->gpu);
+	if (cache && !cache_path.empty())
 	{
 		std::error_code ec;
-		std::filesystem::create_directories(impl_->cache_path.parent_path(), ec);
-		if (FILE * f = std::fopen(impl_->cache_path.c_str(), "wb"))
+		std::filesystem::create_directories(cache_path.parent_path(), ec);
+		if (FILE * f = std::fopen(cache_path.c_str(), "wb"))
 		{
-			pl_cache_save_file(impl_->cache.get(), f);
+			pl_cache_save_file(cache.get(), f);
 			std::fclose(f);
 		}
 	}
 }
+
+device::~device() = default;
 
 } // namespace clona::render

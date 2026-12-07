@@ -77,7 +77,8 @@ uint64_t icc_signature(std::span<const uint8_t> icc) noexcept
 
 } // namespace
 
-render_image::render_image(device & dev, const image_document & doc) : impl_(std::make_unique<impl>(dev.impl_->vk->gpu))
+render_image::render_image(std::shared_ptr<const device::impl> dev, const image_document & doc)
+    : impl_(std::make_unique<impl>(std::move(dev)))
 {
 	if (doc.primary.is_empty())
 		throw render_error("Cannot upload an empty image to the GPU.");
@@ -100,7 +101,8 @@ render_image::~render_image() = default;
 task render_image::prepare(device & dev, thread_pool & pool, std::shared_ptr<const image_document> doc,
                            prepare_callback on_done, int priority)
 {
-	return pool.run([&dev, doc = std::move(doc)](std::stop_token)
+	// The job keeps the device, which the caller may destroy before the job runs.
+	return pool.run([dev = std::shared_ptr<const device::impl>(dev.impl_), doc = std::move(doc)](std::stop_token)
 	                { return std::shared_ptr<const render_image>(new render_image(dev, *doc)); }, std::move(on_done),
 	                priority);
 }

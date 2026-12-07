@@ -432,7 +432,10 @@ struct owned_vk_surface
 
 struct presenter::impl
 {
-	impl(device::impl & dev, surface & target) : dev(dev), target(target), gpu(dev.vk->gpu) {}
+	impl(std::shared_ptr<device::impl> dev, surface & target)
+	    : dev(std::move(dev)), target(target), gpu(this->dev->vk->gpu)
+	{
+	}
 	impl(const impl &) = delete;
 	impl & operator=(const impl &) = delete;
 
@@ -444,7 +447,7 @@ struct presenter::impl
 		pl_tex_destroy(gpu, &adapted_tex);
 	}
 
-	device::impl & dev;
+	std::shared_ptr<device::impl> dev; ///< Outlives everything below.
 	surface & target;
 	pl_gpu gpu;
 
@@ -480,7 +483,7 @@ struct presenter::impl
 		pl_tex_params tp{};
 		tp.w = w;
 		tp.h = h;
-		tp.format = dev.frame_fmt;
+		tp.format = dev->frame_fmt;
 		tp.sampleable = true;
 		tp.renderable = true;
 		tp.blit_src = true;
@@ -758,7 +761,7 @@ struct presenter::impl
 	}
 };
 
-presenter::presenter(device & dev, surface & target) : impl_(std::make_unique<impl>(*dev.impl_, target))
+presenter::presenter(device & dev, surface & target) : impl_(std::make_unique<impl>(dev.impl_, target))
 {
 	const pl_vulkan vk = dev.impl_->vk.get();
 	impl_->vk_surface.instance = dev.impl_->inst->instance;

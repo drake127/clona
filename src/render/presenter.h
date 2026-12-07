@@ -59,8 +59,8 @@ enum class capture_stage
 class presenter
 {
 public:
-	/// Creates the Vulkan surface of @p target and a swapchain on it. Both @p dev and @p target must outlive the
-	/// presenter. Throws render_error.
+	/// Creates the Vulkan surface of @p target and a swapchain on it, presenting with @p dev, which it keeps.
+	/// @p target must outlive the presenter. Throws render_error.
 	presenter(device & dev, surface & target);
 	~presenter();
 

@@ -26,7 +26,7 @@ public:
 	/// need, and a device on it. Which device is used is up to the Vulkan loader and libplacebo's ranking, which
 	/// prefers hardware GPUs over software ones such as lavapipe. Throws render_error.
 	explicit device(std::span<const char * const> surface_extensions);
-	/// Waits for the GPU and saves the cache. Its presenters and images must be destroyed before.
+	/// The GPU stays until the presenters and images on the device are gone too; then it saves the cache.
 	~device();
 
 	device(const device &) = delete;
@@ -36,7 +36,7 @@ private:
 	friend class presenter;
 	friend class render_image;
 	struct impl;
-	std::unique_ptr<impl> impl_;
+	std::shared_ptr<impl> impl_; ///< Shared with the presenters and images on the device.
 };
 
 } // namespace clona::render

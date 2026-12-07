@@ -147,13 +147,12 @@ private:
 	bool m_gamutOverlay = false;
 	bool m_ultraHdrEnabled = true;
 
-	// Each outlives the ones declared below it, which are built on it.
-	std::shared_ptr<render::device> m_device; ///< Only the canvas owns it. Also has the images of m_items.
-	core::thread_pool m_pool; ///< Decodes, uploads and creates the device; its workers stop before the device goes.
+	std::shared_ptr<render::device> m_device; ///< Only the canvas owns it; its images and presenter keep it too.
+	core::thread_pool m_pool;                 ///< Decodes, uploads and creates the device.
 	core::task m_creatingDevice;
 	ImageCache m_cache{m_pool};
 	std::optional<WaylandSurface> m_surface;
-	std::optional<render::presenter> m_presenter;
+	std::optional<render::presenter> m_presenter; ///< Destroyed before the surface it presents to.
 	bool m_rendererFailed = false;
 	QFileSystemWatcher m_dirWatcher;
 

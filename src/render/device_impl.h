@@ -26,6 +26,12 @@ using placebo_ptr = std::unique_ptr<std::remove_pointer_t<Handle>, placebo_delet
 
 struct device::impl
 {
+	impl() = default;
+	impl(const impl &) = delete;
+	impl & operator=(const impl &) = delete;
+	/// Waits for the GPU and saves the cache.
+	~impl();
+
 	// Each object is destroyed before the ones declared above it, which it is built on.
 	placebo_ptr<pl_log, pl_log_destroy> log;
 	placebo_ptr<pl_vk_inst, pl_vk_inst_destroy> inst;

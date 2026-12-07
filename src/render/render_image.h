@@ -11,8 +11,8 @@
 namespace clona::render
 {
 
-/// A document in VRAM, drawn by tiles of any presenter on its device, which it must not outlive. Keeps what
-/// drawing needs (its color, geometry and gain map parameters), not the pixels of the document.
+/// A document in VRAM, drawn by tiles of any presenter on its device, which it keeps. Keeps what drawing needs
+/// (its color, geometry and gain map parameters), not the pixels of the document.
 class render_image
 {
 public:
@@ -40,7 +40,7 @@ public:
 private:
 	friend const impl & internals(const render_image & image) noexcept { return *image.impl_; }
 
-	render_image(device & dev, const core::image_document & doc);
+	render_image(std::shared_ptr<const device::impl> dev, const core::image_document & doc);
 
 	std::unique_ptr<impl> impl_;
 };

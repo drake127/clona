@@ -223,6 +223,32 @@ private slots:
 		QVERIFY(std::memcmp(rejected_pq.const_scan_line(0), sdr.const_scan_line(0), 8) == 0);
 	}
 
+	/// Images and presenters keep their device, so the application may destroy it first.
+	void test_images_and_presenters_keep_their_device()
+	{
+		headless_surface surface;
+		surface.resize({16, 16});
+		std::optional<device> dev(std::in_place, headless_surface::vulkan_extensions());
+		thread_pool pool(1);
+		std::shared_ptr<const render_image> image = await<std::shared_ptr<const render_image>>(
+		    [&](render_image::prepare_callback on_done)
+		    {
+			    return render_image::prepare(
+			        *dev, pool, std::make_shared<const image_document>(document_of(make_quadrant_rgba8(16, 16))),
+			        std::move(on_done));
+		    });
+		std::optional<presenter> shown(std::in_place, *dev, surface);
+		dev.reset();
+
+		render::tile tile = tile_of(image);
+		tile.rect = {0.0f, 0.0f, 16.0f, 16.0f};
+		image_buffer out;
+		QVERIFY(shown->capture(std::span(&tile, 1), capture_stage::scene, out));
+		QCOMPARE(read_fp16_pixel(out, 4, 4)[0], 1.0f); // The red quadrant.
+		shown.reset();
+		image.reset();
+	}
+
 	void test_tile_view_places_the_image()
 	{
 		// A 16x8 preview of a 64x32 file.

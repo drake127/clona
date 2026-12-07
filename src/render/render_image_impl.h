@@ -5,7 +5,9 @@
 
 #include <libplacebo/gpu.h>
 
+#include <memory>
 #include <optional>
+#include <utility>
 
 namespace clona::render
 {
@@ -23,7 +25,7 @@ struct image_texture
 
 struct render_image::impl
 {
-	explicit impl(pl_gpu gpu) noexcept : gpu(gpu) {}
+	explicit impl(std::shared_ptr<const device::impl> dev) noexcept : dev(std::move(dev)), gpu(this->dev->vk->gpu) {}
 	impl(const impl &) = delete;
 	impl & operator=(const impl &) = delete;
 	~impl()
@@ -32,6 +34,7 @@ struct render_image::impl
 		pl_tex_destroy(gpu, &gain_map.tex);
 	}
 
+	std::shared_ptr<const device::impl> dev; ///< Outlives the textures.
 	pl_gpu gpu;
 	image_texture primary;
 	image_texture gain_map; ///< Without a texture when the document has no gain map.
