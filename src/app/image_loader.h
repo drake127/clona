@@ -29,6 +29,8 @@ struct DecodedImage
 
 /// A decoded image, or the exception its decoding failed with.
 using DecodeResult = core::result<DecodedImage>;
+/// What of an image to decode, without a region the whole image in full resolution.
+using DecodeRegion = std::optional<core::image_region>;
 
 /// Asynchronous multithreaded image decode queue with a bounded LRU RAM cache and priority scheduling.
 /// Guarantees the GUI thread never blocks on disk I/O or image decoding.
@@ -45,12 +47,12 @@ public:
 	ImageCache(const ImageCache &) = delete;
 	ImageCache & operator=(const ImageCache &) = delete;
 
-	/// Non-blocking LRU cache lookup for (@p path, @p maxDimension), which becomes the most recently used.
-	[[nodiscard]] std::optional<DecodedImage> get(const QString & path, int maxDimension = 0);
+	/// Non-blocking LRU cache lookup for (@p path, @p region), which becomes the most recently used.
+	[[nodiscard]] std::optional<DecodedImage> get(const QString & path, const DecodeRegion & region = {});
 
-	/// Decodes (@p path, @p maxDimension) in the background unless it is cached or already being decoded, and
+	/// Decodes (@p path, @p region) in the background unless it is cached or already being decoded, and
 	/// emits decoded() when it is done. A cached entry becomes the most recently used.
-	void request(const QString & path, int maxDimension, int priority);
+	void request(const QString & path, const DecodeRegion & region, int priority);
 
 	/// Removes @p path from the cache and stops decoding it (e.g. after deleting the file).
 	void invalidate(const QString & path);
@@ -60,7 +62,7 @@ public:
 
 signals:
 	/// Emitted on a worker thread when a requested decoding is done, also when it failed.
-	void decoded(const QString & path, int maxDimension, const clona::DecodeResult & result);
+	void decoded(const QString & path, const clona::DecodeRegion & region, const clona::DecodeResult & result);
 
 private:
 	struct Impl;

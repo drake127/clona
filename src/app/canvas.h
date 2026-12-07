@@ -122,7 +122,7 @@ private:
 	void renderFrame();
 	void scheduleRender();
 	void syncVisibleItems();
-	void onImageDecoded(const QString & path, int maxDim, const DecodeResult & result);
+	void onImageDecoded(const QString & path, const DecodeRegion & region, const DecodeResult & result);
 	void prefetchNeighbors();
 	void updateDirectoryWatcher();
 	void onDirectoryChanged(const QString & dirPath);
@@ -133,7 +133,7 @@ private:
 
 	[[nodiscard]] float effectiveDpr() const noexcept;
 	[[nodiscard]] std::pair<int, int> desiredPhysicalSize() const noexcept;
-	[[nodiscard]] int desiredMaxDimBucket() const noexcept;
+	[[nodiscard]] DecodeRegion desiredRegion() const noexcept;
 	[[nodiscard]] const PhotoItem * itemAt(const LayoutCell & cell) const;
 	[[nodiscard]] render::tile tileFor(const LayoutCell & cell, const PhotoItem & item) const;
 	[[nodiscard]] const LayoutCell * cellAtWidgetPos(QPointF pos) const noexcept;

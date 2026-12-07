@@ -325,16 +325,14 @@ std::pair<int, int> Canvas::desiredPhysicalSize() const noexcept
 	return {std::max(qRound(width() * dpr), 1), std::max(qRound(height() * dpr), 1)};
 }
 
-int Canvas::desiredMaxDimBucket() const noexcept
+DecodeRegion Canvas::desiredRegion() const noexcept
 {
 	if (m_viewMode != ViewMode::Browse)
-		return 0; // Full native resolution in Single & Filmstrip.
+		return std::nullopt; // Full native resolution in Single & Filmstrip.
+	// Previews in a few sizes, so that resizing the tiles does not decode them again.
 	const float physTile = m_browseTileSize * effectiveDpr();
-	if (physTile <= 480.0f)
-		return 512;
-	if (physTile <= 960.0f)
-		return 1024;
-	return 2048;
+	const int bucket = (physTile <= 480.0f) ? 512 : (physTile <= 960.0f) ? 1024 : 2048;
+	return image_region{{bucket, bucket}};
 }
 
 const LayoutCell * Canvas::cellAtWidgetPos(QPointF pos) const noexcept
@@ -863,7 +861,7 @@ void Canvas::syncVisibleItems()
 	m_scrollY = std::clamp(m_scrollY, 0.0f, m_layout.maxScrollY);
 	m_scrollTarget = std::clamp(m_scrollTarget, 0.0f, m_layout.maxScrollY);
 
-	const int targetDim = desiredMaxDimBucket();
+	const DecodeRegion target = desiredRegion();
 	std::unordered_set<QString, QStringHash> needed;
 	needed.reserve(m_layout.cells.size());
 	for (const LayoutCell & cell : m_layout.cells)
@@ -893,16 +891,16 @@ void Canvas::syncVisibleItems()
 		if (cell.fileIndex < 0 || cell.fileIndex >= static_cast<int>(m_files.size()))
 			continue;
 		const QString & path = m_files[cell.fileIndex];
-		if (auto it = m_items.find(path); it != m_items.end() && it->second.maxDimBucket == targetDim)
+		if (auto it = m_items.find(path); it != m_items.end() && it->second.region == target)
 		{
 			continue; // Already in VRAM or loading for this exact resolution!
 		}
 
 		PhotoItem & item = m_items[path];
 		item.filePath = path;
-		item.maxDimBucket = targetDim;
+		item.region = target;
 
-		if (auto cached = m_cache.get(path, targetDim))
+		if (auto cached = m_cache.get(path, target))
 		{
 			applyDecoded(path, item, *cached);
 			continue;
@@ -911,7 +909,7 @@ void Canvas::syncVisibleItems()
 		item.loading = !item.image;
 		if (item.loading)
 			item.sourceCS = QStringLiteral("Loading...");
-		m_cache.request(path, targetDim, cell.isActive ? 20 : 10);
+		m_cache.request(path, target, cell.isActive ? 20 : 10);
 	}
 
 	prefetchNeighbors();
@@ -926,10 +924,10 @@ void Canvas::syncVisibleItems()
 	}
 }
 
-void Canvas::onImageDecoded(const QString & path, int maxDim, const DecodeResult & result)
+void Canvas::onImageDecoded(const QString & path, const DecodeRegion & region, const DecodeResult & result)
 {
 	auto it = m_items.find(path);
-	if (it == m_items.end() || it->second.maxDimBucket != maxDim)
+	if (it == m_items.end() || it->second.region != region)
 		return;
 
 	PhotoItem & item = it->second;
@@ -961,7 +959,7 @@ void Canvas::prefetchNeighbors()
 	if (n <= 1 || m_layout.cells.empty())
 		return;
 
-	const int targetDim = desiredMaxDimBucket();
+	const DecodeRegion target = desiredRegion();
 	if (m_viewMode == ViewMode::Browse)
 	{
 		// Prefetch the next grid page of lightweight previews so paging is instantaneous.
@@ -969,7 +967,7 @@ void Canvas::prefetchNeighbors()
 		const int end = std::min(nextStart + m_layout.pageSize, n);
 		for (int idx = nextStart; idx < end; ++idx)
 		{
-			m_cache.request(m_files[idx], targetDim, /*priority=*/-10);
+			m_cache.request(m_files[idx], target, /*priority=*/-10);
 		}
 		return;
 	}
@@ -981,7 +979,7 @@ void Canvas::prefetchNeighbors()
 		const int idx = m_index + off;
 		if (idx < 0 || idx >= n)
 			continue;
-		m_cache.request(m_files[idx], 0, /*priority=*/-10);
+		m_cache.request(m_files[idx], std::nullopt, /*priority=*/-10);
 	}
 }
 

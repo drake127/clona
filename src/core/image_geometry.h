@@ -37,6 +37,7 @@ struct image_size
 struct image_region
 {
 	image_size pixels;
+	bool operator==(const image_region &) const = default;
 };
 
 /// Integer rectangle in stored pixel coordinates.

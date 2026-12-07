@@ -24,7 +24,8 @@ class test_app : public QObject
 	{
 		results_.clear();
 		connect(&cache, &ImageCache::decoded, this,
-		        [this](const QString &, int, const DecodeResult & result) { results_.push_back(result); });
+		        [this](const QString &, const DecodeRegion &, const DecodeResult & result)
+		        { results_.push_back(result); });
 	}
 	[[nodiscard]] int decodedCount() const { return static_cast<int>(results_.size()); }
 	[[nodiscard]] const DecodeResult & lastResult() const { return results_.back(); }
@@ -89,16 +90,32 @@ private slots:
 		const QString path = write_png(dir, QStringLiteral("a.png"), 16, 16);
 		ImageCache cache(io_pool());
 		collect(cache);
-		cache.request(path, 0, 0);
-		cache.request(path, 0, 0);
+		cache.request(path, std::nullopt, 0);
+		cache.request(path, std::nullopt, 0);
 		QTRY_COMPARE(decodedCount(), 1);
 		QVERIFY(lastResult().has_value());
 		QCOMPARE(lastResult()->document->primary.width(), 16);
-		QVERIFY(cache.get(path, 0).has_value());
+		QVERIFY(cache.get(path).has_value());
 
-		cache.request(path, 0, 0); // cached
+		cache.request(path, std::nullopt, 0); // cached
 		QTest::qWait(100);
 		QCOMPARE(decodedCount(), 1);
+	}
+
+	/// A region is decoded and cached apart from the whole image.
+	void test_image_cache_keeps_regions_apart()
+	{
+		QTemporaryDir dir;
+		const QString path = write_png(dir, QStringLiteral("a.png"), 32, 16);
+		ImageCache cache(io_pool());
+		collect(cache);
+		const DecodeRegion preview = image_region{{8, 8}};
+		cache.request(path, preview, 0);
+		QTRY_COMPARE(decodedCount(), 1);
+		QVERIFY(lastResult().has_value());
+		QCOMPARE(lastResult()->document->primary.width(), 8);
+		QVERIFY(cache.get(path, preview).has_value());
+		QVERIFY(!cache.get(path).has_value());
 	}
 
 	/// Over its memory limit, the cache drops the least recently used image.
@@ -109,12 +126,12 @@ private slots:
 		const QString b = write_png(dir, QStringLiteral("b.png"), 16, 16);
 		ImageCache cache(io_pool(), 1536); // One 16x16 RGBA8 image (1024 bytes) at a time.
 		collect(cache);
-		cache.request(a, 0, 0);
+		cache.request(a, std::nullopt, 0);
 		QTRY_COMPARE(decodedCount(), 1);
-		cache.request(b, 0, 0);
+		cache.request(b, std::nullopt, 0);
 		QTRY_COMPARE(decodedCount(), 2);
-		QVERIFY(!cache.get(a, 0).has_value());
-		QVERIFY(cache.get(b, 0).has_value());
+		QVERIFY(!cache.get(a).has_value());
+		QVERIFY(cache.get(b).has_value());
 	}
 
 	/// An invalidated file is neither emitted nor cached, also when it was being decoded.
@@ -124,11 +141,11 @@ private slots:
 		const QString path = write_png(dir, QStringLiteral("large.png"), 2400, 1600);
 		ImageCache cache(io_pool());
 		collect(cache);
-		cache.request(path, 0, 0);
+		cache.request(path, std::nullopt, 0);
 		cache.invalidate(path);
 		QTest::qWait(500);
 		QCOMPARE(decodedCount(), 0);
-		QVERIFY(!cache.get(path, 0).has_value());
+		QVERIFY(!cache.get(path).has_value());
 	}
 
 	/// A failed decoding is emitted with the error the decoder threw.
@@ -136,7 +153,7 @@ private slots:
 	{
 		ImageCache cache(io_pool());
 		collect(cache);
-		cache.request(QStringLiteral("/nonexistent/clona.png"), 0, 0);
+		cache.request(QStringLiteral("/nonexistent/clona.png"), std::nullopt, 0);
 		QTRY_COMPARE(decodedCount(), 1);
 		QVERIFY(!lastResult().has_value());
 		QVERIFY_THROWS_EXCEPTION(io::file_error, std::rethrow_exception(lastResult().error()));

@@ -20,7 +20,7 @@ namespace clona
 struct PhotoItem
 {
 	QString filePath;
-	int maxDimBucket = 0; ///< 0 = full resolution, >0 = preview resolution bucket.
+	DecodeRegion region; ///< What is decoded of the file; without it, the whole image.
 	/// Decoded, until it is uploaded; waiting for the device without @c uploading.
 	std::shared_ptr<const core::image_document> document;
 	core::task uploading;

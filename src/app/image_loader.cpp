@@ -69,13 +69,16 @@ struct ImageCache::Impl
 	struct CacheKey
 	{
 		QString path;
-		int maxDim = 0;
+		DecodeRegion region;
 		bool operator==(const CacheKey &) const = default;
 	};
 
 	struct CacheKeyHash
 	{
-		size_t operator()(const CacheKey & k) const noexcept { return qHashMulti(0, k.path, k.maxDim); }
+		size_t operator()(const CacheKey & k) const noexcept
+		{
+			return k.region ? qHashMulti(0, k.path, k.region->pixels.width, k.region->pixels.height) : qHash(k.path);
+		}
 	};
 
 	struct CacheEntry
@@ -104,7 +107,7 @@ struct ImageCache::Impl
 			if (result)
 				insertLocked(key, *result);
 		}
-		emit owner.decoded(key.path, key.maxDim, result);
+		emit owner.decoded(key.path, key.region, result);
 		// Destroys the task of this callback, which it may, outside the mutex its callback takes.
 		done.reset();
 	}
@@ -168,9 +171,9 @@ ImageCache::ImageCache(thread_pool & pool, size_t maxMemoryBytes, QObject * pare
 
 ImageCache::~ImageCache() = default;
 
-std::optional<DecodedImage> ImageCache::get(const QString & path, int maxDimension)
+std::optional<DecodedImage> ImageCache::get(const QString & path, const DecodeRegion & region)
 {
-	const Impl::CacheKey key{path, maxDimension};
+	const Impl::CacheKey key{path, region};
 	std::scoped_lock lock(m_impl->mutex);
 	auto it = m_impl->index.find(key);
 	if (it == m_impl->index.end())
@@ -179,9 +182,9 @@ std::optional<DecodedImage> ImageCache::get(const QString & path, int maxDimensi
 	return it->second->img;
 }
 
-void ImageCache::request(const QString & path, int maxDimension, int priority)
+void ImageCache::request(const QString & path, const DecodeRegion & region, int priority)
 {
-	const Impl::CacheKey key{path, maxDimension};
+	const Impl::CacheKey key{path, region};
 	std::scoped_lock lock(m_impl->mutex);
 	if (auto it = m_impl->index.find(key); it != m_impl->index.end())
 	{
@@ -192,8 +195,6 @@ void ImageCache::request(const QString & path, int maxDimension, int priority)
 		return;
 	// Started under the lock, so that the decoding cannot finish before its task is stored.
 	Impl * impl = m_impl.get();
-	const std::optional<image_region> region =
-	    maxDimension > 0 ? std::optional(image_region{image_size{maxDimension, maxDimension}}) : std::nullopt;
 	m_impl->inFlight[key] = io::decode(
 	    m_impl->pool, QFile::encodeName(path).toStdString(), region,
 	    [impl, key](result<std::shared_ptr<const image_document>> decoded) { impl->finish(key, std::move(decoded)); },
