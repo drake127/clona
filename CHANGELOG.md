@@ -5,6 +5,36 @@ Notable changes to Clona, for users and packagers. The format is based on
 [Semantic Versioning](https://semver.org/). Each version links to its release, which shows the
 release date.
 
+## [0.2.2](https://github.com/drake127/clona/releases/tag/v0.2.2)
+
+### Added
+- Shown images are reloaded when another program changes them on disk, including programs that
+  save through a new file.
+- Previews in the browser show HDR gain maps too, weighted for the display like the full view.
+- When the compositor rejects the output description for a display, Clona keeps encoding frames
+  for the last description it accepted and says so in the status bar.
+
+### Changed
+- On systems with several GPUs, Clona renders on the one the compositor composes on, so frames
+  are not copied between GPUs. This uses the `linux-dmabuf-v1` protocol from wayland-protocols.
+- Vulkan and the shader cache are initialized in the background at startup, and images are
+  decoded and uploaded to the GPU off the GUI thread, so the window no longer stalls on them.
+  Decoding a file you have moved away from stops early.
+- Files are recognized by their signature only (except SVG): a `.avif` file that is not AVIF is
+  reported as an unknown format, not as a damaged AVIF.
+- The gamut overlay covers only the images, not the background and the highlight around them.
+- The status bar, the EXIF panel and the 1:1 zoom use the cropped and oriented size of the image
+  in the file, also while a reduced preview is shown. Replacing the preview by the full image no
+  longer moves the view.
+- Internally Clona is split into three static libraries (image model, formats, renderer). The
+  installed files are unchanged.
+
+### Fixed
+- Interlaced PNG images are read without a libpng warning.
+- A missing SVG file is reported as a file error instead of an SVG error.
+- Gain maps and metadata that cannot be read are reported in the log instead of being dropped
+  silently.
+
 ## [0.2.1](https://github.com/drake127/clona/releases/tag/v0.2.1)
 
 ### Added
