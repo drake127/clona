@@ -62,10 +62,16 @@ Canvas::Canvas(QWindow * parent)
 	connect(&m_dirWatcher, &QFileSystemWatcher::directoryChanged, this, &Canvas::onDirectoryChanged);
 	// Emitted on a worker, so the connection is queued.
 	connect(&m_cache, &ImageCache::decoded, this, &Canvas::onImageDecoded);
+	// Initializing Vulkan and loading the shader cache take a while; the device needs no window.
+	m_creatingDevice = m_pool.run(
+	    [](std::stop_token) { return std::make_shared<render::device>(WaylandSurface::vulkanExtensions()); },
+	    [this](result<std::shared_ptr<render::device>> created)
+	    { QMetaObject::invokeMethod(this, [this, created] { onDeviceCreated(created); }, Qt::QueuedConnection); }, 30);
 }
 
 Canvas::~Canvas()
 {
+	m_creatingDevice.cancel();
 	releaseRenderer();
 	// The images go before the device they are on, including those posted by uploads that just finished.
 	m_items.clear();
@@ -348,11 +354,27 @@ const LayoutCell * Canvas::cellAtWidgetPos(QPointF pos) const noexcept
 // Rendering delegation (ViewLayout + PhotoItem pool -> render::presenter)
 // -----------------------------------------------------------------------------
 
+void Canvas::onDeviceCreated(const result<std::shared_ptr<render::device>> & created)
+{
+	m_creatingDevice = {};
+	if (!created)
+	{
+		const std::string reason = failureText(created.error());
+		std::println(stderr, "clona: {}", reason);
+		m_rendererFailed = true;
+		emit rendererFailed(QString::fromStdString(reason));
+		return;
+	}
+	m_device = *created;
+	scheduleRender();
+}
+
 bool Canvas::ensureRendererReady()
 {
 	if (m_presenter)
 		return true;
-	if (m_rendererFailed || !isExposed())
+	// Before the device exists, onDeviceCreated() renders when it does.
+	if (m_rendererFailed || !m_device || !isExposed())
 		return false;
 
 	auto * pni = QGuiApplication::platformNativeInterface();
@@ -389,8 +411,6 @@ bool Canvas::ensureRendererReady()
 	try
 	{
 		// The device outlives the surface: a new surface gets a new presenter on the same device.
-		if (!m_device)
-			m_device.emplace(WaylandSurface::vulkanExtensions());
 		m_presenter.emplace(*m_device, *m_surface);
 	}
 	catch (const render::render_error & e)
