@@ -279,6 +279,7 @@ render::tile Canvas::tileFor(const LayoutCell & cell, const PhotoItem & item) co
 	    .view = browse ? tile_view{.upscaler = render::upscaler::ewa_lanczos_sharp} : m_view,
 	};
 	tile.view.gain_map = m_ultraHdrEnabled && item.maxDimBucket == 0;
+	tile.vis = m_gamutOverlay ? visualization::gamut : visualization::none;
 	return tile;
 }
 
@@ -526,7 +527,7 @@ void Canvas::renderFrame()
 
 	m_surface->setSize({reqW, reqH});
 	frame_metrics metrics{};
-	if (m_presenter->render(tiles, {m_downscaler, m_gamutOverlay, highlight}, metrics))
+	if (m_presenter->render(tiles, {m_downscaler, highlight}, metrics))
 	{
 		m_metrics = metrics;
 		if (metrics.changed)

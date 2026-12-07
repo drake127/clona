@@ -224,6 +224,23 @@ private slots:
 		QVERIFY(compare_rect(image_rect(tile), {after.x0 + 10.0f, after.y0 - 4.0f, after.x1 + 10.0f, after.y1 - 4.0f}));
 	}
 
+	/// A visualization replaces the pixels of its tile, not the background around it.
+	void test_visualization_stays_in_its_tile()
+	{
+		render::tile tile = tile_of(prepare_now(*gpu_, document_of(make_quadrant_rgba8(16, 16))));
+		tile.rect = {16.0f, 16.0f, 32.0f, 32.0f};
+		image_buffer plain;
+		QVERIFY(capture_tiles(*gpu_, std::span(&tile, 1), 48, 48, plain));
+		tile.vis = visualization::gamut;
+		image_buffer gamut;
+		QVERIFY(capture_tiles(*gpu_, std::span(&tile, 1), 48, 48, gamut));
+
+		QCOMPARE(read_fp16_pixel(gamut, 4, 4), read_fp16_pixel(plain, 4, 4));
+		// The red quadrant is inside sRGB, so it shows as dimmed gray.
+		const auto red = read_fp16_pixel(gamut, 20, 20);
+		QVERIFY2(std::abs(red[0] - red[1]) < 0.005f && red[0] < 0.3f, "The tile was not visualized");
+	}
+
 	void test_exif_orientations_data()
 	{
 		QTest::addColumn<int>("orientation");

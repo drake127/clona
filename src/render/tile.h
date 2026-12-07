@@ -35,12 +35,20 @@ struct tile_view
 	bool gain_map = true; ///< Weights the gain map of the image, if it has one, by the display's headroom.
 };
 
+/// A diagnostic view of a tile's image.
+enum class visualization
+{
+	none,
+	gamut, ///< Dimmed gray inside sRGB, magenta outside it, amber above SDR white.
+};
+
 /// One image in a rectangle of the frame, clipped to it.
 struct tile
 {
 	core::rect_f rect; ///< In top-left physical pixels of the frame.
 	std::shared_ptr<const render_image> image;
 	tile_view view;
+	visualization vis = visualization::none;
 };
 
 /// Where the whole displayed image of @p t lies in the frame, possibly beyond its tile. Empty without an image.

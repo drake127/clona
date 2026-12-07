@@ -35,7 +35,6 @@ struct frame_metrics
 struct frame_options
 {
 	render::downscaler downscaler = render::downscaler::hermite;
-	bool gamut_overlay = false;
 	highlight_rect highlight{};
 };
 

@@ -198,6 +198,7 @@ struct tile_draw
 	int clockwise_turns = 0;
 	float dst_x0 = 0.0f, dst_y0 = 0.0f, dst_x1 = 0.0f, dst_y1 = 0.0f; ///< Clipped rect in top-left physical pixels.
 	bool nearest_upscale = false;
+	visualization vis = visualization::none;
 };
 
 /// Where @p t is drawn in a @p frame_w x @p frame_h frame, or nothing when none of it is visible.
@@ -242,6 +243,7 @@ std::optional<tile_draw> place(const tile & t, int frame_w, int frame_h) noexcep
 	    .dst_x1 = clip_x1,
 	    .dst_y1 = clip_y1,
 	    .nearest_upscale = upscales_nearest(t),
+	    .vis = t.vis,
 	};
 }
 
@@ -702,7 +704,7 @@ struct presenter::impl
 	/// result into the whole @p target, which has the color it is described with and is stored bottom-up when
 	/// @p flipped. Without a display, @p target gets the scene itself. Returns whether every tile was drawn.
 	bool compose_frame(pl_frame & target, bool flipped, std::optional<float> display_peak_nits, downscaler downscaler,
-	                   bool gamut_overlay, const highlight_rect & highlight, std::span<const tile_draw> tiles)
+	                   const highlight_rect & highlight, std::span<const tile_draw> tiles)
 	{
 		const int w = target.planes[0].texture->params.w;
 		const int h = target.planes[0].texture->params.h;
@@ -720,12 +722,29 @@ struct presenter::impl
 			shown_peak_nits = *display_peak_nits;
 		}
 
-		const pl_frame src = texture_frame(shown, scene_color(shown_peak_nits));
-		pl_render_params params = make_still_render_params(downscaler, gamut_overlay);
-		params.upscaler = &pl_filter_nearest;
-		target.crop = flipped ? pl_rect2df{0.0f, static_cast<float>(h), static_cast<float>(w), 0.0f}
-		                      : pl_rect2df{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)};
-		return pl_render_image(renderer.get(), &src, &target, &params) && all_drawn;
+		pl_frame src = texture_frame(shown, scene_color(shown_peak_nits));
+		const auto draw = [&](const pl_rect2d & rect, bool gamut_overlay)
+		{
+			pl_render_params params = make_still_render_params(downscaler, gamut_overlay);
+			params.upscaler = &pl_filter_nearest;
+			const auto x0 = static_cast<float>(rect.x0);
+			const auto y0 = static_cast<float>(rect.y0);
+			const auto x1 = static_cast<float>(rect.x1);
+			const auto y1 = static_cast<float>(rect.y1);
+			src.crop = {x0, y0, x1, y1};
+			target.crop = flipped ? pl_rect2df{x0, static_cast<float>(h) - y0, x1, static_cast<float>(h) - y1}
+			                      : pl_rect2df{x0, y0, x1, y1};
+			return pl_render_image(renderer.get(), &src, &target, &params);
+		};
+		all_drawn = draw({0, 0, w, h}, false) && all_drawn;
+		// Visualizations replace the pixels of their tiles, not the background around them.
+		for (const tile_draw & tile : tiles)
+		{
+			const pl_rect2d rect = tile_pixel_rect(tile, w, h);
+			if (tile.vis == visualization::gamut && rect.x1 > rect.x0 && rect.y1 > rect.y0)
+				all_drawn = draw(rect, true) && all_drawn;
+		}
+		return all_drawn;
 	}
 };
 
@@ -837,8 +856,8 @@ bool presenter::render(std::span<const tile> tiles, const frame_options & option
 	pl_frame dst_frame{};
 	pl_frame_from_swapchain(&dst_frame, &sw_frame);
 	dst_frame.color = output_color(output);
-	impl_->compose_frame(dst_frame, sw_frame.flipped, output.peak_nits, options.downscaler, options.gamut_overlay,
-	                     options.highlight, place(tiles, total_w, total_h));
+	impl_->compose_frame(dst_frame, sw_frame.flipped, output.peak_nits, options.downscaler, options.highlight,
+	                     place(tiles, total_w, total_h));
 
 	if (pl_swapchain_submit_frame(swapchain))
 	{
@@ -881,9 +900,8 @@ bool presenter::capture(std::span<const tile> tiles, capture_stage stage, image_
 		display_peak_nits = output.peak_nits;
 		dst_frame.color = encoded ? output_color(output) : scene_color(output.peak_nits);
 	}
-	const bool rendered =
-	    impl_->compose_frame(dst_frame, false, display_peak_nits, options.downscaler, options.gamut_overlay,
-		                     options.highlight, place(tiles, size.width, size.height));
+	const bool rendered = impl_->compose_frame(dst_frame, false, display_peak_nits, options.downscaler,
+	                                           options.highlight, place(tiles, size.width, size.height));
 
 	bool downloaded = false;
 	if (rendered)
