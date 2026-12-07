@@ -44,11 +44,7 @@ struct PhotoItem
 	/// The size of the drawn image as displayed (after crop and orientation), 0 x 0 without one.
 	[[nodiscard]] core::image_size displaySize() const noexcept
 	{
-		if (!image)
-			return {};
-		const core::image_size stored = image->stored_size();
-		return {image->geometry().display_width(stored.width, stored.height),
-		        image->geometry().display_height(stored.width, stored.height)};
+		return image ? image->geometry().display_size(image->stored_size()) : core::image_size{};
 	}
 
 	[[nodiscard]] QString displayColorSpace(bool ultraHdrEnabled) const

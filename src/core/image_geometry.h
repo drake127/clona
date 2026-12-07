@@ -64,9 +64,8 @@ struct image_geometry
 	core::orientation orientation = core::orientation::normal;
 	std::optional<pixel_rect> crop;
 
-	/// Width and height of the image as displayed, for stored pixels of @p stored_width x @p stored_height.
-	[[nodiscard]] int display_width(int stored_width, int stored_height) const noexcept;
-	[[nodiscard]] int display_height(int stored_width, int stored_height) const noexcept;
+	/// The size of the image as displayed, for stored pixels of size @p stored.
+	[[nodiscard]] image_size display_size(image_size stored) const noexcept;
 };
 
 /// Where to sample the stored pixels so that @p display_rect (in display coordinates of an image with

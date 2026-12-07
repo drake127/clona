@@ -174,8 +174,7 @@ private slots:
 		const image_buffer reference = test_helpers::orient_on_cpu(stored, *orientation_from_exif(orientation));
 		const image_geometry geometry{*orientation_from_exif(orientation), std::nullopt};
 
-		const int dw = geometry.display_width(stored.width(), stored.height());
-		const int dh = geometry.display_height(stored.width(), stored.height());
+		const auto [dw, dh] = geometry.display_size({stored.width(), stored.height()});
 		QCOMPARE(dw, reference.width());
 		QCOMPARE(dh, reference.height());
 
@@ -202,8 +201,7 @@ private slots:
 		// Crop the right column (20, 40, 60 top to bottom), then rotate it 90° clockwise into a row.
 		const image_buffer stored = make2x3_rgba8_pattern();
 		const image_geometry geometry{orientation::rotate90, pixel_rect{1, 0, 1, 3}};
-		QCOMPARE(geometry.display_width(stored.width(), stored.height()), 3);
-		QCOMPARE(geometry.display_height(stored.width(), stored.height()), 1);
+		QCOMPARE(geometry.display_size({stored.width(), stored.height()}), (image_size{3, 1}));
 
 		const rect_f whole{0.0f, 0.0f, 3.0f, 1.0f};
 		const stored_sampling s = map_display_rect_to_stored(geometry, stored.width(), stored.height(), whole);
@@ -245,8 +243,7 @@ private slots:
 		const image_buffer stored = make2x3_rgba8_pattern();
 		image_geometry geometry{orientation::rotate90, std::nullopt};
 		crop_displayed(geometry, stored.width(), stored.height(), pixel_rect{1, 0, 2, 2});
-		QCOMPARE(geometry.display_width(stored.width(), stored.height()), 2);
-		QCOMPARE(geometry.display_height(stored.width(), stored.height()), 2);
+		QCOMPARE(geometry.display_size({stored.width(), stored.height()}), (image_size{2, 2}));
 
 		const image_buffer oriented = test_helpers::orient_on_cpu(stored, orientation::rotate90);
 		const rect_f whole{0.0f, 0.0f, 2.0f, 2.0f};

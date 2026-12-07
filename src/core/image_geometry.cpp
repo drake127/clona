@@ -81,16 +81,10 @@ image_size cropped_size(const image_geometry & geometry, int stored_width, int s
 
 } // namespace
 
-int image_geometry::display_width(int stored_width, int stored_height) const noexcept
+image_size image_geometry::display_size(image_size stored) const noexcept
 {
-	const image_size s = cropped_size(*this, stored_width, stored_height);
-	return (steps_of(orientation).clockwise_turns % 2 == 1) ? s.height : s.width;
-}
-
-int image_geometry::display_height(int stored_width, int stored_height) const noexcept
-{
-	const image_size s = cropped_size(*this, stored_width, stored_height);
-	return (steps_of(orientation).clockwise_turns % 2 == 1) ? s.width : s.height;
+	const image_size s = cropped_size(*this, stored.width, stored.height);
+	return (steps_of(orientation).clockwise_turns % 2 == 1) ? image_size{s.height, s.width} : s;
 }
 
 stored_sampling map_display_rect_to_stored(const image_geometry & geometry, int stored_width, int stored_height,

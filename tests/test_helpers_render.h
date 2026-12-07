@@ -146,10 +146,9 @@ inline bool render_tile(test_gpu & gpu, const render::tile & tile, core::image_b
 {
 	if (!tile.image)
 		return false;
-	const core::image_size stored = tile.image->stored_size();
-	const core::image_geometry & geometry = tile.image->geometry();
-	const int w = (dst_w > 0) ? dst_w : geometry.display_width(stored.width, stored.height);
-	const int h = (dst_h > 0) ? dst_h : geometry.display_height(stored.width, stored.height);
+	const core::image_size shown = tile.image->geometry().display_size(tile.image->stored_size());
+	const int w = (dst_w > 0) ? dst_w : shown.width;
+	const int h = (dst_h > 0) ? dst_h : shown.height;
 	render::tile placed = tile;
 	placed.rect = {0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)};
 	if (gamut_overlay)

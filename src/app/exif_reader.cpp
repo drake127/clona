@@ -77,8 +77,7 @@ ExifSummary summarizeImage(const QString & path, const image_document & doc)
 	const image_size source = doc.source_size;
 	image_geometry geometry = doc.geometry;
 	scale_crop(geometry, doc.primary.width(), doc.primary.height(), source.width, source.height);
-	const int w = geometry.display_width(source.width, source.height);
-	const int h = geometry.display_height(source.width, source.height);
+	const auto [w, h] = geometry.display_size(source);
 	if (w > 0 && h > 0)
 	{
 		const double mp = (static_cast<double>(w) * h) / 1'000'000.0;

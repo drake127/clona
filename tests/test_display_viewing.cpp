@@ -270,8 +270,8 @@ private slots:
 		QCOMPARE(doc_res->primary.width(), stored.width());
 		QCOMPARE(doc_res->primary.height(), stored.height());
 		QCOMPARE(static_cast<int>(doc_res->geometry.orientation), orientation);
-		QCOMPARE(doc_res->geometry.display_width(stored.width(), stored.height()), test_width);
-		QCOMPARE(doc_res->geometry.display_height(stored.width(), stored.height()), test_height);
+		QCOMPARE(doc_res->geometry.display_size({stored.width(), stored.height()}),
+		         (image_size{test_width, test_height}));
 
 		// 2. Presented on the GPU, the image shows the canonical 4-quadrant layout.
 		image_buffer shown;

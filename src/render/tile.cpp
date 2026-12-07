@@ -16,9 +16,8 @@ constexpr float auto_nearest_threshold = 4.0f;
 /// The displayed size of the stored pixels of @p image.
 point_f displayed_size(const render_image & image) noexcept
 {
-	const image_size stored = image.stored_size();
-	return {static_cast<float>(image.geometry().display_width(stored.width, stored.height)),
-	        static_cast<float>(image.geometry().display_height(stored.width, stored.height))};
+	const image_size shown = image.geometry().display_size(image.stored_size());
+	return {static_cast<float>(shown.width), static_cast<float>(shown.height)};
 }
 
 /// Pixels of the file per stored pixel: more than 1 for a preview.

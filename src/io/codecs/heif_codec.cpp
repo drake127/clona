@@ -81,8 +81,7 @@ std::optional<image_geometry> read_transformations(heif_context * ctx, heif_item
 		case heif_item_property_type_transform_crop:
 		{
 			// The crop applies to the image as transformed so far.
-			const int w = geometry.display_width(stored_width, stored_height);
-			const int h = geometry.display_height(stored_width, stored_height);
+			const auto [w, h] = geometry.display_size({stored_width, stored_height});
 			int left = 0, top = 0, right = 0, bottom = 0;
 			heif_item_get_property_transform_crop_borders(ctx, id, prop, w, h, &left, &top, &right, &bottom);
 			crop_displayed(geometry, stored_width, stored_height,

@@ -421,8 +421,7 @@ private slots:
 		// the bottom right: the top-left and bottom-right corners swap, a transverse.
 		QCOMPARE(static_cast<int>(dec->geometry.orientation), static_cast<int>(orientation::transverse));
 
-		QCOMPARE(dec->geometry.display_width(dec->primary.width(), dec->primary.height()), 8);
-		QCOMPARE(dec->geometry.display_height(dec->primary.width(), dec->primary.height()), 16);
+		QCOMPARE(dec->geometry.display_size({dec->primary.width(), dec->primary.height()}), (image_size{8, 16}));
 	}
 
 	void test_jpeg_color_space_round_trip_data()

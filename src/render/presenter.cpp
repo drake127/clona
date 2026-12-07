@@ -225,8 +225,9 @@ std::optional<tile_draw> place(const tile & t, int frame_w, int frame_h) noexcep
 
 	const image_size stored = t.image->stored_size();
 	const image_geometry & geometry = t.image->geometry();
-	const float w = static_cast<float>(geometry.display_width(stored.width, stored.height));
-	const float h = static_cast<float>(geometry.display_height(stored.width, stored.height));
+	const image_size shown_size = geometry.display_size(stored);
+	const auto w = static_cast<float>(shown_size.width);
+	const auto h = static_cast<float>(shown_size.height);
 	const rect_f visible{((clip_x0 - shown.x0) / draw_w) * w, ((clip_y0 - shown.y0) / draw_h) * h,
 	                     ((clip_x1 - shown.x0) / draw_w) * w, ((clip_y1 - shown.y0) / draw_h) * h};
 	const stored_sampling sampling = map_display_rect_to_stored(geometry, stored.width, stored.height, visible);

@@ -274,8 +274,7 @@ inline core::image_buffer orient_on_cpu(const core::image_buffer & stored, core:
 /// map_display_rect_to_stored(), as a reference for decoders and the renderer.
 inline core::image_buffer present_on_cpu(const core::image_buffer & stored, const core::image_geometry & geometry)
 {
-	const int w = geometry.display_width(stored.width(), stored.height());
-	const int h = geometry.display_height(stored.width(), stored.height());
+	const auto [w, h] = geometry.display_size({stored.width(), stored.height()});
 	core::image_buffer out;
 	out.allocate(w, h, core::pixel_format::rgba8, stored.has_alpha());
 	for (int y = 0; y < h; ++y)
