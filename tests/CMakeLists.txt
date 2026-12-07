@@ -10,6 +10,7 @@ function(clona_add_test name)
 endfunction()
 
 clona_add_test(image_buffer)
+clona_add_test(thread_pool)
 clona_add_test(iso_gain_map clona_io)
 clona_add_test(scrgb_pipeline clona_io clona_render PkgConfig::LIBJXL PkgConfig::LIBJPEG PkgConfig::LIBPNG)
 clona_add_test(display_viewing clona_io clona_render PkgConfig::LIBJPEG PkgConfig::LIBPNG PkgConfig::LIBWEBP)

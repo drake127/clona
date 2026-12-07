@@ -17,6 +17,7 @@ set(QT_NO_PRIVATE_MODULE_WARNING ON)
 find_package(Qt6 REQUIRED COMPONENTS Core Gui GuiPrivate Svg Widgets)
 find_package(Vulkan REQUIRED)
 find_package(PkgConfig REQUIRED)
+find_package(Threads REQUIRED)
 
 # System libraries:
 # - wayland-client / wayland-protocols: binds wp_color_management_v1 on the Qt Wayland surface
@@ -75,10 +76,12 @@ add_library(clona_core STATIC
     src/core/image_buffer.h
     src/core/image_geometry.cpp
     src/core/image_geometry.h
+    src/core/thread_pool.cpp
+    src/core/thread_pool.h
 )
 target_include_directories(clona_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/core")
 target_compile_options(clona_core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>)
-target_link_libraries(clona_core PRIVATE PkgConfig::LCMS2)
+target_link_libraries(clona_core PUBLIC Threads::Threads PRIVATE PkgConfig::LCMS2)
 
 # Image formats to and from the image model.
 add_library(clona_io STATIC
