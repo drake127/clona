@@ -74,10 +74,7 @@ ExifSummary summarizeImage(const QString & path, const image_document & doc)
 	out.fileSize = QLocale().formattedDataSize(fi.size());
 
 	// As displayed, for the size of the file rather than of a reduced decoding.
-	const image_size source = doc.source_size;
-	image_geometry geometry = doc.geometry;
-	scale_crop(geometry, doc.primary.width(), doc.primary.height(), source.width, source.height);
-	const auto [w, h] = geometry.display_size(source);
+	const auto [w, h] = source_display_size(doc.geometry, {doc.primary.width(), doc.primary.height()}, doc.source_size);
 	if (w > 0 && h > 0)
 	{
 		const double mp = (static_cast<double>(w) * h) / 1'000'000.0;

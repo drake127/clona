@@ -41,10 +41,11 @@ struct PhotoItem
 		summary = decoded.summary;
 	}
 
-	/// The size of the drawn image as displayed (after crop and orientation), 0 x 0 without one.
+	/// The size of the drawn image as displayed (after crop and orientation) in pixels of its file, 0 x 0 without one.
 	[[nodiscard]] core::image_size displaySize() const noexcept
 	{
-		return image ? image->geometry().display_size(image->stored_size()) : core::image_size{};
+		return image ? core::source_display_size(image->geometry(), image->stored_size(), image->source_size())
+		             : core::image_size{};
 	}
 
 	[[nodiscard]] QString displayColorSpace(bool ultraHdrEnabled) const

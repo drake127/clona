@@ -20,13 +20,12 @@ point_f displayed_size(const render_image & image) noexcept
 	return {static_cast<float>(shown.width), static_cast<float>(shown.height)};
 }
 
-/// Pixels of the file per stored pixel: more than 1 for a preview.
+/// Pixels of the file per stored pixel, as displayed: more than 1 for a preview.
 float source_per_stored(const render_image & image) noexcept
 {
-	const image_size stored = image.stored_size();
-	const image_size source = image.source_size();
-	return (stored.width > 0 && source.width > 0) ? static_cast<float>(source.width) / static_cast<float>(stored.width)
-	                                              : 1.0f;
+	const image_size shown = image.geometry().display_size(image.stored_size());
+	const image_size in_source = source_display_size(image.geometry(), image.stored_size(), image.source_size());
+	return shown.width > 0 ? static_cast<float>(in_source.width) / static_cast<float>(shown.width) : 1.0f;
 }
 
 /// Physical pixels per stored pixel at which @p t shows its image.

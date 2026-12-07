@@ -267,6 +267,14 @@ private slots:
 		QCOMPARE(geometry.crop->height, 25);
 	}
 
+	/// The displayed size in pixels of the file scales the crop of a reduced decoding to the file first.
+	void test_source_display_size()
+	{
+		const image_geometry geometry{orientation::rotate90, pixel_rect{10, 5, 40, 20}};
+		QCOMPARE(source_display_size(geometry, {100, 50}, {400, 200}), (image_size{80, 160}));
+		QCOMPARE(source_display_size(geometry, {100, 50}, {}), (image_size{20, 40}));
+	}
+
 	void test_orientation_from_exif()
 	{
 		QVERIFY(!orientation_from_exif(0).has_value());

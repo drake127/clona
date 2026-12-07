@@ -156,4 +156,13 @@ void scale_crop(image_geometry & geometry, int from_width, int from_height, int 
 	geometry.crop = pixel_rect{x0, y0, std::max(x1 - x0, 1), std::max(y1 - y0, 1)};
 }
 
+image_size source_display_size(const image_geometry & geometry, image_size stored, image_size source) noexcept
+{
+	if (source.width <= 0 || source.height <= 0)
+		return geometry.display_size(stored);
+	image_geometry in_source = geometry;
+	scale_crop(in_source, stored.width, stored.height, source.width, source.height);
+	return in_source.display_size(source);
+}
+
 } // namespace clona::core

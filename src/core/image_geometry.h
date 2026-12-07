@@ -84,6 +84,11 @@ struct stored_sampling
 /// (for formats whose crop can follow a rotation, e.g. HEIF 'clap' after 'irot').
 void crop_displayed(image_geometry & geometry, int stored_width, int stored_height, pixel_rect display_rect) noexcept;
 
+/// The size of the image as displayed in pixels of the file, for @p stored pixels decoded reduced from @p source
+/// pixels in the file: the crop scaled to the file, then oriented. Without @p source, the size of @p stored.
+[[nodiscard]] image_size source_display_size(const image_geometry & geometry, image_size stored,
+                                             image_size source) noexcept;
+
 /// Scales the crop of @p geometry when the stored pixels are resampled from @p from_width x @p from_height
 /// to @p to_width x @p to_height (e.g. decoding a thumbnail).
 void scale_crop(image_geometry & geometry, int from_width, int from_height, int to_width, int to_height) noexcept;
