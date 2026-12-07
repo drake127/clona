@@ -3,8 +3,8 @@
 #include "exif_reader.h"
 #include "image_buffer.h"
 #include "image_loader.h"
+#include "presenter.h"
 #include "view_layout.h"
-#include "vulkan_renderer.h"
 
 #include <QString>
 #include <QVector2D>
@@ -89,7 +89,7 @@ struct PhotoItem
 		return (oneToOne ? 1.0f : fit) * zoom;
 	}
 
-	/// Produces a clipped, subpixel-accurate render::tile_draw for render::vulkan_renderer inside @p rect,
+	/// Produces a clipped, subpixel-accurate render::tile_draw for render::presenter inside @p rect,
 	/// clamped to the physical framebuffer bounds [0, fbWidth] x [0, fbHeight].
 	[[nodiscard]] std::optional<render::tile_draw> buildTileDraw(const CellRect & rect, int fbWidth, int fbHeight,
 	                                                             bool oneToOne, float zoom, QVector2D pan,

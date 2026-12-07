@@ -2,7 +2,6 @@
 #include "image_codec.h"
 #include "test_helpers_io.h"
 #include "test_helpers_render.h"
-#include "vulkan_renderer.h"
 
 #include <QByteArray>
 #include <QFile>
@@ -135,7 +134,7 @@ class test_display_viewing : public QObject
 	Q_OBJECT
 
 private:
-	vulkan_renderer renderer_;
+	std::optional<test_gpu> gpu_;
 	QTemporaryDir tmp_dir_;
 
 	/// Renders stored pixels (and an optional gain map in the same stored coordinates) presented with
@@ -143,11 +142,11 @@ private:
 	bool render_stored(const image_buffer & base, const image_buffer * gain, const gain_map_params * gain_params,
 	                   const image_geometry & geometry, image_buffer & out)
 	{
-		scoped_gpu_tex base_tex{renderer_, {}};
-		scoped_gpu_tex gain_tex{renderer_, {}};
-		if (!renderer_.upload_texture(base, base_tex.tex))
+		scoped_gpu_tex base_tex{gpu_->device, {}};
+		scoped_gpu_tex gain_tex{gpu_->device, {}};
+		if (!gpu_->device.upload_texture(base, base_tex.tex))
 			return false;
-		if (gain && !renderer_.upload_texture(*gain, gain_tex.tex))
+		if (gain && !gpu_->device.upload_texture(*gain, gain_tex.tex))
 			return false;
 
 		const rect_f whole{0.0f, 0.0f, static_cast<float>(geometry.display_width(base.width(), base.height())),
@@ -166,17 +165,44 @@ private:
 		tile.src_y1 = stored.crop.y1;
 		tile.clockwise_turns = stored.clockwise_turns;
 		tile.nearest_upscale = true;
-		return render_tile(renderer_, tile, out, display_with_headroom(4.0f));
+		return render_tile(*gpu_, tile, out, display_with_headroom(4.0f));
 	}
 
 private slots:
 	void initTestCase()
 	{
 		QVERIFY2(tmp_dir_.isValid(), "Failed to create temporary directory");
-		QVERIFY2(renderer_.init_headless(), "No Vulkan device available (a software one such as lavapipe suffices)");
+		const std::string gpu_error = start_gpu(gpu_);
+		QVERIFY2(gpu_error.empty(), gpu_error.c_str());
 	}
 
-	void cleanupTestCase() { renderer_.shutdown(); }
+	void cleanupTestCase() { gpu_.reset(); }
+
+	/// Frames are presented at the size of the surface, and their output is described to it before the first
+	/// frame encoded for it, once per change of the display.
+	void test_presenter_describes_each_output_once()
+	{
+		headless_surface & surface = gpu_->surface;
+		QVERIFY(surface.descriptions().empty());
+		surface.resize({64, 32});
+		surface.show_on(display_with_headroom(1.0f));
+		frame_metrics metrics{};
+		QVERIFY(gpu_->presenter.render({}, {}, metrics));
+		QCOMPARE(metrics.fb_width, 64);
+		QCOMPARE(metrics.fb_height, 32);
+		QVERIFY(gpu_->presenter.render({}, {}, metrics));
+		QVERIFY(!metrics.changed);
+
+		surface.show_on(display_with_headroom(4.0f));
+		QVERIFY(gpu_->presenter.render({}, {}, metrics));
+		QVERIFY(metrics.changed);
+		QCOMPARE(metrics.output.signal, output_signal::pq);
+		QVERIFY(gpu_->presenter.render({}, {}, metrics));
+
+		const std::vector<output_description> expected{output_description{},
+		                                               output_description_for(display_with_headroom(4.0f))};
+		QVERIFY(surface.descriptions() == expected);
+	}
 
 	void test_exif_orientations_data()
 	{
@@ -330,14 +356,14 @@ private slots:
 		}
 
 		gpu_texture tex;
-		QVERIFY(renderer_.upload_texture(src, tex));
+		QVERIFY(gpu_->device.upload_texture(src, tex));
 		const color_info linear_srgb = parametric_color{
 		    color_primaries::bt709, transfer_function::linear, {.mastering_max_nits = 3.0f * sdr_white_nits}};
 		const tile_draw tile = tile_with_color(tex, linear_srgb);
 
 		image_buffer out;
-		QVERIFY(render_tile(renderer_, tile, out, display_with_headroom(4.0f), false, true));
-		renderer_.destroy_texture(tex);
+		QVERIFY(render_tile(*gpu_, tile, out, display_with_headroom(4.0f), false, true));
+		gpu_->device.destroy_texture(tex);
 
 		// Patch 0 (in-gamut sRGB): neutral dimmed gray (R == G == B < 0.3)
 		const auto p0 = read_fp16_pixel(out, 0 * patch_px + patch_px / 2, patch_px / 2);
@@ -474,12 +500,12 @@ private slots:
 			QCOMPARE(doc_res->primary.format(), pixel_format::rgba16);
 
 		gpu_texture tex;
-		QVERIFY(renderer_.upload_texture(doc_res->primary, tex));
+		QVERIFY(gpu_->device.upload_texture(doc_res->primary, tex));
 		const tile_draw tile = tile_with_color(tex, doc_res->color);
 
 		image_buffer scrgb;
-		QVERIFY(render_tile(renderer_, tile, scrgb));
-		renderer_.destroy_texture(tex);
+		QVERIFY(render_tile(*gpu_, tile, scrgb));
+		gpu_->device.destroy_texture(tex);
 
 		const auto px = read_fp16_pixel(scrgb, test_width / 4, test_height / 2);
 		if (display_p3)

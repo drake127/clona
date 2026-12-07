@@ -1,10 +1,11 @@
 #pragma once
 
+#include "device.h"
 #include "image_loader.h"
 #include "photo_item.h"
+#include "presenter.h"
 #include "types.h"
 #include "view_layout.h"
-#include "vulkan_renderer.h"
 #include "wayland_surface.h"
 
 #include <QElapsedTimer>
@@ -30,7 +31,7 @@ enum class Upscaler
 };
 
 /// Qt QWindow uniting ViewLayout (geometry), PhotoItem pool (entities), ImageCache (async I/O),
-/// and render::vulkan_renderer (GPU presentation) into a Gwenview-style wide-gamut photo browser & viewer.
+/// and render::presenter (GPU presentation) into a Gwenview-style wide-gamut photo browser & viewer.
 class Canvas : public QWindow
 {
 	Q_OBJECT
@@ -123,6 +124,7 @@ private:
 
 	bool ensureRendererReady();
 	void releaseRenderer();
+	void destroyTextures(PhotoItem & item) noexcept;
 	void renderFrame();
 	void scheduleRender();
 	void syncVisibleItems();
@@ -152,8 +154,10 @@ private:
 	bool m_ultraHdrEnabled = true;
 
 	ImageCache m_cache;
-	std::optional<WaylandSurface> m_surface; ///< Outlives the renderer presenting to it.
-	render::vulkan_renderer m_renderer;
+	// Each outlives the ones declared below it, which are built on it.
+	std::optional<render::device> m_device; ///< Also owns the textures of m_items.
+	std::optional<WaylandSurface> m_surface;
+	std::optional<render::presenter> m_presenter;
 	bool m_rendererFailed = false;
 	QFileSystemWatcher m_dirWatcher;
 

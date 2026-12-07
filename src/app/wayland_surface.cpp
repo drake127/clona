@@ -77,6 +77,7 @@ struct WaylandSurface::Impl
 	std::string missingSupport;
 	wl_display * display = nullptr;
 	wl_surface * surface = nullptr;
+	core::image_size size{1, 1};
 
 	/// Starts an asynchronous query of the compositor's preferred output luminance (SDR vs HDR headroom).
 	void startPreferredLuminanceQuery(bool notify)
@@ -324,6 +325,16 @@ VkSurfaceKHR WaylandSurface::create_vk_surface(VkInstance instance)
 	if (vkCreateWaylandSurfaceKHR(instance, &info, nullptr, &vkSurface) != VK_SUCCESS)
 		return VK_NULL_HANDLE;
 	return vkSurface;
+}
+
+void WaylandSurface::setSize(core::image_size size) noexcept
+{
+	m_impl->size = size;
+}
+
+core::image_size WaylandSurface::size() const
+{
+	return m_impl->size;
 }
 
 render::display_luminance WaylandSurface::display() const

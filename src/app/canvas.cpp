@@ -11,7 +11,6 @@
 #include <qpa/qplatformnativeinterface.h>
 #include <QPlatformSurfaceEvent>
 #include <QPointer>
-#include <QStandardPaths>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -310,12 +309,12 @@ const LayoutCell * Canvas::cellAtWidgetPos(QPointF pos) const noexcept
 }
 
 // -----------------------------------------------------------------------------
-// Rendering delegation (ViewLayout + PhotoItem pool -> render::vulkan_renderer)
+// Rendering delegation (ViewLayout + PhotoItem pool -> render::presenter)
 // -----------------------------------------------------------------------------
 
 bool Canvas::ensureRendererReady()
 {
-	if (m_renderer.is_ready())
+	if (m_presenter)
 		return true;
 	if (m_rendererFailed || !isExposed())
 		return false;
@@ -351,31 +350,39 @@ bool Canvas::ensureRendererReady()
 		        Qt::QueuedConnection);
 	    });
 
-	const QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-	const std::string cacheFile =
-	    cacheDir.isEmpty() ? std::string{} : (cacheDir + QStringLiteral("/placebo.cache")).toStdString();
-
-	if (!m_renderer.init(WaylandSurface::vulkanExtensions(), *m_surface, cacheFile))
+	try
 	{
+		// The device outlives the surface: a new surface gets a new presenter on the same device.
+		if (!m_device)
+			m_device.emplace(WaylandSurface::vulkanExtensions());
+		m_presenter.emplace(*m_device, *m_surface);
+	}
+	catch (const render::render_error & e)
+	{
+		std::println(stderr, "clona: {}", e.what());
 		m_surface.reset();
-		m_rendererFailed = m_renderer.init_failed();
-		if (m_rendererFailed)
-			emit rendererFailed(QString::fromStdString(m_renderer.init_error()));
+		m_rendererFailed = true;
+		emit rendererFailed(QString::fromUtf8(e.what()));
 		return false;
 	}
 	return true;
+}
+
+void Canvas::destroyTextures(PhotoItem & item) noexcept
+{
+	if (!m_device)
+		return;
+	m_device->destroy_texture(item.gpuTex);
+	m_device->destroy_texture(item.gainMapTex);
 }
 
 // Releases everything built on the native surface. The next expose initializes the renderer again.
 void Canvas::releaseRenderer()
 {
 	for (auto & [path, item] : m_items)
-	{
-		m_renderer.destroy_texture(item.gpuTex);
-		m_renderer.destroy_texture(item.gainMapTex);
-	}
+		destroyTextures(item);
 	m_items.clear();
-	m_renderer.shutdown();
+	m_presenter.reset();
 	m_surface.reset();
 }
 
@@ -469,7 +476,7 @@ void Canvas::renderFrame()
 
 		if (item.texDirty && !item.pendingImage.is_empty())
 		{
-			if (m_renderer.upload_texture(item.pendingImage, item.gpuTex))
+			if (m_device->upload_texture(item.pendingImage, item.gpuTex))
 			{
 				item.texDirty = false;
 				item.pendingImage = {};
@@ -477,7 +484,7 @@ void Canvas::renderFrame()
 		}
 		if (item.gainMapTexDirty && !item.pendingGainMap.is_empty())
 		{
-			if (m_renderer.upload_texture(item.pendingGainMap, item.gainMapTex))
+			if (m_device->upload_texture(item.pendingGainMap, item.gainMapTex))
 			{
 				item.gainMapTexDirty = false;
 				item.pendingGainMap = {};
@@ -492,8 +499,9 @@ void Canvas::renderFrame()
 		}
 	}
 
+	m_surface->setSize({reqW, reqH});
 	frame_metrics metrics{};
-	if (m_renderer.render_frame(reqW, reqH, m_downscaler, m_gamutOverlay, highlight, draws, metrics))
+	if (m_presenter->render(draws, {m_downscaler, m_gamutOverlay, highlight}, metrics))
 	{
 		m_metrics = metrics;
 		if (metrics.changed)
@@ -756,8 +764,7 @@ void Canvas::deleteActiveFile(bool permanent)
 	m_cache.invalidate(path);
 	if (auto it = m_items.find(path); it != m_items.end())
 	{
-		m_renderer.destroy_texture(it->second.gpuTex);
-		m_renderer.destroy_texture(it->second.gainMapTex);
+		destroyTextures(it->second);
 		m_items.erase(it);
 	}
 	m_files.erase(m_files.begin() + m_index);
@@ -807,8 +814,7 @@ void Canvas::syncVisibleItems()
 	{
 		if (!needed.contains(it->first))
 		{
-			m_renderer.destroy_texture(it->second.gpuTex);
-			m_renderer.destroy_texture(it->second.gainMapTex);
+			destroyTextures(it->second);
 			it = m_items.erase(it);
 		}
 		else

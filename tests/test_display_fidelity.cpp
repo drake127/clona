@@ -3,7 +3,6 @@
 #include "image_codec.h"
 #include "test_helpers_io.h"
 #include "test_helpers_render.h"
-#include "vulkan_renderer.h"
 
 #include <QFile>
 #include <QTemporaryDir>
@@ -183,17 +182,18 @@ class test_display_fidelity : public QObject
 	Q_OBJECT
 
 private:
-	vulkan_renderer renderer_;
+	std::optional<test_gpu> gpu_;
 	QTemporaryDir tmp_dir_;
 
 private slots:
 	void initTestCase()
 	{
 		QVERIFY2(tmp_dir_.isValid(), "Failed to create temporary directory");
-		QVERIFY2(renderer_.init_headless(), "No Vulkan device available (a software one such as lavapipe suffices)");
+		const std::string gpu_error = start_gpu(gpu_);
+		QVERIFY2(gpu_error.empty(), gpu_error.c_str());
 	}
 
-	void cleanupTestCase() { renderer_.shutdown(); }
+	void cleanupTestCase() { gpu_.reset(); }
 
 	/// Eric Brasseur linear-light resampling test:
 	/// Downscaling a 1x1 black/white (or red/green) sRGB checkerboard by 2x in linear light must produce
@@ -241,14 +241,14 @@ private slots:
 			}
 		}
 
-		tex_guard tex{renderer_, {}};
-		QVERIFY(renderer_.upload_texture(img, tex.tex));
+		tex_guard tex{gpu_->device, {}};
+		QVERIFY(gpu_->device.upload_texture(img, tex.tex));
 		tile_draw tile{};
 		tile.texture = &tex.tex;
 
 		image_buffer down;
-		QVERIFY(render_tile(renderer_, tile, down, std::nullopt, false, false, test_width / 2, test_height / 2,
-		                    downscaler));
+		QVERIFY(
+		    render_tile(*gpu_, tile, down, std::nullopt, false, false, test_width / 2, test_height / 2, downscaler));
 		QCOMPARE(down.width(), test_width / 2);
 		QCOMPARE(down.height(), test_height / 2);
 
@@ -277,13 +277,13 @@ private slots:
 				row[x * 4 + 3] = (x < patch_px) ? 0 : 128;
 			}
 		}
-		tex_guard tex{renderer_, {}};
-		QVERIFY(renderer_.upload_texture(img, tex.tex));
+		tex_guard tex{gpu_->device, {}};
+		QVERIFY(gpu_->device.upload_texture(img, tex.tex));
 		tile_draw tile{};
 		tile.texture = &tex.tex;
 
 		image_buffer scene;
-		QVERIFY(render_tile(renderer_, tile, scene));
+		QVERIFY(render_tile(*gpu_, tile, scene));
 		const float background = read_fp16_pixel(scene, patch_px / 2, patch_px / 2)[1];
 		const float blended = read_fp16_pixel(scene, patch_px + patch_px / 2, patch_px / 2)[1];
 		const float alpha = 128.0f / 255.0f;
@@ -313,10 +313,10 @@ private slots:
 			for (int x = 0; x < patch_px * 4; ++x)
 				row[x] = qfloat16((x % 4 == 3) ? 1.0f : 3.0f);
 		}
-		tex_guard sdr_tex{renderer_, {}};
-		tex_guard hdr_tex{renderer_, {}};
-		QVERIFY(renderer_.upload_texture(sdr_img, sdr_tex.tex));
-		QVERIFY(renderer_.upload_texture(hdr_img, hdr_tex.tex));
+		tex_guard sdr_tex{gpu_->device, {}};
+		tex_guard hdr_tex{gpu_->device, {}};
+		QVERIFY(gpu_->device.upload_texture(sdr_img, sdr_tex.tex));
+		QVERIFY(gpu_->device.upload_texture(hdr_img, hdr_tex.tex));
 		const color_info linear_hdr = parametric_color{
 		    color_primaries::bt709, transfer_function::linear, {.mastering_max_nits = 4.0f * sdr_white_nits}};
 		std::array<tile_draw, 2> tiles{};
@@ -331,9 +331,9 @@ private slots:
 		}
 
 		image_buffer scene;
-		QVERIFY(renderer_.render_offscreen(tiles, patch_px * 2, patch_px, scene));
+		QVERIFY(capture_tiles(*gpu_, tiles, patch_px * 2, patch_px, scene));
 		image_buffer shown;
-		QVERIFY(renderer_.render_offscreen(tiles, patch_px * 2, patch_px, shown, display_with_headroom(1.0f)));
+		QVERIFY(capture_tiles(*gpu_, tiles, patch_px * 2, patch_px, shown, display_with_headroom(1.0f)));
 		for (int y = 0; y < patch_px; ++y)
 			QVERIFY2(
 			    std::memcmp(shown.const_scan_line(y), scene.const_scan_line(y), static_cast<size_t>(patch_px) * 8) == 0,
@@ -387,12 +387,12 @@ private slots:
 		QVERIFY2(doc_res.has_value(), doc_res.has_value() ? "" : doc_res.error().c_str());
 		QCOMPARE(doc_res->primary.format(), pixel_format::rgba16);
 
-		tex_guard tex{renderer_, {}};
-		QVERIFY(renderer_.upload_texture(doc_res->primary, tex.tex));
+		tex_guard tex{gpu_->device, {}};
+		QVERIFY(gpu_->device.upload_texture(doc_res->primary, tex.tex));
 		const tile_draw tile = tile_with_color(tex.tex, doc_res->color);
 
 		image_buffer out;
-		QVERIFY(render_tile(renderer_, tile, out));
+		QVERIFY(render_tile(*gpu_, tile, out));
 
 		std::set<uint16_t> unique_fp16_bits;
 		float prev = -1.0f;
@@ -580,8 +580,8 @@ private slots:
 		const color_info linear_p3 = parametric_color{color_primaries::display_p3, transfer_function::linear, {}};
 		QCOMPARE(doc_res->color, linear_p3);
 
-		tex_guard tex{renderer_, {}};
-		QVERIFY(renderer_.upload_texture(doc_res->primary, tex.tex));
+		tex_guard tex{gpu_->device, {}};
+		QVERIFY(gpu_->device.upload_texture(doc_res->primary, tex.tex));
 		// The file has no peak luminance; describe it as mastered at 4.0x SDR white.
 		const color_info linear_p3_hdr = parametric_color{
 		    color_primaries::display_p3, transfer_function::linear, {.mastering_max_nits = 4.0f * sdr_white_nits}};
@@ -589,7 +589,7 @@ private slots:
 
 		// HDR display (4.0x headroom): exact passthrough of >1.0 peaks and unbounded P3 red.
 		image_buffer hdr_out;
-		QVERIFY(render_tile(renderer_, tile, hdr_out, display_with_headroom(4.0f)));
+		QVERIFY(render_tile(*gpu_, tile, hdr_out, display_with_headroom(4.0f)));
 		const auto p2 = read_fp16_pixel(hdr_out, 2 * patch_px + patch_px / 2, patch_px / 2);
 		QVERIFY2(std::abs(p2[0] - 3.5f) < 0.05f && std::abs(p2[1] - 3.5f) < 0.05f,
 		         "Native FP16 HDR white 3.5 did not pass through intact");
@@ -599,7 +599,7 @@ private slots:
 
 		// SDR display (1.0x headroom): spline tone-mapping compresses 3.5 -> <= 1.05.
 		image_buffer sdr_out;
-		QVERIFY(render_tile(renderer_, tile, sdr_out, display_with_headroom(1.0f)));
+		QVERIFY(render_tile(*gpu_, tile, sdr_out, display_with_headroom(1.0f)));
 		const auto tm2 = read_fp16_pixel(sdr_out, 2 * patch_px + patch_px / 2, patch_px / 2);
 		QVERIFY2(tm2[0] > 0.75f && tm2[0] <= 1.05f, "Native FP16 HDR white not tone-mapped into SDR [0.75, 1.05]");
 	}
@@ -641,12 +641,12 @@ private slots:
 		QVERIFY2(parametric, "Expected CICP-only AVIF without ICC profile");
 		QCOMPARE(static_cast<int>(parametric->primaries), expected_prim);
 
-		tex_guard tex{renderer_, {}};
-		QVERIFY(renderer_.upload_texture(doc_res->primary, tex.tex));
+		tex_guard tex{gpu_->device, {}};
+		QVERIFY(gpu_->device.upload_texture(doc_res->primary, tex.tex));
 		const tile_draw tile = tile_with_color(tex.tex, doc_res->color);
 
 		image_buffer out;
-		QVERIFY(render_tile(renderer_, tile, out));
+		QVERIFY(render_tile(*gpu_, tile, out));
 		const auto px = read_fp16_pixel(out, test_width / 2, test_height / 2);
 		QVERIFY2(std::abs(px[0] - expected_red_r) < 0.015f && std::abs(px[1] - expected_red_g) < 0.015f,
 		         "CICP-only AVIF red did not map to exact unbounded linear scRGB");
@@ -685,11 +685,11 @@ private slots:
 			return;
 
 		// The display shows the whole range of the image, so nothing is tone-mapped and SDR white stays 1.0.
-		tex_guard tex{renderer_, {}};
-		QVERIFY(renderer_.upload_texture(doc_res->primary, tex.tex));
+		tex_guard tex{gpu_->device, {}};
+		QVERIFY(gpu_->device.upload_texture(doc_res->primary, tex.tex));
 		const tile_draw tile = tile_with_color(tex.tex, doc_res->color);
 		image_buffer out;
-		QVERIFY(render_tile(renderer_, tile, out, display_with_headroom(static_cast<float>(max_cll) / sdr_white_nits)));
+		QVERIFY(render_tile(*gpu_, tile, out, display_with_headroom(static_cast<float>(max_cll) / sdr_white_nits)));
 		const auto px = read_fp16_pixel(out, patch_px / 2, patch_px / 2);
 #if PL_API_VER < 364
 		QEXPECT_FAIL("clli_1000", "libplacebo before 7.387 takes the peak only from the mastering display", Abort);
@@ -727,21 +727,21 @@ private slots:
 				row[x * 4 + 3] = 65535;
 			}
 		}
-		tex_guard tex{renderer_, {}};
-		QVERIFY(renderer_.upload_texture(img, tex.tex));
+		tex_guard tex{gpu_->device, {}};
+		QVERIFY(gpu_->device.upload_texture(img, tex.tex));
 		const color_info pq1000 =
 		    parametric_color{color_primaries::bt2020, transfer_function::pq, {.mastering_max_nits = 1000.0f}};
 		const tile_draw tile = tile_with_color(tex.tex, pq1000);
 
 		image_buffer scene;
-		QVERIFY(render_tile(renderer_, tile, scene));
+		QVERIFY(render_tile(*gpu_, tile, scene));
 		const float scene_white = read_fp16_pixel(scene, patch_px / 2, patch_px / 2)[1];
 		const float scene_peak = read_fp16_pixel(scene, patch_px + patch_px / 2, patch_px / 2)[1];
 		QVERIFY2(std::abs(scene_white - 1.0f) < 0.01f && std::abs(scene_peak - 1000.0f / sdr_white_nits) < 0.03f,
 		         qPrintable(QStringLiteral("Scene: white %1, peak %2").arg(scene_white).arg(scene_peak)));
 
 		image_buffer shown;
-		QVERIFY(render_tile(renderer_, tile, shown, display_with_headroom(headroom)));
+		QVERIFY(render_tile(*gpu_, tile, shown, display_with_headroom(headroom)));
 		const float white = read_fp16_pixel(shown, patch_px / 2, patch_px / 2)[1];
 		const float peak = read_fp16_pixel(shown, patch_px + patch_px / 2, patch_px / 2)[1];
 		const QString values = QStringLiteral("white %1, peak %2").arg(white).arg(peak);
@@ -814,13 +814,13 @@ private slots:
 				row[x * 4 + 3] = 255;
 			}
 		}
-		tex_guard tex{renderer_, {}};
-		QVERIFY(renderer_.upload_texture(img, tex.tex));
+		tex_guard tex{gpu_->device, {}};
+		QVERIFY(gpu_->device.upload_texture(img, tex.tex));
 		tile_draw tile{};
 		tile.texture = &tex.tex;
 
 		image_buffer out;
-		QVERIFY(render_tile(renderer_, tile, out, display_with_headroom(headroom), true));
+		QVERIFY(render_tile(*gpu_, tile, out, display_with_headroom(headroom), true));
 		QCOMPARE(out.format(), pixel_format::rgba16);
 		for (int p = 0; p < 3; ++p)
 		{

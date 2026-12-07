@@ -26,7 +26,7 @@ struct DecodedImage
 	core::image_buffer image;                   ///< Native GPU-uploadable primary SDR/HDR buffer.
 	std::optional<core::gain_map_data> gainMap; ///< Optional Gain Map uploaded to GPU for real-time HDR shader.
 	core::color_info color;                     ///< Color of @c image as the file states it.
-	uint64_t iccSignature = 0; ///< render::vulkan_renderer::compute_icc_signature() of an ICC profile in @c color.
+	uint64_t iccSignature = 0; ///< render::device::compute_icc_signature() of an ICC profile in @c color.
 	QString sourceColorSpace;  ///< Human-readable name of the input color space for status display.
 	core::color_primaries gainMapPrimaries = core::color_primaries::bt709; ///< Primaries the gain map is applied in.
 	core::image_geometry geometry; ///< How @c image (and the gain map) is cropped and oriented for display.

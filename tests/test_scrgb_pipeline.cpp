@@ -2,7 +2,6 @@
 #include "image_codec.h"
 #include "test_helpers_io.h"
 #include "test_helpers_render.h"
-#include "vulkan_renderer.h"
 
 #include <QByteArray>
 #include <QDir>
@@ -438,17 +437,18 @@ class test_scrgb_pipeline : public QObject
 	Q_OBJECT
 
 private:
-	vulkan_renderer renderer_;
+	std::optional<test_gpu> gpu_;
 	QTemporaryDir tmp_dir_;
 
 private slots:
 	void initTestCase()
 	{
 		QVERIFY2(tmp_dir_.isValid(), "Failed to create temporary directory for test patterns");
-		QVERIFY2(renderer_.init_headless(), "No Vulkan device available (a software one such as lavapipe suffices)");
+		const std::string gpu_error = start_gpu(gpu_);
+		QVERIFY2(gpu_error.empty(), gpu_error.c_str());
 	}
 
-	void cleanupTestCase() { renderer_.shutdown(); }
+	void cleanupTestCase() { gpu_.reset(); }
 
 	void test_color_space_to_scrgb_data()
 	{
@@ -550,14 +550,14 @@ private slots:
 
 		// 2. Upload to Vulkan and render 1:1 into FP16 linear scRGB via the production pipeline.
 		gpu_texture gpu_tex;
-		QVERIFY2(renderer_.upload_texture(doc.primary, gpu_tex), "vulkan_renderer::upload_texture failed");
+		QVERIFY2(gpu_->device.upload_texture(doc.primary, gpu_tex), "device::upload_texture failed");
 
 		const tile_draw tile = tile_with_color(gpu_tex, doc.color);
 
 		image_buffer scrgb_fp16;
-		const bool ok = render_tile(renderer_, tile, scrgb_fp16);
-		renderer_.destroy_texture(gpu_tex);
-		QVERIFY2(ok, "vulkan_renderer::render_offscreen failed");
+		const bool ok = render_tile(*gpu_, tile, scrgb_fp16);
+		gpu_->device.destroy_texture(gpu_tex);
+		QVERIFY2(ok, "presenter::capture failed");
 		QCOMPARE(scrgb_fp16.format(), pixel_format::rgba16f);
 		QCOMPARE(scrgb_fp16.width(), doc.primary.width());
 		QCOMPARE(scrgb_fp16.height(), doc.primary.height());

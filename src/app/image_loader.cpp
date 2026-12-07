@@ -1,6 +1,6 @@
 #include "image_loader.h"
+#include "device.h"
 #include "image_codec.h"
-#include "vulkan_renderer.h"
 
 #include <QCollator>
 #include <QDir>
@@ -64,7 +64,7 @@ DecodedImage prepareForGpu(const QString & path, int maxDimension, const image_d
 	}
 	// Derived here on the worker thread: lcms2 parses the ICC profile for its description and primaries.
 	const color_primaries gainMapPrimaries = gainMap ? estimate_primaries(doc.color) : color_primaries::bt709;
-	const uint64_t iccSignature = vulkan_renderer::compute_icc_signature(icc_bytes(doc.color));
+	const uint64_t iccSignature = device::compute_icc_signature(icc_bytes(doc.color));
 	QString csName = QString::fromStdString(describe_color(doc.color));
 	return DecodedImage{doc.primary,       std::move(gainMap), doc.color,    iccSignature,
 	                    std::move(csName), gainMapPrimaries,   doc.geometry, std::move(summary)};

@@ -123,8 +123,11 @@ target_link_libraries(clona_io
 
 # Displaying the image model on a Vulkan surface.
 add_library(clona_render STATIC
-    src/render/vulkan_renderer.cpp
-    src/render/vulkan_renderer.h
+    src/render/device.cpp
+    src/render/device.h
+    src/render/device_impl.h
+    src/render/presenter.cpp
+    src/render/presenter.h
     src/render/display.h
     src/render/surface.h
     src/render/types.h

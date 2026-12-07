@@ -5,7 +5,6 @@
 #include "test_helpers_exif.h"
 #include "test_helpers_io.h"
 #include "test_helpers_render.h"
-#include "vulkan_renderer.h"
 
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
@@ -84,16 +83,16 @@ image_document make_ultra_hdr_red_doc()
 	return doc;
 }
 
-void render_and_check_red(vulkan_renderer & r, const image_document & doc, bool expect_display_p3,
+void render_and_check_red(test_gpu & gpu, const image_document & doc, bool expect_display_p3,
                           bool apply_gain_map = false)
 {
-	scoped_gpu_tex prim_tex{r, {}};
-	QVERIFY(r.upload_texture(doc.primary, prim_tex.tex));
+	scoped_gpu_tex prim_tex{gpu.device, {}};
+	QVERIFY(gpu.device.upload_texture(doc.primary, prim_tex.tex));
 
-	scoped_gpu_tex gm_tex{r, {}};
+	scoped_gpu_tex gm_tex{gpu.device, {}};
 	if (apply_gain_map && doc.gain_map)
 	{
-		QVERIFY(r.upload_texture(doc.gain_map->image, gm_tex.tex));
+		QVERIFY(gpu.device.upload_texture(doc.gain_map->image, gm_tex.tex));
 	}
 
 	tile_draw tile = tile_with_color(prim_tex.tex, doc.color);
@@ -102,7 +101,7 @@ void render_and_check_red(vulkan_renderer & r, const image_document & doc, bool 
 
 	image_buffer scrgb;
 	const float headroom = apply_gain_map ? 4.0f : 1.0f;
-	QVERIFY(render_tile(r, tile, scrgb, display_with_headroom(headroom)));
+	QVERIFY(render_tile(gpu, tile, scrgb, display_with_headroom(headroom)));
 
 	const auto px = read_fp16_pixel(scrgb, test_width / 2, test_height / 2);
 	const float gain = apply_gain_map ? 4.0f : 1.0f;
@@ -186,17 +185,18 @@ class test_codec_roundtrip : public QObject
 	Q_OBJECT
 
 private:
-	vulkan_renderer renderer_;
+	std::optional<test_gpu> gpu_;
 	QTemporaryDir tmp_dir_;
 
 private slots:
 	void initTestCase()
 	{
 		QVERIFY2(tmp_dir_.isValid(), "Failed to create temporary directory");
-		QVERIFY2(renderer_.init_headless(), "No Vulkan device available (a software one such as lavapipe suffices)");
+		const std::string gpu_error = start_gpu(gpu_);
+		QVERIFY2(gpu_error.empty(), gpu_error.c_str());
 	}
 
-	void cleanupTestCase() { renderer_.shutdown(); }
+	void cleanupTestCase() { gpu_.reset(); }
 
 	void test_format_extensions()
 	{
@@ -458,7 +458,7 @@ private slots:
 		const auto dec = decode_file(fs_path(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(estimate_primaries(dec->color), display_p3 ? color_primaries::display_p3 : color_primaries::bt709);
-		render_and_check_red(renderer_, *dec, display_p3);
+		render_and_check_red(*gpu_, *dec, display_p3);
 	}
 
 	void test_jpeg_ultra_hdr_gain_map_round_trip()
@@ -475,7 +475,7 @@ private slots:
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QVERIFY(dec->gain_map.has_value());
 		QCOMPARE(estimate_primaries(dec->color), color_primaries::display_p3);
-		render_and_check_red(renderer_, *dec, /*expectDisplayP3=*/true, /*applyGainMap=*/true);
+		render_and_check_red(*gpu_, *dec, /*expectDisplayP3=*/true, /*applyGainMap=*/true);
 	}
 
 	void test_region_fits_displayed_image_data()
@@ -775,7 +775,7 @@ private slots:
 			QCOMPARE(dec->primary.const_scan_line(test_height / 2)[(test_width / 2) * 4 + 3],
 			         static_cast<uint8_t>(128));
 		}
-		render_and_check_red(renderer_, *dec, display_p3);
+		render_and_check_red(*gpu_, *dec, display_p3);
 	}
 
 	/// File names are bytes on Linux: one that is not valid UTF-8 has to reach the file system unchanged.
@@ -820,7 +820,7 @@ private slots:
 		QCOMPARE(px[1], static_cast<uint8_t>(0));
 		QCOMPARE(px[2], static_cast<uint8_t>(0));
 		QCOMPARE(px[3], static_cast<uint8_t>(with_alpha ? 128 : 255));
-		render_and_check_red(renderer_, *dec, display_p3);
+		render_and_check_red(*gpu_, *dec, display_p3);
 	}
 
 	void test_jxl_color_space_round_trip_data()
@@ -850,7 +850,7 @@ private slots:
 		const auto dec = decode_file(fs_path(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(estimate_primaries(dec->color), display_p3 ? color_primaries::display_p3 : color_primaries::bt709);
-		render_and_check_red(renderer_, *dec, display_p3);
+		render_and_check_red(*gpu_, *dec, display_p3);
 	}
 
 	void test_jxl_linear_fp16_hdr_round_trip()
@@ -881,13 +881,13 @@ private slots:
 		QCOMPARE(dec->primary.format(), pixel_format::rgba16f);
 		QCOMPARE(dec->color, src.color);
 
-		scoped_gpu_tex tex{renderer_, {}};
-		QVERIFY(renderer_.upload_texture(dec->primary, tex.tex));
+		scoped_gpu_tex tex{gpu_->device, {}};
+		QVERIFY(gpu_->device.upload_texture(dec->primary, tex.tex));
 		const tile_draw tile = tile_with_color(tex.tex, dec->color);
 
 		// The scene keeps the decoded HDR values whatever their peak.
 		image_buffer scrgb;
-		QVERIFY(render_tile(renderer_, tile, scrgb));
+		QVERIFY(render_tile(*gpu_, tile, scrgb));
 		const auto px = read_fp16_pixel(scrgb, test_width / 2, test_height / 2);
 		QVERIFY2(std::abs(px[0] - 3.0f * 1.22494f) < 0.1f && px[1] < -0.1f,
 		         "Linear FP16 Display P3 HDR red did not survive JXL round-trip into unbounded scRGB");
@@ -906,7 +906,7 @@ private slots:
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QVERIFY(dec->gain_map.has_value());
 		QCOMPARE(estimate_primaries(dec->color), color_primaries::display_p3);
-		render_and_check_red(renderer_, *dec, /*expectDisplayP3=*/true, /*applyGainMap=*/true);
+		render_and_check_red(*gpu_, *dec, /*expectDisplayP3=*/true, /*applyGainMap=*/true);
 	}
 
 	void test_avif_color_space_round_trip_data()
@@ -932,7 +932,7 @@ private slots:
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(estimate_primaries(dec->color), display_p3 ? color_primaries::display_p3 : color_primaries::bt709);
 		QVERIFY(dec->ignored.empty());
-		render_and_check_red(renderer_, *dec, display_p3);
+		render_and_check_red(*gpu_, *dec, display_p3);
 	}
 
 	void test_avif_gain_map_round_trip()
@@ -948,7 +948,7 @@ private slots:
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QVERIFY(dec->gain_map.has_value());
 		QCOMPARE(estimate_primaries(dec->color), color_primaries::display_p3);
-		render_and_check_red(renderer_, *dec, /*expectDisplayP3=*/true, /*applyGainMap=*/true);
+		render_and_check_red(*gpu_, *dec, /*expectDisplayP3=*/true, /*applyGainMap=*/true);
 	}
 
 	void test_heic_color_space_round_trip_data()
@@ -977,7 +977,7 @@ private slots:
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(estimate_primaries(dec->color), display_p3 ? color_primaries::display_p3 : color_primaries::bt709);
 		QVERIFY(dec->ignored.empty());
-		render_and_check_red(renderer_, *dec, display_p3);
+		render_and_check_red(*gpu_, *dec, display_p3);
 	}
 
 	void test_cicp_color_data()

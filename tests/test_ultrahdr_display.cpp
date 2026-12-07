@@ -4,7 +4,6 @@
 #include "iso_gain_map.h"
 #include "test_helpers_io.h"
 #include "test_helpers_render.h"
-#include "vulkan_renderer.h"
 
 #include <QByteArray>
 #include <QFile>
@@ -105,7 +104,7 @@ std::vector<uint8_t> serialize_profile(cmsHPROFILE prof)
 }
 
 /// Computes ground-truth FP16 linear scRGB for each patch after ISO 21496-1 Gain Map reconstruction
-/// in linear Display P3 space (matching vulkan_renderer's Pass 1 -> Pass 2 -> Pass 3).
+/// in linear Display P3 space (matching the presenter's Pass 1 -> Pass 2 -> Pass 3).
 std::array<std::array<float, 3>, num_patches> compute_expected_hdr_scrgb(bool display_p3, const gain_map_params & gp,
                                                                          bool multichannel)
 {
@@ -493,17 +492,18 @@ class test_ultra_hdr_display : public QObject
 	Q_OBJECT
 
 private:
-	vulkan_renderer renderer_;
+	std::optional<test_gpu> gpu_;
 	QTemporaryDir tmp_dir_;
 
 private slots:
 	void initTestCase()
 	{
 		QVERIFY2(tmp_dir_.isValid(), "Failed to create temporary directory");
-		QVERIFY2(renderer_.init_headless(), "No Vulkan device available (a software one such as lavapipe suffices)");
+		const std::string gpu_error = start_gpu(gpu_);
+		QVERIFY2(gpu_error.empty(), gpu_error.c_str());
 	}
 
-	void cleanupTestCase() { renderer_.shutdown(); }
+	void cleanupTestCase() { gpu_.reset(); }
 
 	void test_ultra_hdr_display_pipeline_data()
 	{
@@ -625,10 +625,10 @@ private slots:
 		QCOMPARE(doc.gain_map->params.is_multichannel, multichannel);
 
 		// 2. Upload both primary and gain map to Vulkan and render via the 3-pass GPU Gain Map shader.
-		scoped_gpu_tex base_tex{renderer_, {}};
-		scoped_gpu_tex gm_tex{renderer_, {}};
-		QVERIFY(renderer_.upload_texture(doc.primary, base_tex.tex));
-		QVERIFY(renderer_.upload_texture(doc.gain_map->image, gm_tex.tex));
+		scoped_gpu_tex base_tex{gpu_->device, {}};
+		scoped_gpu_tex gm_tex{gpu_->device, {}};
+		QVERIFY(gpu_->device.upload_texture(doc.primary, base_tex.tex));
+		QVERIFY(gpu_->device.upload_texture(doc.gain_map->image, gm_tex.tex));
 
 		tile_draw tile = tile_with_color(base_tex.tex, doc.color);
 		tile.gain_map_tex = &gm_tex.tex;
@@ -636,7 +636,7 @@ private slots:
 
 		// 3a. HDR display (headroom = 4.0x = +2.0 EV): full HDR dynamic range passthrough!
 		image_buffer hdr_out;
-		QVERIFY2(render_tile(renderer_, tile, hdr_out, display_with_headroom(4.0f)), "GPU Gain Map HDR render failed");
+		QVERIFY2(render_tile(*gpu_, tile, hdr_out, display_with_headroom(4.0f)), "GPU Gain Map HDR render failed");
 
 		const auto expected = compute_expected_hdr_scrgb(display_p3, gp, multichannel);
 		const float tol = (is_jxl || is_avif) ? 0.04f : 0.12f; // JPEG YCbCr 8-bit error scales by 4x under +2 EV gain
@@ -683,12 +683,12 @@ private slots:
 
 		// 3b. SDR display (headroom = 1.0x): ISO 21496-1 weight 0 shows the SDR base rendition itself.
 		image_buffer sdr_out;
-		QVERIFY2(render_tile(renderer_, tile, sdr_out, display_with_headroom(1.0f)), "GPU Gain Map SDR render failed");
+		QVERIFY2(render_tile(*gpu_, tile, sdr_out, display_with_headroom(1.0f)), "GPU Gain Map SDR render failed");
 		tile_draw base_tile = tile;
 		base_tile.gain_map_tex = nullptr;
 		base_tile.gain_map_params = nullptr;
 		image_buffer base_out;
-		QVERIFY(render_tile(renderer_, base_tile, base_out, display_with_headroom(1.0f)));
+		QVERIFY(render_tile(*gpu_, base_tile, base_out, display_with_headroom(1.0f)));
 		for (int p = 0; p < num_patches; ++p)
 		{
 			const auto sdr = read_fp16_pixel(sdr_out, p * patch_size + patch_size / 2, patch_size / 2);
@@ -707,7 +707,7 @@ private slots:
 		// 3c. Display with half the headroom of the image (2.0x of 4.0x): weight 0.5 brings white to the display's
 		// peak, not tone-mapped from the full range.
 		image_buffer mid_out;
-		QVERIFY(render_tile(renderer_, tile, mid_out, display_with_headroom(2.0f)));
+		QVERIFY(render_tile(*gpu_, tile, mid_out, display_with_headroom(2.0f)));
 		const auto mid_white = read_fp16_pixel(mid_out, 2 * patch_size + patch_size / 2, patch_size / 2);
 		QVERIFY2(std::abs(mid_white[0] - 2.0f) < tol,
 		         qPrintable(QStringLiteral("White at 2.0x headroom rendered as %1").arg(mid_white[0])));
@@ -792,19 +792,19 @@ private slots:
 		gp.hdr_capacity_max = 2.67f;
 		gp.is_multichannel = true;
 
-		scoped_gpu_tex base_tex{renderer_, {}};
-		scoped_gpu_tex gm_tex{renderer_, {}};
-		QVERIFY(renderer_.upload_texture(base, base_tex.tex));
-		QVERIFY(renderer_.upload_texture(gain_map, gm_tex.tex));
+		scoped_gpu_tex base_tex{gpu_->device, {}};
+		scoped_gpu_tex gm_tex{gpu_->device, {}};
+		QVERIFY(gpu_->device.upload_texture(base, base_tex.tex));
+		QVERIFY(gpu_->device.upload_texture(gain_map, gm_tex.tex));
 		const color_info p3 = parametric_color{color_primaries::display_p3, transfer_function::srgb, {}};
 		tile_draw tile = tile_with_color(base_tex.tex, p3);
 		tile.gain_map_tex = &gm_tex.tex;
 		tile.gain_map_params = &gp;
 
 		image_buffer scene;
-		QVERIFY(render_tile(renderer_, tile, scene));
+		QVERIFY(render_tile(*gpu_, tile, scene));
 		image_buffer shown;
-		QVERIFY(render_tile(renderer_, tile, shown, display_with_headroom(headroom)));
+		QVERIFY(render_tile(*gpu_, tile, shown, display_with_headroom(headroom)));
 
 		if (expected_weight == 0.0f)
 		{

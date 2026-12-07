@@ -35,14 +35,20 @@ public:
 	/// (comma-separated, empty if all are supported). Nothing is described without them.
 	[[nodiscard]] const std::string & missingSupport() const noexcept;
 
+	/// Sets the size of the frames to present, in physical pixels.
+	void setSize(core::image_size size) noexcept;
+
 	/// Calls @p callback when the compositor prefers another description for the surface (HDR toggle, SDR
 	/// brightness, another monitor), on the thread that dispatches the default Wayland queue (Qt's GUI thread).
 	void setDisplayChangedCallback(std::function<void()> callback);
 
 	[[nodiscard]] VkSurfaceKHR create_vk_surface(VkInstance instance) override;
+	[[nodiscard]] core::image_size size() const override;
 	[[nodiscard]] render::display_luminance display() const override;
 	/// Describes the content as @p output (Relative Colorimetric intent) from the next commit.
 	void describe(const render::output_description & output) override;
+	/// Mesa's WSI would otherwise create a second wp_color_management_surface_v1 for the wl_surface.
+	[[nodiscard]] bool requires_pass_through() const noexcept override { return true; }
 
 private:
 	struct Impl;

@@ -1,6 +1,6 @@
-#include "vulkan_renderer.h"
+#include "presenter.h"
+#include "device_impl.h"
 
-#include <libplacebo/cache.h>
 #include <libplacebo/colorspace.h>
 #include <libplacebo/dispatch.h>
 #include <libplacebo/dither.h>
@@ -16,12 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
-#include <filesystem>
-#include <format>
 #include <optional>
-#include <print>
-#include <string>
 #include <vector>
 
 namespace clona::render
@@ -240,39 +235,6 @@ bool surface_supports_pass_through(VkPhysicalDevice phys_device, VkSurfaceKHR su
 	                           { return f.colorSpace == VK_COLOR_SPACE_PASS_THROUGH_EXT; });
 }
 
-/// Describes a Vulkan device for the log as "name (driver, driver info), device type".
-std::string describe_device(VkPhysicalDevice phys_device)
-{
-	VkPhysicalDeviceDriverProperties driver{};
-	driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
-	VkPhysicalDeviceProperties2 props{};
-	props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-	props.pNext = &driver;
-	vkGetPhysicalDeviceProperties2(phys_device, &props);
-
-	const char * type = "other";
-	switch (props.properties.deviceType)
-	{
-	case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
-		type = "discrete GPU";
-		break;
-	case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
-		type = "integrated GPU";
-		break;
-	case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
-		type = "virtual GPU";
-		break;
-	case VK_PHYSICAL_DEVICE_TYPE_CPU:
-		type = "software";
-		break;
-	default:
-		break;
-	}
-	return std::format("{} ({}, {}), {}", static_cast<const char *>(props.properties.deviceName),
-	                   static_cast<const char *>(driver.driverName), static_cast<const char *>(driver.driverInfo),
-	                   type);
-}
-
 pl_frame make_tile_src_frame(const tile_draw & tile) noexcept
 {
 	pl_frame src_frame{};
@@ -368,136 +330,61 @@ bool has_gain_map(const tile_draw & tile) noexcept
 
 } // namespace
 
-struct vulkan_renderer::impl
+namespace
 {
-	surface * target_surface = nullptr;
-	std::string cache_path;
 
-	pl_log log = nullptr;
-	pl_vk_inst inst = nullptr;
-	VkSurfaceKHR surface = VK_NULL_HANDLE;
-	pl_vulkan vk = nullptr;
-	pl_cache cache = nullptr;
-	pl_swapchain swapchain = nullptr;
-	pl_renderer renderer = nullptr;
-	pl_dispatch dispatch = nullptr;
-	pl_fmt frame_fmt = nullptr; ///< Of scene_tex and adapted_tex.
+/// A Vulkan surface, destroyed with the instance it was created on.
+struct owned_vk_surface
+{
+	VkInstance instance = VK_NULL_HANDLE;
+	VkSurfaceKHR handle = VK_NULL_HANDLE;
+
+	owned_vk_surface() = default;
+	owned_vk_surface(const owned_vk_surface &) = delete;
+	owned_vk_surface & operator=(const owned_vk_surface &) = delete;
+	~owned_vk_surface()
+	{
+		if (handle != VK_NULL_HANDLE)
+			vkDestroySurfaceKHR(instance, handle, nullptr);
+	}
+};
+
+} // namespace
+
+struct presenter::impl
+{
+	impl(device::impl & dev, surface & target) : dev(dev), target(target), gpu(dev.vk->gpu) {}
+	impl(const impl &) = delete;
+	impl & operator=(const impl &) = delete;
+
+	~impl()
+	{
+		pl_gpu_finish(gpu);
+		pl_tex_destroy(gpu, &active_bg_tex);
+		pl_tex_destroy(gpu, &scene_tex);
+		pl_tex_destroy(gpu, &adapted_tex);
+	}
+
+	device::impl & dev;
+	surface & target;
+	pl_gpu gpu;
+
+	// Each object is destroyed before the ones declared above it, which it is built on.
+	owned_vk_surface vk_surface;
+	placebo_ptr<pl_swapchain, pl_swapchain_destroy> swapchain;
+	placebo_ptr<pl_renderer, pl_renderer_destroy> renderer;
+	placebo_ptr<pl_dispatch, pl_dispatch_destroy> dispatch;
 	pl_tex active_bg_tex = nullptr;
 	pl_plane active_bg_plane{};
 	// Frame-sized FP16 textures: the scene (see scene_color) and the scene adapted to the display.
 	pl_tex scene_tex = nullptr;
 	pl_tex adapted_tex = nullptr;
 
-	bool init_failed = false;
-	std::string init_error;
-	std::optional<output_description> output; ///< Attached to the surface.
-	int last_req_w = 0;
-	int last_req_h = 0;
+	std::optional<output_description> output; ///< Described to the surface.
+	image_size swapchain_size{};
 	int fb_width = 1;
 	int fb_height = 1;
 	int out_bits = 16;
-
-	void init_log() noexcept
-	{
-		pl_log_params log_params = pl_log_default_params;
-		log_params.log_cb = pl_log_color;
-		log_params.log_level = PL_LOG_WARN;
-		log = pl_log_create(PL_API_VER, &log_params);
-	}
-
-	/// Logs @p reason, releases everything created so far and makes further init attempts fail.
-	bool fail(std::string reason)
-	{
-		std::println(stderr, "clona: {}", reason);
-		destroy();
-		init_error = std::move(reason);
-		init_failed = true;
-		return false;
-	}
-
-	/// Creates the libplacebo device (presenting to @p present_surface, if any), its shader cache, renderer and
-	/// dispatch. Which device is used is up to the Vulkan loader and libplacebo's ranking, which prefers hardware
-	/// GPUs over software ones such as lavapipe.
-	bool create_device(VkSurfaceKHR present_surface)
-	{
-		pl_vulkan_params vk_params = pl_vulkan_default_params;
-		vk_params.instance = inst->instance;
-		vk_params.get_proc_addr = inst->get_proc_addr;
-		vk_params.surface = present_surface;
-		vk_params.allow_software = true;
-		vk = pl_vulkan_create(log, &vk_params);
-		if (!vk)
-			return fail("Failed to create a Vulkan device.");
-		std::println(stderr, "clona: Vulkan device {}", describe_device(vk->phys_device));
-
-		// Persistent disk cache for compiled SPIR-V shaders and 65^3 GPU ICC 3D LUTs.
-		init_cache();
-		renderer = pl_renderer_create(log, vk->gpu);
-		dispatch = pl_dispatch_create(log, vk->gpu);
-		if (!renderer || !dispatch)
-			return fail("Failed to create the libplacebo renderer.");
-		frame_fmt = pl_find_fmt(vk->gpu, PL_FMT_FLOAT, 4, 16, 16,
-		                        static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_SAMPLEABLE |
-		                                                 PL_FMT_CAP_BLENDABLE | PL_FMT_CAP_BLITTABLE));
-		if (!frame_fmt)
-			return fail("The Vulkan device cannot compose frames in a half-float texture.");
-		return true;
-	}
-
-	void init_cache() noexcept
-	{
-		pl_cache_params cache_params = pl_cache_default_params;
-		cache_params.log = log;
-		cache = pl_cache_create(&cache_params);
-		if (!cache)
-			return;
-		if (!cache_path.empty())
-		{
-			if (FILE * f = std::fopen(cache_path.c_str(), "rb"))
-			{
-				pl_cache_load_file(cache, f);
-				std::fclose(f);
-			}
-		}
-		pl_gpu_set_cache(vk->gpu, cache);
-	}
-
-	void destroy() noexcept
-	{
-		target_surface = nullptr;
-		output.reset();
-		last_req_w = 0;
-		last_req_h = 0;
-		if (vk)
-		{
-			pl_gpu_finish(vk->gpu);
-			pl_tex_destroy(vk->gpu, &active_bg_tex);
-			pl_tex_destroy(vk->gpu, &scene_tex);
-			pl_tex_destroy(vk->gpu, &adapted_tex);
-			if (cache && !cache_path.empty())
-			{
-				std::error_code ec;
-				std::filesystem::create_directories(std::filesystem::path(cache_path).parent_path(), ec);
-				if (FILE * f = std::fopen(cache_path.c_str(), "wb"))
-				{
-					pl_cache_save_file(cache, f);
-					std::fclose(f);
-				}
-			}
-		}
-		pl_dispatch_destroy(&dispatch);
-		pl_renderer_destroy(&renderer);
-		pl_swapchain_destroy(&swapchain);
-		pl_vulkan_destroy(&vk);
-		pl_cache_destroy(&cache);
-		if (surface != VK_NULL_HANDLE && inst)
-		{
-			vkDestroySurfaceKHR(inst->instance, surface, nullptr);
-			surface = VK_NULL_HANDLE;
-		}
-		pl_vk_inst_destroy(&inst);
-		pl_log_destroy(&log);
-	}
 
 	/// Makes @p tex a @p w x @p h FP16 texture that frames can be composed into, blended onto and copied from.
 	bool ensure_frame_tex(pl_tex & tex, int w, int h) noexcept
@@ -505,12 +392,12 @@ struct vulkan_renderer::impl
 		pl_tex_params tp{};
 		tp.w = w;
 		tp.h = h;
-		tp.format = frame_fmt;
+		tp.format = dev.frame_fmt;
 		tp.sampleable = true;
 		tp.renderable = true;
 		tp.blit_src = true;
 		tp.blit_dst = true;
-		return pl_tex_recreate(vk->gpu, &tex, &tp);
+		return pl_tex_recreate(gpu, &tex, &tp);
 	}
 
 	/// Composes the scene into scene_tex: the cleared background, @p highlight, and @p tiles blended over them in
@@ -518,11 +405,11 @@ struct vulkan_renderer::impl
 	bool compose_scene(downscaler downscaler, const highlight_rect & highlight, std::span<const tile_draw> tiles)
 	{
 		const float clear_rgba[4] = {clear_gray_linear, clear_gray_linear, clear_gray_linear, 1.0f};
-		pl_tex_clear(vk->gpu, scene_tex, clear_rgba);
+		pl_tex_clear(gpu, scene_tex, clear_rgba);
 		pl_frame scene = texture_frame(scene_tex, scene_color(pq_peak_nits));
 
 		// Draw subtle background highlight behind the active tile in multi-image view.
-		if (highlight.enabled && active_bg_tex)
+		if (highlight.enabled)
 		{
 			pl_frame bg_src{};
 			bg_src.num_planes = 1;
@@ -537,7 +424,7 @@ struct vulkan_renderer::impl
 			bg_params.border = PL_CLEAR_SKIP;
 
 			scene.crop = {highlight.x, highlight.y, highlight.x + highlight.w, highlight.y + highlight.h};
-			pl_render_image(renderer, &bg_src, &scene, &bg_params);
+			pl_render_image(renderer.get(), &bg_src, &scene, &bg_params);
 		}
 
 		pl_render_params base_params = make_still_render_params(downscaler, false);
@@ -557,7 +444,7 @@ struct vulkan_renderer::impl
 			pl_frame src_frame = make_tile_src_frame(tile);
 			src_frame.crop = {tile.src_x0, tile.src_y0, tile.src_x1, tile.src_y1};
 			scene.crop = {tile.dst_x0, tile.dst_y0, tile.dst_x1, tile.dst_y1};
-			all_drawn = pl_render_image(renderer, &src_frame, &scene, &params) && all_drawn;
+			all_drawn = pl_render_image(renderer.get(), &src_frame, &scene, &params) && all_drawn;
 		}
 		return all_drawn;
 	}
@@ -635,7 +522,7 @@ struct vulkan_renderer::impl
 		    {.var = pl_var_vec3("u_fromWork2"), .data = from_work.m[2], .dynamic = false},
 		};
 
-		pl_shader sh = pl_dispatch_begin(dispatch);
+		pl_shader sh = pl_dispatch_begin(dispatch.get());
 		pl_custom_shader cs{};
 		cs.description = "clona_gpu_gain_map";
 		cs.input = PL_SHADER_SIG_NONE;
@@ -664,7 +551,7 @@ struct vulkan_renderer::impl
 		dp.shader = &sh;
 		dp.target = adapted_tex;
 		dp.rect = rect;
-		pl_dispatch_finish(dispatch, &dp);
+		pl_dispatch_finish(dispatch.get(), &dp);
 	}
 
 	/// Tone-maps the pixels @p rect of the scene from @p peak_nits to @p display_peak_nits into adapted_tex.
@@ -679,7 +566,7 @@ struct vulkan_renderer::impl
 		pl_render_params params = make_still_render_params(downscaler::hermite, false);
 		params.upscaler = &pl_filter_nearest;
 		params.background = PL_CLEAR_SKIP;
-		return pl_render_image(renderer, &src, &dst, &params);
+		return pl_render_image(renderer.get(), &src, &dst, &params);
 	}
 
 	/// Adapts the scene to a display peaking at @p display_peak_nits: gain maps are applied with the weight of its
@@ -701,7 +588,7 @@ struct vulkan_renderer::impl
 			pl_tex_blit_params blit{};
 			blit.src = scene_tex;
 			blit.dst = adapted_tex;
-			pl_tex_blit(vk->gpu, &blit);
+			pl_tex_blit(gpu, &blit);
 			adapting = true;
 			return true;
 		};
@@ -742,7 +629,7 @@ struct vulkan_renderer::impl
 	{
 		const int w = target.planes[0].texture->params.w;
 		const int h = target.planes[0].texture->params.h;
-		if (!dispatch || !ensure_frame_tex(scene_tex, w, h))
+		if (!ensure_frame_tex(scene_tex, w, h))
 			return false;
 
 		bool all_drawn = compose_scene(downscaler, highlight, tiles);
@@ -761,112 +648,59 @@ struct vulkan_renderer::impl
 		params.upscaler = &pl_filter_nearest;
 		target.crop = flipped ? pl_rect2df{0.0f, static_cast<float>(h), static_cast<float>(w), 0.0f}
 		                      : pl_rect2df{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)};
-		return pl_render_image(renderer, &src, &target, &params) && all_drawn;
+		return pl_render_image(renderer.get(), &src, &target, &params) && all_drawn;
 	}
 };
 
-vulkan_renderer::vulkan_renderer() : impl_(std::make_unique<impl>()) {}
-vulkan_renderer::~vulkan_renderer()
+presenter::presenter(device & dev, surface & target) : impl_(std::make_unique<impl>(*dev.impl_, target))
 {
-	shutdown();
-}
+	const pl_vulkan vk = dev.impl_->vk.get();
+	impl_->vk_surface.instance = dev.impl_->inst->instance;
+	impl_->vk_surface.handle = target.create_vk_surface(impl_->vk_surface.instance);
+	const VkSurfaceKHR vk_surface = impl_->vk_surface.handle;
+	if (vk_surface == VK_NULL_HANDLE)
+		throw render_error("Failed to create the Vulkan surface.");
 
-bool vulkan_renderer::is_ready() const noexcept
-{
-	return impl_ && impl_->renderer != nullptr;
-}
-bool vulkan_renderer::init_failed() const noexcept
-{
-	return impl_ && impl_->init_failed;
-}
-
-std::string vulkan_renderer::init_error() const
-{
-	return impl_ ? impl_->init_error : std::string{};
-}
-
-void vulkan_renderer::shutdown() noexcept
-{
-	if (impl_)
-		impl_->destroy();
-}
-
-uint64_t vulkan_renderer::compute_icc_signature(std::span<const uint8_t> icc) noexcept
-{
-	if (icc.empty())
-		return 0;
-	pl_icc_profile prof{icc.data(), icc.size(), 0};
-	pl_icc_profile_compute_signature(&prof);
-	return prof.signature;
-}
-
-bool vulkan_renderer::init(std::span<const char * const> surface_extensions, surface & target,
-                           const std::string & cache_file_path)
-{
-	if (impl_->renderer)
-		return true;
-	if (impl_->init_failed)
-		return false;
-
-	impl_->target_surface = &target;
-	impl_->cache_path = cache_file_path;
-
-	const auto fail = [this](std::string reason) { return impl_->fail(std::move(reason)); };
-
-	// Step 1: Create libplacebo logger and Vulkan instance with the WSI extensions of the surface.
-	// VK_EXT_swapchain_colorspace exposes VK_COLOR_SPACE_PASS_THROUGH_EXT, which keeps the WSI from describing the
-	// frames itself (see Step 4).
-	impl_->init_log();
-
-	std::vector<const char *> req_exts{VK_KHR_SURFACE_EXTENSION_NAME};
-	req_exts.insert(req_exts.end(), surface_extensions.begin(), surface_extensions.end());
-	static constexpr const char * opt_exts[] = {
-	    VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME,
-	};
-	pl_vk_inst_params inst_params = pl_vk_inst_default_params;
-	inst_params.extensions = req_exts.data();
-	inst_params.num_extensions = static_cast<int>(req_exts.size());
-	inst_params.opt_extensions = opt_exts;
-	inst_params.num_opt_extensions = static_cast<int>(std::size(opt_exts));
-	impl_->inst = pl_vk_inst_create(impl_->log, &inst_params);
-	if (!impl_->inst)
-		return fail("Failed to create a Vulkan instance.");
-
-	// Step 2: Let the platform create the Vulkan surface.
-	impl_->surface = target.create_vk_surface(impl_->inst->instance);
-	if (impl_->surface == VK_NULL_HANDLE)
-		return fail("Failed to create the Vulkan surface.");
-
-	// Step 3: Create the libplacebo Vulkan device that can present to the surface, with its cache and renderer.
-	if (!impl_->create_device(impl_->surface))
-		return false;
-
-	// Step 4: The surface describes the frames itself (on Wayland with its own wp_color_management_surface_v1). With
-	// any swapchain color space other than PASS_THROUGH, Mesa's WSI creates its own one for the same wl_surface (e.g.
-	// to tag sRGB on compositors advertising the sRGB transfer function), and a second one is a fatal protocol error
-	// (surface_exists).
-	if (!surface_supports_pass_through(impl_->vk->phys_device, impl_->surface))
+	// The device was chosen without the surface; the swapchain presents from its graphics queue.
+	VkBool32 can_present = VK_FALSE;
+	if (vkGetPhysicalDeviceSurfaceSupportKHR(vk->phys_device, vk->queue_graphics.index, vk_surface, &can_present) !=
+	        VK_SUCCESS ||
+	    !can_present)
 	{
-		return fail("The Vulkan surface does not offer VK_COLOR_SPACE_PASS_THROUGH_EXT "
-		            "(required to describe the frames ourselves).");
+		throw render_error("The Vulkan device cannot present to the surface.");
 	}
 
-	// Step 5: Create a 16-bit Vulkan swapchain, falling back to 10-bit/8-bit. libplacebo prefers integer formats,
-	// which suit the Gamma 2.2 and PQ outputs.
+	// The surface may describe the frames itself (on Wayland with its own wp_color_management_surface_v1). With any
+	// swapchain color space other than PASS_THROUGH, Mesa's WSI for Wayland creates its own one for the same
+	// wl_surface (e.g. to tag sRGB on compositors advertising the sRGB transfer function), and a second one is a
+	// fatal protocol error (surface_exists).
+	if (target.requires_pass_through() && !surface_supports_pass_through(vk->phys_device, vk_surface))
+	{
+		throw render_error("The Vulkan surface does not offer VK_COLOR_SPACE_PASS_THROUGH_EXT "
+		                   "(required to describe the frames ourselves).");
+	}
+
+	// A 16-bit Vulkan swapchain, falling back to 10-bit/8-bit. libplacebo prefers integer formats, which suit the
+	// Gamma 2.2 and PQ outputs.
 	pl_vulkan_swapchain_params sw_params{};
-	sw_params.surface = impl_->surface;
+	sw_params.surface = vk_surface;
 	sw_params.present_mode = VK_PRESENT_MODE_FIFO_KHR;
 	sw_params.swapchain_depth = 3;
 	sw_params.color_bits = 16;
 	sw_params.alpha_bits = 0;
-	impl_->swapchain = pl_vulkan_create_swapchain(impl_->vk, &sw_params);
+	impl_->swapchain.reset(pl_vulkan_create_swapchain(vk, &sw_params));
 	if (!impl_->swapchain)
-		return fail("Failed to create a Vulkan swapchain.");
+		throw render_error("Failed to create a Vulkan swapchain.");
 	// An empty color space requests VK_COLOR_SPACE_PASS_THROUGH_EXT (applied before the first VkSwapchainKHR).
 	constexpr pl_color_space pass_through{};
-	pl_swapchain_colorspace_hint(impl_->swapchain, &pass_through);
+	pl_swapchain_colorspace_hint(impl_->swapchain.get(), &pass_through);
 
-	// Step 6: Create the 1x1 highlight texture.
+	impl_->renderer.reset(pl_renderer_create(dev.impl_->log.get(), impl_->gpu));
+	impl_->dispatch.reset(pl_dispatch_create(dev.impl_->log.get(), impl_->gpu));
+	if (!impl_->renderer || !impl_->dispatch)
+		throw render_error("Failed to create the libplacebo renderer.");
+
+	// The 1x1 texture of the highlight.
 	const float px[4] = {active_tile_gray_linear, active_tile_gray_linear, active_tile_gray_linear, 1.0f};
 	pl_plane_data bg_data{};
 	bg_data.type = PL_FMT_FLOAT;
@@ -879,123 +713,27 @@ bool vulkan_renderer::init(std::span<const char * const> surface_extensions, sur
 	bg_data.component_map[2] = 2;
 	bg_data.component_map[3] = 3;
 	bg_data.pixels = px;
-	pl_upload_plane(impl_->vk->gpu, &impl_->active_bg_plane, &impl_->active_bg_tex, &bg_data);
-
-	std::println(stderr, "clona: Vulkan + libplacebo renderer initialized");
-	return true;
+	if (!pl_upload_plane(impl_->gpu, &impl_->active_bg_plane, &impl_->active_bg_tex, &bg_data))
+		throw render_error("Failed to upload the highlight texture.");
 }
 
-bool vulkan_renderer::init_headless(const std::string & cache_file_path)
+presenter::~presenter() = default;
+
+bool presenter::render(std::span<const tile_draw> tiles, const frame_options & options, frame_metrics & out_metrics)
 {
-	if (impl_->renderer)
-		return true;
-	if (impl_->init_failed)
-		return false;
-
-	impl_->cache_path = cache_file_path;
-
-	impl_->init_log();
-
-	pl_vk_inst_params inst_params = pl_vk_inst_default_params;
-	impl_->inst = pl_vk_inst_create(impl_->log, &inst_params);
-	if (!impl_->inst)
-		return impl_->fail("Failed to create a Vulkan instance.");
-
-	return impl_->create_device(VK_NULL_HANDLE);
-}
-
-bool vulkan_renderer::upload_texture(const image_buffer & img, gpu_texture & in_out)
-{
-	if (!impl_->vk || img.is_empty())
-		return false;
-
-	pl_plane_data data{};
-	data.width = img.width();
-	data.height = img.height();
-	data.row_stride = img.stride_bytes();
-	data.pixels = img.raw_data();
-
-	int bits = 8;
-	int num_comp = 4;
-	switch (img.format())
+	const pl_swapchain swapchain = impl_->swapchain.get();
+	const image_size size = impl_->target.size();
+	if (size != impl_->swapchain_size || pl_vulkan_swapchain_suboptimal(swapchain))
 	{
-	case pixel_format::gray8:
-		data.type = PL_FMT_UNORM;
-		data.pixel_stride = 1;
-		bits = 8;
-		num_comp = 1;
-		break;
-	case pixel_format::rgba8:
-		data.type = PL_FMT_UNORM;
-		data.pixel_stride = 4;
-		bits = 8;
-		break;
-	case pixel_format::rgba16:
-		data.type = PL_FMT_UNORM;
-		data.pixel_stride = 8;
-		bits = 16;
-		break;
-	case pixel_format::rgba16f:
-		data.type = PL_FMT_FLOAT;
-		data.pixel_stride = 8;
-		bits = 16;
-		break;
-	default:
-		std::println(stderr, "clona: unsupported pixel format {}", static_cast<int>(img.format()));
-		return false;
-	}
-
-	for (int c = 0; c < 4; ++c)
-	{
-		data.component_size[c] = (c < num_comp) ? bits : 0;
-		data.component_map[c] = (c < num_comp) ? c : -1;
-	}
-
-	pl_tex tex = static_cast<pl_tex>(in_out.tex);
-	pl_plane plane{};
-	if (!pl_upload_plane(impl_->vk->gpu, &plane, &tex, &data))
-	{
-		std::println(stderr, "clona: pl_upload_plane failed");
-		return false;
-	}
-
-	in_out.tex = const_cast<void *>(static_cast<const void *>(tex));
-	in_out.width = img.width();
-	in_out.height = img.height();
-	in_out.src_bits = bits;
-	in_out.has_alpha = img.has_alpha();
-	for (int c = 0; c < 4; ++c)
-		in_out.component_map[c] = plane.component_mapping[c];
-	return true;
-}
-
-void vulkan_renderer::destroy_texture(gpu_texture & tex) noexcept
-{
-	if (impl_ && impl_->vk && tex.tex)
-	{
-		pl_tex t = static_cast<pl_tex>(tex.tex);
-		pl_tex_destroy(impl_->vk->gpu, &t);
-	}
-	tex = {};
-}
-
-bool vulkan_renderer::render_frame(int req_w, int req_h, downscaler downscaler, bool gamut_overlay,
-                                   const highlight_rect & highlight, std::span<const tile_draw> tiles,
-                                   frame_metrics & out_metrics)
-{
-	if (!impl_->renderer || !impl_->swapchain)
-		return false;
-
-	if (req_w != impl_->last_req_w || req_h != impl_->last_req_h || pl_vulkan_swapchain_suboptimal(impl_->swapchain))
-	{
-		if (!pl_swapchain_resize(impl_->swapchain, &req_w, &req_h))
+		int w = size.width;
+		int h = size.height;
+		if (!pl_swapchain_resize(swapchain, &w, &h))
 			return false;
-		impl_->last_req_w = req_w;
-		impl_->last_req_h = req_h;
+		impl_->swapchain_size = size;
 	}
 
 	pl_swapchain_frame sw_frame{};
-	if (!pl_swapchain_start_frame(impl_->swapchain, &sw_frame))
+	if (!pl_swapchain_start_frame(swapchain, &sw_frame))
 		return false;
 
 	const int total_w = sw_frame.fbo->params.w;
@@ -1004,11 +742,11 @@ bool vulkan_renderer::render_frame(int req_w, int req_h, downscaler downscaler, 
 	const int out_bits = fmt ? fmt->component_depth[0] : 8;
 
 	// Describe the output for the display the surface is shown on from this frame on, which is encoded for it.
-	const output_description output = output_description_for(impl_->target_surface->display());
+	const output_description output = output_description_for(impl_->target.display());
 	const bool output_changed = (impl_->output != output);
 	if (output_changed)
 	{
-		impl_->target_surface->describe(output);
+		impl_->target.describe(output);
 		impl_->output = output;
 	}
 
@@ -1022,33 +760,35 @@ bool vulkan_renderer::render_frame(int req_w, int req_h, downscaler downscaler, 
 	pl_frame dst_frame{};
 	pl_frame_from_swapchain(&dst_frame, &sw_frame);
 	dst_frame.color = output_color(output);
-	impl_->compose_frame(dst_frame, sw_frame.flipped, output.peak_nits, downscaler, gamut_overlay, highlight, tiles);
+	impl_->compose_frame(dst_frame, sw_frame.flipped, output.peak_nits, options.downscaler, options.gamut_overlay,
+	                     options.highlight, tiles);
 
-	if (pl_swapchain_submit_frame(impl_->swapchain))
+	if (pl_swapchain_submit_frame(swapchain))
 	{
-		pl_swapchain_swap_buffers(impl_->swapchain);
+		pl_swapchain_swap_buffers(swapchain);
 		return true;
 	}
 	return false;
 }
 
-bool vulkan_renderer::render_offscreen(std::span<const tile_draw> tiles, int width, int height, image_buffer & out,
-                                       const std::optional<display_luminance> & display, bool encode_output,
-                                       downscaler downscaler, bool gamut_overlay)
+bool presenter::capture(std::span<const tile_draw> tiles, capture_stage stage, image_buffer & out,
+                        const frame_options & options)
 {
-	if (!impl_->renderer || !impl_->vk || width <= 0 || height <= 0 || (encode_output && !display))
+	const image_size size = impl_->target.size();
+	if (size.width <= 0 || size.height <= 0)
 		return false;
 
 	// The encoded output is what a 16-bit swapchain gets; the scene and the adapted image are 16-bit float.
-	pl_gpu gpu = impl_->vk->gpu;
-	pl_fmt fmt = pl_find_fmt(gpu, encode_output ? PL_FMT_UNORM : PL_FMT_FLOAT, 4, 16, 16,
-	                         static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_HOST_READABLE));
+	const bool encoded = (stage == capture_stage::encoded);
+	const pl_gpu gpu = impl_->gpu;
+	const pl_fmt fmt = pl_find_fmt(gpu, encoded ? PL_FMT_UNORM : PL_FMT_FLOAT, 4, 16, 16,
+	                               static_cast<pl_fmt_caps>(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_HOST_READABLE));
 	if (!fmt)
 		return false;
 
 	pl_tex_params tp{};
-	tp.w = width;
-	tp.h = height;
+	tp.w = size.width;
+	tp.h = size.height;
 	tp.format = fmt;
 	tp.renderable = true;
 	tp.host_readable = true;
@@ -1058,19 +798,19 @@ bool vulkan_renderer::render_offscreen(std::span<const tile_draw> tiles, int wid
 
 	std::optional<float> display_peak_nits;
 	pl_frame dst_frame = texture_frame(dst_tex, scene_color(pq_peak_nits));
-	if (display)
+	if (stage != capture_stage::scene)
 	{
-		const output_description output = output_description_for(*display);
+		const output_description output = output_description_for(impl_->target.display());
 		display_peak_nits = output.peak_nits;
-		dst_frame.color = encode_output ? output_color(output) : scene_color(output.peak_nits);
+		dst_frame.color = encoded ? output_color(output) : scene_color(output.peak_nits);
 	}
-	const bool rendered =
-	    impl_->compose_frame(dst_frame, false, display_peak_nits, downscaler, gamut_overlay, {}, tiles);
+	const bool rendered = impl_->compose_frame(dst_frame, false, display_peak_nits, options.downscaler,
+	                                           options.gamut_overlay, options.highlight, tiles);
 
 	bool downloaded = false;
 	if (rendered)
 	{
-		out.allocate(width, height, encode_output ? pixel_format::rgba16 : pixel_format::rgba16f, false);
+		out.allocate(size.width, size.height, encoded ? pixel_format::rgba16 : pixel_format::rgba16f, false);
 		pl_tex_transfer_params xfer{};
 		xfer.tex = dst_tex;
 		xfer.row_pitch = out.stride_bytes();
