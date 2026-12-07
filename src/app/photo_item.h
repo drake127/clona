@@ -35,6 +35,7 @@ struct PhotoItem
 	core::ImageBuffer pendingGainMap; ///< Optional tiny 8-bit Gain Map uploaded to VRAM.
 	std::optional<core::GainMapParams> gainMapParams;
 	QString sourceCS;
+	ExifSummary summary;
 	render::GpuTexture gpuTex;
 	render::GpuTexture gainMapTex;
 	bool loading = false;
@@ -66,6 +67,7 @@ struct PhotoItem
 			gainMapTexDirty = false;
 		}
 		sourceCS = decoded.sourceColorSpace;
+		summary = decoded.summary;
 		texDirty = true;
 	}
 

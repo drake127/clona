@@ -1,5 +1,6 @@
 #pragma once
 
+#include "exif_reader.h"
 #include "image_buffer.h"
 
 #include <QString>
@@ -29,6 +30,7 @@ struct DecodedImage
 	QString sourceColorSpace;                 ///< Human-readable name of the input color space for status display.
 	core::ColorPrimaries gainMapPrimaries = core::ColorPrimaries::Bt709; ///< Primaries the gain map is applied in.
 	core::ImageGeometry geometry; ///< How @c image (and the gain map) is cropped and oriented for display.
+	ExifSummary summary;          ///< For the EXIF panel.
 };
 
 /// Asynchronous multithreaded image decode queue with a bounded LRU RAM cache and priority scheduling.

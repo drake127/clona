@@ -35,18 +35,6 @@ class WebpCodec final : public FormatCodec
 public:
 	bool supportsEncode() const noexcept override { return true; }
 
-	ImageProbeInfo probe(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/) const override
-	{
-		WebPBitstreamFeatures feat{};
-		if (const VP8StatusCode status = WebPGetFeatures(bytes.data(), bytes.size(), &feat); status != VP8_STATUS_OK)
-			throw WebpError("libwebp cannot read the header.", status);
-		const WebPData wdata{bytes.data(), bytes.size()};
-		std::unique_ptr<WebPDemuxer, decltype(&WebPDemuxDelete)> demux(WebPDemux(&wdata), WebPDemuxDelete);
-		const ImageGeometry geometry{demux ? webpOrientation(demux.get()) : Orientation::Normal, std::nullopt};
-		return ImageProbeInfo{geometry.displayWidth(feat.width, feat.height),
-		                      geometry.displayHeight(feat.width, feat.height), std::nullopt, "WebP"};
-	}
-
 	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
 	                     const std::optional<ImageRegion> & /*region*/, std::stop_token /*stop*/) const override
 	{

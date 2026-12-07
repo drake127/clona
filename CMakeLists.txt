@@ -176,7 +176,6 @@ target_link_libraries(clona PRIVATE
     Qt6::GuiPrivate
     Qt6::Svg
     Qt6::Widgets
-    PkgConfig::EXIV2
 )
 
 if(BUILD_TESTING)

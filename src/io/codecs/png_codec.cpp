@@ -15,7 +15,6 @@
 #include <new>
 #include <span>
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace clona::io::codecs
@@ -111,26 +110,6 @@ Orientation pngOrientation(png_structp png, png_infop info) noexcept
 	if (png_get_eXIf_1(png, info, &size, &exif) == 0 || !exif)
 		return Orientation::Normal;
 	return exifOrientation({exif, size});
-}
-
-/// Data of the first chunk of @p type (four letters), found by walking the chunk headers without decoding
-/// anything or checking CRCs. Empty when there is none.
-std::span<const uint8_t> findPngChunk(std::span<const uint8_t> bytes, std::string_view type) noexcept
-{
-	size_t pos = 8; // signature
-	while (pos + 8 <= bytes.size())
-	{
-		const png_uint_32 length = png_get_uint_32(bytes.data() + pos);
-		if (length > bytes.size() - pos - 8)
-			return {};
-		const auto * chunkType = bytes.data() + pos + 4;
-		if (std::memcmp(chunkType, type.data(), 4) == 0)
-			return bytes.subspan(pos + 8, length);
-		if (std::memcmp(chunkType, "IEND", 4) == 0 || bytes.size() - pos - 8 - length < 4)
-			return {};
-		pos += size_t{12} + length;
-	}
-	return {};
 }
 
 /// Records the color chunks Clona does not apply yet. cICP takes precedence over all others, and gAMA and cHRM
@@ -255,38 +234,6 @@ class PngCodec final : public FormatCodec
 {
 public:
 	bool supportsEncode() const noexcept override { return true; }
-
-	ImageProbeInfo probe(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/) const override
-	{
-		PngErrorText error;
-		png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, &error, pngErrorExit, nullptr);
-		png_infop info = png ? png_create_info_struct(png) : nullptr;
-		if (!png || !info)
-		{
-			if (png)
-				png_destroy_read_struct(&png, &info, nullptr);
-			throw std::bad_alloc();
-		}
-		if (setjmp(png_jmpbuf(png)))
-		{
-			png_destroy_read_struct(&png, &info, nullptr);
-			throw PngError(error.text.data());
-		}
-		PngMemReader reader{bytes, 0};
-		png_set_read_fn(png, &reader, pngReadCallback);
-		png_read_info(png, info);
-
-		// libpng reads an 'eXIf' after the image data only together with the pixels, so look for it directly.
-		const Orientation orientation = png_get_valid(png, info, PNG_INFO_eXIf) != 0
-		                                    ? pngOrientation(png, info)
-		                                    : exifOrientation(findPngChunk(bytes, "eXIf"));
-		const ImageGeometry geometry{orientation, std::nullopt};
-		const int w = static_cast<int>(png_get_image_width(png, info));
-		const int h = static_cast<int>(png_get_image_height(png, info));
-		ImageProbeInfo out{geometry.displayWidth(w, h), geometry.displayHeight(w, h), std::nullopt, "PNG"};
-		png_destroy_read_struct(&png, &info, nullptr);
-		return out;
-	}
 
 	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
 	                     const std::optional<ImageRegion> & /*region*/, std::stop_token stop) const override

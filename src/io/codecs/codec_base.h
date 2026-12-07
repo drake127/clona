@@ -77,9 +77,6 @@ public:
 	[[nodiscard]] virtual bool supportsEncode() const noexcept { return false; }
 	[[nodiscard]] virtual bool preservesGainMap() const noexcept { return false; }
 
-	[[nodiscard]] virtual ImageProbeInfo probe(std::span<const uint8_t> bytes,
-	                                           const std::filesystem::path & path) const = 0;
-
 	/// Decodes the image and its gain map, if it has one. Throws Stopped once @p stop is requested.
 	/// A decoder may reduce the image towards @p region where its library does so faster than decoding it whole;
 	/// ImageCodec fits the result into the region.

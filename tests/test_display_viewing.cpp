@@ -242,20 +242,16 @@ private slots:
 		const QString path = m_tmpDir.filePath(QStringLiteral("orient_%1.jpg").arg(orientation));
 		QVERIFY(writeJpegWithExifOrient(path, stored, static_cast<uint16_t>(orientation)));
 
-		// 1. Header-only probe must report canonical (oriented) dimensions.
-		const auto probeRes = probeFile(fsPath(path));
-		QVERIFY2(probeRes.has_value(), probeRes.has_value() ? "" : probeRes.error().c_str());
-		QCOMPARE(probeRes->width, kW);
-		QCOMPARE(probeRes->height, kH);
-
-		// 2. Decode returns the stored pixels untouched and the orientation as geometry.
+		// 1. Decode returns the stored pixels untouched and the orientation as geometry.
 		const auto docRes = decodeFile(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(docRes->primary.width, stored.width);
 		QCOMPARE(docRes->primary.height, stored.height);
 		QCOMPARE(static_cast<int>(docRes->geometry.orientation), orientation);
+		QCOMPARE(docRes->geometry.displayWidth(stored.width, stored.height), kW);
+		QCOMPARE(docRes->geometry.displayHeight(stored.width, stored.height), kH);
 
-		// 3. Presented on the GPU, the image shows the canonical 4-quadrant layout.
+		// 2. Presented on the GPU, the image shows the canonical 4-quadrant layout.
 		ImageBuffer shown;
 		QVERIFY(renderStored(docRes->primary, nullptr, nullptr, docRes->geometry, shown));
 		QCOMPARE(shown.width, kW);
@@ -632,11 +628,6 @@ private slots:
 		const QByteArray bytes = f.readAll();
 		QVERIFY(bytes.indexOf("eXIf") > bytes.indexOf("IDAT"));
 
-		const auto probeRes = probeFile(fsPath(path));
-		QVERIFY2(probeRes.has_value(), probeRes.has_value() ? "" : probeRes.error().c_str());
-		QCOMPARE(probeRes->width, 32);
-		QCOMPARE(probeRes->height, 16);
-
 		const auto docRes = decodeFile(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(static_cast<int>(docRes->geometry.orientation), 6);
@@ -774,7 +765,6 @@ private slots:
 			f.write(payload);
 		f.close();
 
-		QCOMPARE(thrownDecoderError([&] { (void)ImageCodec::probe(fsPath(path)); }), error);
 		QCOMPARE(thrownDecoderError([&] { (void)decodeNow(fsPath(path)); }), error);
 	}
 };

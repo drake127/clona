@@ -36,11 +36,6 @@ template <typename F>
 	}
 }
 
-[[nodiscard]] inline std::expected<io::ImageProbeInfo, std::string> probeFile(const std::filesystem::path & path)
-{
-	return catchClonaError([&] { return io::ImageCodec::probe(path); });
-}
-
 /// Workers for the codecs in tests.
 [[nodiscard]] inline core::ThreadPool & ioPool()
 {

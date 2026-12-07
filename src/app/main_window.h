@@ -5,7 +5,6 @@
 
 #include <QMainWindow>
 #include <QStringList>
-#include <QThreadPool>
 
 class QAction;
 class QActionGroup;
@@ -43,7 +42,7 @@ private:
 	void showHelpDialog();
 	void showAboutDialog();
 	void syncFolderTree(const QString & dirPath);
-	void requestExifRefresh(const QString & path);
+	void refreshExif();
 	void applyExifSummary(const ExifSummary & summary);
 	void toggleFullscreen();
 	void exitFullscreen();
@@ -59,9 +58,6 @@ private:
 
 	QDockWidget * m_exifDock = nullptr;
 	QTextBrowser * m_exifView = nullptr;
-	QString m_pendingExifPath;
-	/// Reads EXIF off the GUI thread. Owned by the window so that its tasks finish before the window is destroyed.
-	QThreadPool m_exifPool;
 
 	QActionGroup * m_viewModeGroup = nullptr;
 	QActionGroup * m_upscalerGroup = nullptr;

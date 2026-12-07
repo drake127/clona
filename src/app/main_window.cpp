@@ -15,7 +15,6 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMetaObject>
-#include <QRunnable>
 #include <QScrollBar>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -81,7 +80,8 @@ MainWindow::MainWindow(const QStringList & initialArgs, QWidget * parent) : QMai
 	    },
 	    Qt::QueuedConnection);
 	connect(m_canvas, &Canvas::statusChanged, this, &MainWindow::updateStatus);
-	connect(m_canvas, &Canvas::activeFileChanged, this, &MainWindow::requestExifRefresh);
+	connect(m_canvas, &Canvas::activeFileChanged, this, &MainWindow::refreshExif);
+	connect(m_canvas, &Canvas::activeFileDecoded, this, &MainWindow::refreshExif);
 	connect(m_canvas, &Canvas::viewModeChanged, this,
 	        [this](ViewMode m)
 	        {
@@ -141,7 +141,6 @@ MainWindow::MainWindow(const QStringList & initialArgs, QWidget * parent) : QMai
 MainWindow::~MainWindow()
 {
 	saveSettings();
-	m_exifPool.clear(); // The pool's destructor then waits only for the read in progress.
 }
 
 void MainWindow::setupCentralArea()
@@ -222,7 +221,7 @@ void MainWindow::setupExifDock()
 	        [this](bool visible)
 	        {
 		        if (visible)
-			        requestExifRefresh(m_canvas->activeFilePath());
+			        refreshExif();
 	        });
 }
 
@@ -437,32 +436,10 @@ void MainWindow::syncFolderTree(const QString & dirPath)
 	m_folderTree->scrollTo(idx, QAbstractItemView::PositionAtCenter);
 }
 
-void MainWindow::requestExifRefresh(const QString & path)
+void MainWindow::refreshExif()
 {
-	m_pendingExifPath = path;
-	if (!m_exifDock || !m_exifDock->isVisible())
-		return;
-	if (path.isEmpty())
-	{
-		applyExifSummary({});
-		return;
-	}
-
-	// Read EXIF metadata off the GUI thread so browsing stays 100% responsive.
-	// m_exifPool finishes this task before the window is destroyed, and ~QObject drops the queued call.
-	m_exifPool.start(QRunnable::create(
-	    [this, path]
-	    {
-		    ExifSummary summary = readExifMetadata(path);
-		    QMetaObject::invokeMethod(
-		        this,
-		        [this, path, s = std::move(summary)]()
-		        {
-			        if (m_pendingExifPath == path)
-				        applyExifSummary(s);
-		        },
-		        Qt::QueuedConnection);
-	    }));
+	if (m_exifDock && m_exifDock->isVisible())
+		applyExifSummary(m_canvas->activeSummary());
 }
 
 void MainWindow::applyExifSummary(const ExifSummary & s)

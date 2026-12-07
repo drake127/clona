@@ -356,29 +356,6 @@ class JpegCodec final : public FormatCodec
 public:
 	bool supportsEncode() const noexcept override { return true; }
 	bool preservesGainMap() const noexcept override { return true; }
-	ImageProbeInfo probe(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/) const override
-	{
-		jpeg_decompress_struct cinfo{};
-		JpegErrorMgr jerr{};
-		cinfo.err = jpeg_std_error(&jerr.pub);
-		jerr.pub.error_exit = jpegErrorExit;
-		const auto cleanup = qScopeGuard([&cinfo] { jpeg_destroy_decompress(&cinfo); });
-
-		if (!jpegReadHeader(cinfo, bytes, {}, false))
-			throw JpegError(jerr.msg, jerr.pub.msg_code);
-		int w = static_cast<int>(cinfo.image_width);
-		int h = static_cast<int>(cinfo.image_height);
-
-		const int orient = readJpegExifOrientationFast(bytes);
-		if (orient >= 5 && orient <= 8)
-			std::swap(w, h);
-
-		ImageProbeInfo info{w, h, std::nullopt, "JPEG"};
-		if (auto gm = extractJpegGainMapInfo(bytes))
-			info.gainMap = gm->params;
-		return info;
-	}
-
 	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
 	                     const std::optional<ImageRegion> & region, std::stop_token stop) const override
 	{

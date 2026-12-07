@@ -68,12 +68,16 @@ public:
 	[[nodiscard]] QString currentWindowTitle() const;
 	[[nodiscard]] QString currentDirectory() const;
 	[[nodiscard]] QString activeFilePath() const;
+	/// What the EXIF panel shows for the active file; only its name until the file is decoded.
+	[[nodiscard]] ExifSummary activeSummary() const;
 
 signals:
 	/// Emitted once when the renderer cannot be initialized; @p reason is meant for the user.
 	void rendererFailed(const QString & reason);
 	void statusChanged();
 	void activeFileChanged(const QString & path);
+	/// Emitted when the active file has been decoded, so that activeSummary() describes it.
+	void activeFileDecoded();
 	void viewModeChanged(ViewMode mode);
 	void browseTileSizeChanged(int logicalPx);
 	void scrollStateChanged(int value, int maximum, int pageStep);

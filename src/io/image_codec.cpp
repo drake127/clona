@@ -192,17 +192,6 @@ void encodeFile(const std::filesystem::path & dstPath, const ImageDocument & doc
 
 } // namespace
 
-ImageProbeInfo ImageCodec::probe(const std::filesystem::path & path)
-{
-	if (isSvgPath(path))
-		return codecs::svgCodec().probe({}, path);
-	const std::vector<uint8_t> bytes = FormatCodec::readWholeFile(path);
-	const FormatCodec * codec = codecForBytes(bytes, path);
-	if (!codec)
-		throw DecoderError("Unknown image format.");
-	return codec->probe(bytes, path);
-}
-
 Task ImageCodec::decode(ThreadPool & pool, std::filesystem::path path, std::optional<ImageRegion> region,
                         DecodeCallback onDone, int priority)
 {

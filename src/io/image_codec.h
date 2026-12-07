@@ -18,15 +18,6 @@
 namespace clona::io
 {
 
-/// Fast header-only probe result (dimensions + Gain Map presence without decoding pixels).
-struct ImageProbeInfo
-{
-	int width = 0;
-	int height = 0;
-	std::optional<core::GainMapParams> gainMap;
-	std::string formatName;
-};
-
 /// A format Clona can read, for file dialogs and directory listings.
 struct ReadableFormat
 {
@@ -42,9 +33,6 @@ class ImageCodec
 public:
 	using DecodeCallback = std::move_only_function<void(core::Result<core::ImageDocument>)>;
 	using EncodeCallback = std::move_only_function<void(core::Result<void>)>;
-
-	/// Header-only probe for dimensions and Gain Map presence (JPEG Ultra HDR, JXL jhgm, AVIF tmap, HEIC aux).
-	[[nodiscard]] static ImageProbeInfo probe(const std::filesystem::path & path);
 
 	/// Decodes @p path on @p pool into an ImageDocument with its gain map, if it has one, and passes it to
 	/// @p onDone on the worker.

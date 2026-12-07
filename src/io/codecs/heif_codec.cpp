@@ -119,47 +119,6 @@ class HeifCodec final : public FormatCodec
 {
 public:
 	bool supportsEncode() const noexcept override { return true; }
-	ImageProbeInfo probe(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/) const override
-	{
-		std::unique_ptr<heif_context, decltype(&heif_context_free)> ctx(heif_context_alloc(), heif_context_free);
-		if (!ctx)
-			throw std::bad_alloc();
-		check(heif_context_read_from_memory_without_copy(ctx.get(), bytes.data(), bytes.size(), nullptr));
-		heif_image_handle * handle = nullptr;
-		check(heif_context_get_primary_image_handle(ctx.get(), &handle));
-		ImageProbeInfo info{heif_image_handle_get_width(handle), heif_image_handle_get_height(handle), std::nullopt,
-		                    "HEIF"};
-
-		const int nAux = heif_image_handle_get_number_of_auxiliary_images(handle, 0);
-		if (nAux > 0)
-		{
-			std::vector<heif_item_id> ids(static_cast<size_t>(nAux));
-			heif_image_handle_get_list_of_auxiliary_image_IDs(handle, 0, ids.data(), nAux);
-			for (heif_item_id id : ids)
-			{
-				heif_image_handle * auxH = nullptr;
-				if (heif_image_handle_get_auxiliary_image_handle(handle, id, &auxH).code == heif_error_Ok && auxH)
-				{
-					const char * auxType = nullptr;
-					if (heif_image_handle_get_auxiliary_type(auxH, &auxType).code == heif_error_Ok && auxType)
-					{
-						if (std::strstr(auxType, "hdrgainmap") != nullptr)
-						{
-							GainMapParams p;
-							p.gainMapMax = {2.0f, 2.0f, 2.0f};
-							p.hdrCapacityMax = 2.0f;
-							info.gainMap = p;
-						}
-						heif_image_handle_release_auxiliary_type(auxH, &auxType);
-					}
-					heif_image_handle_release(auxH);
-				}
-			}
-		}
-		heif_image_handle_release(handle);
-		return info;
-	}
-
 	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
 	                     const std::optional<ImageRegion> & /*region*/, std::stop_token stop) const override
 	{

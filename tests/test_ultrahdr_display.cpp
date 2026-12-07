@@ -612,23 +612,18 @@ private slots:
 			QVERIFY(writeBytesFile(filePath, combined));
 		}
 
-		// 1. Header-only probe must detect Gain Map without decoding pixels.
-		const auto probeRes = probeFile(fsPath(filePath));
-		QVERIFY2(probeRes.has_value(), probeRes.has_value() ? "" : probeRes.error().c_str());
-		QCOMPARE(probeRes->width, kImgW);
-		QCOMPARE(probeRes->height, kImgH);
-		QVERIFY2(probeRes->gainMap.has_value(), "ImageCodec::probe failed to detect Ultra HDR Gain Map");
-		QVERIFY(std::abs(probeRes->gainMap->gainMapMax[0] - 2.0f) < 0.01f);
-
-		// 2. Full decode with decodeGainMap = true.
+		// 1. Decoding returns the image with its gain map and parameters.
 		const auto docRes = decodeFile(fsPath(filePath));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		const ImageDocument & doc = *docRes;
+		QCOMPARE(doc.primary.width, kImgW);
+		QCOMPARE(doc.primary.height, kImgH);
 		QVERIFY2(doc.gainMap.has_value(), "ImageCodec::decode failed to decode Gain Map");
 		QVERIFY(!doc.gainMap->image.isEmpty());
+		QVERIFY(std::abs(doc.gainMap->params.gainMapMax[0] - 2.0f) < 0.01f);
 		QCOMPARE(doc.gainMap->params.isMultichannel, multichannel);
 
-		// 3. Upload both primary and gain map to Vulkan and render via the 3-pass GPU Gain Map shader.
+		// 2. Upload both primary and gain map to Vulkan and render via the 3-pass GPU Gain Map shader.
 		ScopedGpuTex baseTex{m_renderer, {}};
 		ScopedGpuTex gmTex{m_renderer, {}};
 		QVERIFY(m_renderer.uploadTexture(doc.primary, baseTex.tex));

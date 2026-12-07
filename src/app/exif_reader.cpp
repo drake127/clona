@@ -1,152 +1,103 @@
 #include "exif_reader.h"
-#include "image_codec.h"
 
-#include <QFile>
 #include <QFileInfo>
 #include <QLocale>
 
-#include <exiv2/exiv2.hpp>
-
-#include <new>
+#include <cmath>
 #include <string>
 
 namespace clona
 {
 
 using namespace core;
-using namespace io;
 
 namespace
 {
 
-QString findExifKey(const Exiv2::ExifData & exif, const char * key)
+QString fromUtf8(const std::string & text)
 {
-	if (auto it = exif.findKey(Exiv2::ExifKey(key)); it != exif.end())
-	{
-		return QString::fromStdString(it->print(&exif)).trimmed();
-	}
-	return {};
+	return QString::fromStdString(text).trimmed();
 }
 
-QString firstNonEmpty(const Exiv2::ExifData & exif, std::initializer_list<const char *> keys)
+QString formatNumber(double value)
 {
-	for (const char * k : keys)
-	{
-		if (QString val = findExifKey(exif, k); !val.isEmpty())
-			return val;
-	}
-	return {};
+	return QString::number(value, 'g', 3);
+}
+
+QString formatCamera(const ExifInfo & exif)
+{
+	const QString make = fromUtf8(exif.make);
+	const QString model = fromUtf8(exif.model);
+	if (!make.isEmpty() && !model.isEmpty() && !model.startsWith(make, Qt::CaseInsensitive))
+		return make + QLatin1Char(' ') + model;
+	return !model.isEmpty() ? model : make;
+}
+
+QString formatFocalLength(const ExifInfo & exif)
+{
+	if (!exif.focalLength)
+		return exif.focalLength35mm ? QStringLiteral("%1 mm eq.").arg(*exif.focalLength35mm) : QString();
+	const QString focal = QStringLiteral("%1 mm").arg(formatNumber(*exif.focalLength));
+	if (exif.focalLength35mm && *exif.focalLength35mm != std::lround(*exif.focalLength))
+		return QStringLiteral("%1 (%2 mm eq.)").arg(focal).arg(*exif.focalLength35mm);
+	return focal;
+}
+
+QString formatExposureTime(const ExifInfo & exif)
+{
+	if (!exif.exposureTime || exif.exposureTime->numerator == 0 || exif.exposureTime->denominator == 0)
+		return {};
+	const double seconds = static_cast<double>(exif.exposureTime->numerator) / exif.exposureTime->denominator;
+	if (seconds >= 1.0)
+		return QStringLiteral("%1 s").arg(formatNumber(seconds));
+	return QStringLiteral("1/%1 s").arg(std::lround(1.0 / seconds));
+}
+
+QString formatExposureBias(const ExifInfo & exif)
+{
+	if (!exif.exposureBias)
+		return {};
+	if (std::abs(*exif.exposureBias) < 0.05f)
+		return QStringLiteral("0 EV");
+	return QString::asprintf("%+.1f EV", *exif.exposureBias);
 }
 
 } // namespace
 
-ExifSummary readExifMetadata(const QString & path)
+ExifSummary summarizeImage(const QString & path, const ImageDocument & doc)
 {
 	ExifSummary out;
-	if (path.isEmpty())
-		return out;
-
 	const QFileInfo fi(path);
 	out.fileName = fi.fileName();
 	out.fileSize = QLocale().formattedDataSize(fi.size());
 
-	// Fast header-only probe via native ImageCodec (no pixel decode).
-	std::optional<GainMapParams> probedGm;
-	try
+	// As displayed, for the size of the file rather than of a reduced decoding.
+	const Size source = doc.sourceSize;
+	ImageGeometry geometry = doc.geometry;
+	scaleCrop(geometry, doc.primary.width, doc.primary.height, source.width, source.height);
+	const int w = geometry.displayWidth(source.width, source.height);
+	const int h = geometry.displayHeight(source.width, source.height);
+	if (w > 0 && h > 0)
 	{
-		const ImageProbeInfo probe = ImageCodec::probe(QFile::encodeName(path).toStdString());
-		if (probe.width > 0 && probe.height > 0)
-		{
-			const double mp = (static_cast<double>(probe.width) * probe.height) / 1'000'000.0;
-			out.dimensions = QStringLiteral("%1 × %2 (%3 MP)").arg(probe.width).arg(probe.height).arg(mp, 0, 'f', 1);
-		}
-		probedGm = probe.gainMap;
+		const double mp = (static_cast<double>(w) * h) / 1'000'000.0;
+		out.dimensions = QStringLiteral("%1 × %2 (%3 MP)").arg(w).arg(h).arg(mp, 0, 'f', 1);
 	}
-	catch (const ClonaError &)
-	{
-		// Exiv2 below may still read the metadata of a file Clona cannot decode.
-	}
-	catch (const std::bad_alloc &)
-	{
-		// Probe reads the whole file; without enough memory keep the remaining best-effort fields.
-	}
+	out.colorSpace = QString::fromStdString(describeColor(doc.color));
+	if (doc.gainMap)
+		out.hdrGainMap = describeGainMap(doc.gainMap->params);
 
-	try
-	{
-		auto img = Exiv2::ImageFactory::open(path.toStdString());
-		if (img)
-		{
-			img->readMetadata();
-			if (out.dimensions.isEmpty() && img->pixelWidth() > 0 && img->pixelHeight() > 0)
-			{
-				const double mp = (static_cast<double>(img->pixelWidth()) * img->pixelHeight()) / 1'000'000.0;
-				out.dimensions =
-				    QStringLiteral("%1 × %2 (%3 MP)").arg(img->pixelWidth()).arg(img->pixelHeight()).arg(mp, 0, 'f', 1);
-			}
-
-			if (img->iccProfileDefined())
-			{
-				const auto & icc = img->iccProfile();
-				const std::string desc = describeIccProfile({icc.c_data(), icc.size()});
-				if (!desc.empty())
-				{
-					out.colorSpace = QString::fromStdString(desc);
-				}
-			}
-
-			const Exiv2::ExifData & exif = img->exifData();
-			if (!exif.empty())
-			{
-				const QString make = findExifKey(exif, "Exif.Image.Make");
-				const QString model = findExifKey(exif, "Exif.Image.Model");
-				if (!make.isEmpty() && !model.isEmpty() && !model.startsWith(make, Qt::CaseInsensitive))
-				{
-					out.camera = make + QLatin1Char(' ') + model;
-				}
-				else
-				{
-					out.camera = !model.isEmpty() ? model : make;
-				}
-
-				out.lens = firstNonEmpty(exif, {"Exif.Photo.LensModel", "Exif.Photo.LensSpecification"});
-				out.focalLength = firstNonEmpty(exif, {"Exif.Photo.FocalLengthIn35mmFilm", "Exif.Photo.FocalLength"});
-				if (const QString fl = findExifKey(exif, "Exif.Photo.FocalLength");
-				    !fl.isEmpty() && !out.focalLength.isEmpty() && fl != out.focalLength)
-				{
-					out.focalLength = QStringLiteral("%1 (%2 eq.)").arg(fl, out.focalLength);
-				}
-
-				out.aperture = firstNonEmpty(exif, {"Exif.Photo.FNumber", "Exif.Photo.ApertureValue"});
-				out.shutterSpeed = firstNonEmpty(exif, {"Exif.Photo.ExposureTime", "Exif.Photo.ShutterSpeedValue"});
-				out.iso = firstNonEmpty(exif, {"Exif.Photo.ISOSpeedRatings", "Exif.Photo.PhotographicSensitivity"});
-				out.exposureBias = findExifKey(exif, "Exif.Photo.ExposureBiasValue");
-				out.dateTaken = firstNonEmpty(exif, {"Exif.Photo.DateTimeOriginal", "Exif.Image.DateTime"});
-				out.software = findExifKey(exif, "Exif.Image.Software");
-
-				if (out.colorSpace.isEmpty())
-				{
-					out.colorSpace = findExifKey(exif, "Exif.Photo.ColorSpace");
-				}
-			}
-		}
-	}
-	catch (const Exiv2::Error &)
-	{
-		// Unsupported or corrupted metadata container — keep basic QFileInfo/ImageCodec fields.
-	}
-	catch (const std::bad_alloc &)
-	{
-		// Metadata too large to load — keep the fields gathered so far.
-	}
-
-	if (out.colorSpace.isEmpty())
-	{
-		out.colorSpace = QStringLiteral("sRGB (assumed)");
-	}
-	if (probedGm)
-	{
-		out.hdrGainMap = describeGainMap(*probedGm);
-	}
+	const ExifInfo & exif = doc.metadata.exif();
+	out.camera = formatCamera(exif);
+	out.lens = fromUtf8(exif.lens);
+	out.focalLength = formatFocalLength(exif);
+	if (exif.fNumber)
+		out.aperture = QStringLiteral("F%1").arg(formatNumber(*exif.fNumber));
+	out.shutterSpeed = formatExposureTime(exif);
+	if (exif.iso)
+		out.iso = QString::number(*exif.iso);
+	out.exposureBias = formatExposureBias(exif);
+	out.dateTaken = fromUtf8(exif.captured);
+	out.software = fromUtf8(exif.software);
 	return out;
 }
 

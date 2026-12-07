@@ -2,6 +2,7 @@
 #include "image_buffer.h"
 #include "image_codec.h"
 #include "iso_gain_map.h"
+#include "test_helpers_exif.h"
 #include "test_helpers_io.h"
 #include "test_helpers_render.h"
 #include "vulkan_renderer.h"
@@ -12,8 +13,6 @@
 #include <avif/avif.h>
 #include <libheif/heif.h>
 #include <libheif/heif_properties.h>
-
-#include <exiv2/exiv2.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -58,34 +57,6 @@ ImageDocument makeSolidRedDoc(bool displayP3Icc, bool withAlpha = false, uint8_t
 	if (displayP3Icc)
 		doc.color = IccProfile{createDisplayP3Icc()};
 	return doc;
-}
-
-/// EXIF data of a photo, with @p apex giving aperture and exposure time only as APEX values.
-std::vector<uint8_t> buildExif(bool apex)
-{
-	Exiv2::ExifData exif;
-	exif["Exif.Image.Make"] = "Clona";
-	exif["Exif.Image.Model"] = "Test Camera";
-	exif["Exif.Image.Software"] = "test_codec_roundtrip";
-	exif["Exif.Photo.LensModel"] = "50mm F1.8";
-	exif["Exif.Photo.DateTimeOriginal"] = "2026:12:07 10:20:30";
-	if (apex)
-	{
-		exif["Exif.Photo.ApertureValue"] = Exiv2::URational(3, 1);    // f/2.83
-		exif["Exif.Photo.ShutterSpeedValue"] = Exiv2::Rational(8, 1); // 1/256 s
-	}
-	else
-	{
-		exif["Exif.Photo.FNumber"] = Exiv2::URational(28, 10);
-		exif["Exif.Photo.ExposureTime"] = Exiv2::URational(1, 250);
-	}
-	exif["Exif.Photo.FocalLength"] = Exiv2::URational(50, 1);
-	exif["Exif.Photo.FocalLengthIn35mmFilm"] = uint16_t{75};
-	exif["Exif.Photo.ISOSpeedRatings"] = uint16_t{400};
-	exif["Exif.Photo.ExposureBiasValue"] = Exiv2::Rational(-1, 3);
-	Exiv2::Blob blob;
-	Exiv2::ExifParser::encode(blob, Exiv2::littleEndian, exif);
-	return blob;
 }
 
 ImageDocument makeUltraHdrRedDoc()
@@ -448,10 +419,8 @@ private slots:
 		// the bottom right: the top-left and bottom-right corners swap, a transverse.
 		QCOMPARE(static_cast<int>(dec->geometry.orientation), static_cast<int>(Orientation::Transverse));
 
-		const auto probe = probeFile(fsPath(path));
-		QVERIFY2(probe.has_value(), probe.has_value() ? "" : probe.error().c_str());
-		QCOMPARE(probe->width, 8);
-		QCOMPARE(probe->height, 16);
+		QCOMPARE(dec->geometry.displayWidth(dec->primary.width, dec->primary.height), 8);
+		QCOMPARE(dec->geometry.displayHeight(dec->primary.width, dec->primary.height), 16);
 	}
 
 	void testJpegColorSpaceRoundTrip_data()
@@ -491,10 +460,6 @@ private slots:
 
 		const auto enc = encodeFile(fsPath(path), src, ExportFormat::Jpeg, cfg);
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
-
-		const auto probe = probeFile(fsPath(path));
-		QVERIFY2(probe.has_value(), probe.has_value() ? "" : probe.error().c_str());
-		QVERIFY(probe->gainMap.has_value());
 
 		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
@@ -541,7 +506,7 @@ private slots:
 		const ExifInfo & exif = metadata.exif();
 		QCOMPARE(exif.make, std::string("Clona"));
 		QCOMPARE(exif.model, std::string("Test Camera"));
-		QCOMPARE(exif.software, std::string("test_codec_roundtrip"));
+		QCOMPARE(exif.software, std::string("Clona Tests"));
 		QCOMPARE(exif.lens, std::string("50mm F1.8"));
 		QCOMPARE(exif.captured, std::string("2026:12:07 10:20:30"));
 		QCOMPARE(exif.exposureTime, std::optional(Rational{1, 250}));
@@ -701,9 +666,6 @@ private slots:
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
 		QVERIFY(std::filesystem::exists(path));
 
-		const auto probe = probeFile(path);
-		QVERIFY2(probe.has_value(), probe.has_value() ? "" : probe.error().c_str());
-		QCOMPARE(probe->width, kW);
 		const auto dec = decodeFile(path);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(dec->primary.width, kW);
@@ -822,10 +784,6 @@ private slots:
 		const auto enc = encodeFile(fsPath(path), src, ExportFormat::Jxl, cfg);
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
 
-		const auto probe = probeFile(fsPath(path));
-		QVERIFY2(probe.has_value(), probe.has_value() ? "" : probe.error().c_str());
-		QVERIFY(probe->gainMap.has_value());
-
 		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QVERIFY(dec->gainMap.has_value());
@@ -868,10 +826,6 @@ private slots:
 		cfg.avifLossless = true;
 		const auto enc = encodeFile(fsPath(path), src, ExportFormat::Avif, cfg);
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
-
-		const auto probe = probeFile(fsPath(path));
-		QVERIFY2(probe.has_value(), probe.has_value() ? "" : probe.error().c_str());
-		QVERIFY(probe->gainMap.has_value());
 
 		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());

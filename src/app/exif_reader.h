@@ -7,7 +7,7 @@
 namespace clona
 {
 
-/// Structured EXIF + file metadata summary extracted asynchronously via exiv2.
+/// File and EXIF details of an image, formatted for the EXIF panel.
 struct ExifSummary
 {
 	QString fileName;
@@ -26,8 +26,8 @@ struct ExifSummary
 	QString software;
 };
 
-/// Thread-safe, exception-safe EXIF + basic image metadata reader (isolates <exiv2/exiv2.hpp>).
-[[nodiscard]] ExifSummary readExifMetadata(const QString & path);
+/// Summarizes the decoded @p doc of the file @p path. Reads the size of the file, so call it off the GUI thread.
+[[nodiscard]] ExifSummary summarizeImage(const QString & path, const core::ImageDocument & doc);
 
 /// Human-readable summary of a gain map (e.g. "Ultra HDR (+2.3 EV Gain Map)").
 [[nodiscard]] QString describeGainMap(const core::GainMapParams & params);

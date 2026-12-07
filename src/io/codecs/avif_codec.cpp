@@ -178,29 +178,6 @@ class AvifCodec final : public FormatCodec
 public:
 	bool supportsEncode() const noexcept override { return true; }
 	bool preservesGainMap() const noexcept override { return true; }
-	ImageProbeInfo probe(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/) const override
-	{
-		std::unique_ptr<avifDecoder, decltype(&avifDecoderDestroy)> dec(avifDecoderCreate(), avifDecoderDestroy);
-		if (!dec)
-			throw std::bad_alloc();
-
-		dec->imageContentToDecode = AVIF_IMAGE_CONTENT_ALL;
-		avifResult res = avifDecoderSetIOMemory(dec.get(), bytes.data(), bytes.size());
-		if (res == AVIF_RESULT_OK)
-			res = avifDecoderParse(dec.get());
-		if (res != AVIF_RESULT_OK)
-			throw decoderError(*dec, res);
-
-		std::vector<std::string> ignored;
-		const ImageGeometry geometry = readTransformations(*dec->image, ignored);
-		const int w = static_cast<int>(dec->image->width);
-		const int h = static_cast<int>(dec->image->height);
-		ImageProbeInfo info{geometry.displayWidth(w, h), geometry.displayHeight(w, h), std::nullopt, "AVIF"};
-		if (dec->image->gainMap)
-			info.gainMap = fromAvifGainMap(*dec->image->gainMap);
-		return info;
-	}
-
 	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
 	                     const std::optional<ImageRegion> & /*region*/, std::stop_token stop) const override
 	{

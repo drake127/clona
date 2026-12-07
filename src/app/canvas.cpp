@@ -883,8 +883,11 @@ void Canvas::onImageDecoded(const QString & path, int maxDim, std::expected<Deco
 		item.color = {};
 		item.iccSignature = 0;
 		item.sourceCS = QStringLiteral("Load error");
+		item.summary = {};
 	}
 
+	if (path == activeFilePath())
+		emit activeFileDecoded();
 	emit statusChanged();
 	scheduleRender();
 }
@@ -1037,6 +1040,16 @@ QString Canvas::activeFilePath() const
 		return m_files[m_index];
 	}
 	return {};
+}
+
+ExifSummary Canvas::activeSummary() const
+{
+	const QString path = activeFilePath();
+	if (const auto it = m_items.find(path); it != m_items.end() && !it->second.summary.fileName.isEmpty())
+		return it->second.summary;
+	ExifSummary summary;
+	summary.fileName = QFileInfo(path).fileName();
+	return summary;
 }
 
 QString Canvas::currentWindowTitle() const

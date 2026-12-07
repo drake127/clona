@@ -43,6 +43,7 @@ QSet<QString> supportedExtensions()
 /// Prepares the decoded @p doc of @p path for the GPU color pipeline and logs what it ignores or guesses.
 DecodedImage prepareForGpu(const QString & path, int maxDimension, ImageDocument doc)
 {
+	ExifSummary summary = summarizeImage(path, doc);
 	// The gain map stays with full-resolution views, where the GPU shader toggles HDR in <1 ms without decoding
 	// again; previews show the SDR rendition.
 	if (maxDimension > 0)
@@ -64,7 +65,7 @@ DecodedImage prepareForGpu(const QString & path, int maxDimension, ImageDocument
 	const uint64_t iccSignature = VulkanRenderer::computeIccSignature(iccBytes(doc.color));
 	QString csName = QString::fromStdString(describeColor(doc.color));
 	return DecodedImage{std::move(doc.primary), std::move(doc.gainMap), std::move(doc.color), iccSignature,
-	                    std::move(csName),      gainMapPrimaries,       doc.geometry};
+	                    std::move(csName),      gainMapPrimaries,       doc.geometry,         std::move(summary)};
 }
 
 } // namespace

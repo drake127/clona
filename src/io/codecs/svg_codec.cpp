@@ -24,15 +24,6 @@ QString toQString(const std::filesystem::path & path)
 class SvgCodec final : public FormatCodec
 {
 public:
-	ImageProbeInfo probe(std::span<const uint8_t> /*bytes*/, const std::filesystem::path & path) const override
-	{
-		QSvgRenderer svg(toQString(path));
-		if (!svg.isValid())
-			throw SvgError("Qt SVG cannot load the image.");
-		const QSize sz = svg.defaultSize();
-		return ImageProbeInfo{sz.width(), sz.height(), std::nullopt, "SVG"};
-	}
-
 	ImageDocument decode(std::span<const uint8_t> /*bytes*/, const std::filesystem::path & path,
 	                     const std::optional<ImageRegion> & region, std::stop_token /*stop*/) const override
 	{

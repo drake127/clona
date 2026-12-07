@@ -383,62 +383,6 @@ class JxlCodec final : public FormatCodec
 public:
 	bool supportsEncode() const noexcept override { return true; }
 	bool preservesGainMap() const noexcept override { return true; }
-	ImageProbeInfo probe(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/) const override
-	{
-		auto dec = JxlDecoderMake(nullptr);
-		if (!dec)
-			throw std::bad_alloc();
-		JxlDecoderSetDecompressBoxes(dec.get(), JXL_TRUE);
-		if (JxlDecoderSubscribeEvents(dec.get(), JXL_DEC_BASIC_INFO | JXL_DEC_BOX) != JXL_DEC_SUCCESS)
-		{
-			throw JxlError("JxlDecoderSubscribeEvents failed.");
-		}
-		JxlDecoderSetInput(dec.get(), bytes.data(), bytes.size());
-		JxlDecoderCloseInput(dec.get());
-
-		ImageProbeInfo out;
-		out.formatName = "JPEG XL";
-		JhgmBoxReader jhgm;
-
-		for (;;)
-		{
-			const JxlDecoderStatus st = JxlDecoderProcessInput(dec.get());
-			if (st == JXL_DEC_BASIC_INFO)
-			{
-				JxlBasicInfo info{};
-				if (JxlDecoderGetBasicInfo(dec.get(), &info) == JXL_DEC_SUCCESS)
-				{
-					out.width = static_cast<int>(info.xsize);
-					out.height = static_cast<int>(info.ysize);
-				}
-			}
-			else if (st == JXL_DEC_BOX)
-			{
-				jhgm.onBoxStart(dec.get());
-			}
-			else if (st == JXL_DEC_BOX_NEED_MORE_OUTPUT)
-			{
-				jhgm.onNeedMoreOutput(dec.get());
-			}
-			else if (st == JXL_DEC_SUCCESS || st == JXL_DEC_ERROR || st == JXL_DEC_NEED_MORE_INPUT)
-			{
-				jhgm.flush(dec.get());
-				break;
-			}
-		}
-
-		if (out.width <= 0 || out.height <= 0)
-		{
-			throw JxlError("Invalid or truncated JPEG XL header.");
-		}
-		if (!jhgm.data.empty())
-		{
-			if (auto parsed = parseJhgmBox(jhgm.data))
-				out.gainMap = parseIso214961(parsed->isoMetadata);
-		}
-		return out;
-	}
-
 	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
 	                     const std::optional<ImageRegion> & region, std::stop_token stop) const override
 	{
