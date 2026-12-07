@@ -404,6 +404,14 @@ bool Canvas::ensureRendererReady()
 	return true;
 }
 
+void Canvas::applyDecoded(const QString & path, PhotoItem & item, const DecodedImage & decoded)
+{
+	item.applyDecoded(decoded);
+	// Without the device yet, renderFrame() starts the upload once it is there.
+	if (m_device)
+		startUpload(path, item);
+}
+
 void Canvas::startUpload(const QString & path, PhotoItem & item)
 {
 	item.preparingDocument = std::move(item.pendingDocument);
@@ -877,7 +885,7 @@ void Canvas::syncVisibleItems()
 
 		if (auto cached = m_cache.get(path, targetDim))
 		{
-			item.applyDecoded(*cached);
+			applyDecoded(path, item, *cached);
 			continue;
 		}
 
@@ -908,7 +916,7 @@ void Canvas::onImageDecoded(const QString & path, int maxDim, const DecodeResult
 	PhotoItem & item = it->second;
 	if (result)
 	{
-		item.applyDecoded(*result);
+		applyDecoded(path, item, *result);
 	}
 	else
 	{

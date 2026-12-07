@@ -113,6 +113,7 @@ private:
 
 	bool ensureRendererReady();
 	void releaseRenderer();
+	void applyDecoded(const QString & path, PhotoItem & item, const DecodedImage & decoded);
 	void startUpload(const QString & path, PhotoItem & item);
 	void onImagePrepared(const QString & path, const std::shared_ptr<const core::image_document> & document,
 	                     const core::result<std::shared_ptr<const render::render_image>> & prepared);
