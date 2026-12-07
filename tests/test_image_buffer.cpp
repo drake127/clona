@@ -304,10 +304,6 @@ private slots:
 		QCOMPARE(back8.format, PixelFormat::Rgba8);
 		QCOMPARE(back8.constScanLine(0)[0], uint8_t{255});
 		QCOMPARE(back8.constScanLine(0)[2], uint8_t{128});
-
-		const ImageBuffer gray = src.convertToGray8();
-		QCOMPARE(gray.format, PixelFormat::Gray8);
-		QCOMPARE(gray.constScanLine(0)[1], uint8_t{100});
 	}
 
 	void testDownscaleToFit()
@@ -357,7 +353,7 @@ private slots:
 
 		ImageDocument doc;
 		doc.primary.allocate(2, 2, PixelFormat::Rgba8, false);
-		doc.gainMap = GainMapData{params, {}, {}};
+		doc.gainMap = GainMapData{params, {}};
 		QVERIFY(doc.gainMap.has_value());
 		QCOMPARE(doc.gainMap->params.hdrCapacityMax, 2.34f);
 	}

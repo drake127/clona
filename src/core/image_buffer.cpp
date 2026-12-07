@@ -224,30 +224,6 @@ ImageBuffer ImageBuffer::convertToRgba16F() const
 	return dst;
 }
 
-ImageBuffer ImageBuffer::convertToGray8() const
-{
-	if (isEmpty() || format == PixelFormat::Gray8)
-		return *this;
-	ImageBuffer dst;
-	dst.allocate(width, height, PixelFormat::Gray8, false);
-	const int srcBpp = bpp();
-	for (int y = 0; y < height; ++y)
-	{
-		const uint8_t * srcRow = constScanLine(y);
-		uint8_t * dstRow = dst.scanLine(y);
-		for (int x = 0; x < width; ++x)
-		{
-			const uint8_t * s = srcRow + x * srcBpp;
-			const float r = std::clamp(sampleChannelF32(s, format, 0), 0.0f, 1.0f);
-			const float g = std::clamp(sampleChannelF32(s, format, 1), 0.0f, 1.0f);
-			const float b = std::clamp(sampleChannelF32(s, format, 2), 0.0f, 1.0f);
-			const float luma = 0.2126f * r + 0.7152f * g + 0.0722f * b;
-			dstRow[x] = static_cast<uint8_t>(std::lround(luma * 255.0f));
-		}
-	}
-	return dst;
-}
-
 // -----------------------------------------------------------------------------
 // lcms2 Color Management & Exact ICC -> Linear HDR Reconstruction
 // -----------------------------------------------------------------------------

@@ -46,7 +46,6 @@ struct TileDraw
 	int clockwiseTurns = 0;
 	float dstX0 = 0.0f, dstY0 = 0.0f, dstX1 = 0.0f, dstY1 = 0.0f; ///< Clipped rect in top-left physical pixels.
 	bool nearestUpscale = false;
-	bool isActiveTile = false;
 };
 
 /// Physical highlight rectangle drawn behind the active tile in multi-image layouts.
@@ -92,9 +91,6 @@ public:
 
 	/// Computes a fast 64-bit signature for an ICC profile (used by libplacebo to cache GPU 3D LUTs).
 	[[nodiscard]] static uint64_t computeIccSignature(std::span<const uint8_t> icc) noexcept;
-
-	/// Returns the compiled libplacebo version string (e.g. "v7.387.0").
-	[[nodiscard]] static const char * libplaceboVersion() noexcept;
 
 	/// Uploads a native ImageBuffer directly into a Vulkan texture (reusing @p inOut if compatible).
 	bool uploadTexture(const core::ImageBuffer & img, GpuTexture & inOut);

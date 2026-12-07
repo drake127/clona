@@ -38,7 +38,7 @@ private slots:
 		doc.metadata = ImageMetadata(test_helpers::buildExif(false), {}, {});
 		GainMapParams params;
 		params.hdrCapacityMax = 2.3f;
-		doc.gainMap = GainMapData{params, {}, {}};
+		doc.gainMap = GainMapData{params, {}};
 
 		const ExifSummary s = summarizeImage(file.fileName(), doc);
 		QCOMPARE(s.fileName, QFileInfo(file.fileName()).fileName());

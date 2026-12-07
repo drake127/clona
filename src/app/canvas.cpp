@@ -477,8 +477,8 @@ void Canvas::renderFrame()
 		}
 		const float scale = item.effectiveScale(cell.rect, oneToOne, zoom);
 		const bool applyGm = (m_ultraHdrEnabled && item.maxDimBucket == 0);
-		if (auto td = item.buildTileDraw(cell.rect, reqW, reqH, oneToOne, zoom, pan, useNearestUpscale(scale),
-		                                 cell.isActive && m_layout.cells.size() > 1, pad, applyGm))
+		if (auto td =
+		        item.buildTileDraw(cell.rect, reqW, reqH, oneToOne, zoom, pan, useNearestUpscale(scale), pad, applyGm))
 		{
 			draws.push_back(*td);
 		}

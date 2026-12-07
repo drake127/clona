@@ -224,7 +224,7 @@ public:
 			GainMapParams params = fromAvifGainMap(*dec->image->gainMap);
 			ImageBuffer gmImg = avifImageToBuffer(dec->image->gainMap->image, !params.isMultichannel);
 			if (!gmImg.isEmpty())
-				doc.gainMap = GainMapData{params, std::move(gmImg), {}};
+				doc.gainMap = GainMapData{params, std::move(gmImg)};
 		}
 		return doc;
 	}

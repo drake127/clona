@@ -809,11 +809,6 @@ uint64_t VulkanRenderer::computeIccSignature(std::span<const uint8_t> icc) noexc
 	return prof.signature;
 }
 
-const char * VulkanRenderer::libplaceboVersion() noexcept
-{
-	return PL_VERSION;
-}
-
 bool VulkanRenderer::init(wl_display * wlDisplay, wl_surface * wlSurface, const std::string & cacheFilePath)
 {
 	if (m_impl->renderer)

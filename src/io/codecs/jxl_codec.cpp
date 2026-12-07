@@ -314,7 +314,7 @@ ImageDocument decodeJxlBytes(std::span<const uint8_t> bytes, bool reduced, bool 
 					}
 					else
 					{
-						doc.gainMap = GainMapData{*params, std::move(gmDoc.primary), {}};
+						doc.gainMap = GainMapData{*params, std::move(gmDoc.primary)};
 					}
 				}
 				catch (const JxlError & e)

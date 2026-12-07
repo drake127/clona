@@ -17,9 +17,6 @@ namespace clona::io
 /// Fails if a parameter cannot be stored as a fraction (NaN, infinite, out of range or negative where unsigned).
 [[nodiscard]] std::expected<std::vector<uint8_t>, std::string> serializeIso214961(const core::GainMapParams & params);
 
-/// Serializes the minimal 4-byte ISO/IEC 21496-1 version header required in the primary JPEG's APP2 segment.
-[[nodiscard]] std::vector<uint8_t> serializeIso214961VersionOnly();
-
 /// Parses an ISO/IEC 21496-1 binary metadata blob into GainMapParams.
 [[nodiscard]] std::optional<core::GainMapParams> parseIso214961(std::span<const uint8_t> data);
 

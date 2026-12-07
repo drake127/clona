@@ -361,7 +361,7 @@ public:
 				{
 					ImageDocument gmDoc =
 					    decodeJpegRawBytes(extracted->jpegSpan, fit, !extracted->params.isMultichannel, stop);
-					doc.gainMap = GainMapData{extracted->params, std::move(gmDoc.primary), {}};
+					doc.gainMap = GainMapData{extracted->params, std::move(gmDoc.primary)};
 				}
 				catch (const JpegError & e)
 				{

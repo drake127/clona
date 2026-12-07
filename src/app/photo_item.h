@@ -93,8 +93,7 @@ struct PhotoItem
 	/// clamped to the physical framebuffer bounds [0, fbWidth] x [0, fbHeight].
 	[[nodiscard]] std::optional<render::TileDraw> buildTileDraw(const CellRect & rect, int fbWidth, int fbHeight,
 	                                                            bool oneToOne, float zoom, QVector2D pan,
-	                                                            bool nearestUpscale, bool isActiveTile,
-	                                                            float paddingPx = 0.0f,
+	                                                            bool nearestUpscale, float paddingPx = 0.0f,
 	                                                            bool applyGainMap = false) const noexcept
 	{
 		if (!gpuTex || imgWidth <= 0 || imgHeight <= 0)
@@ -153,7 +152,6 @@ struct PhotoItem
 		    .dstX1 = clipX1,
 		    .dstY1 = clipY1,
 		    .nearestUpscale = nearestUpscale,
-		    .isActiveTile = isActiveTile,
 		};
 	}
 };

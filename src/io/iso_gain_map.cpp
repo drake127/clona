@@ -269,6 +269,10 @@ std::expected<std::vector<uint8_t>, std::string> serializeIso214961(const GainMa
 	return out;
 }
 
+namespace
+{
+
+/// The minimal 4-byte ISO/IEC 21496-1 version header required in the primary JPEG's APP2 segment.
 std::vector<uint8_t> serializeIso214961VersionOnly()
 {
 	std::vector<uint8_t> out;
@@ -277,6 +281,8 @@ std::vector<uint8_t> serializeIso214961VersionOnly()
 	pushU16BE(out, 0); // writer_version
 	return out;
 }
+
+} // namespace
 
 std::optional<GainMapParams> parseIso214961(std::span<const uint8_t> data)
 {

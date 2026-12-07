@@ -507,9 +507,8 @@ private slots:
 				             Continue);
 			}
 			QVERIFY2(std::abs(alphaPx[0] - expR) < 0.02f,
-			         qPrintable(QStringLiteral("WebP semi-transparent blend mismatch (%1): actual R=%2 expected R=%3 "
-			                                   "(opaque R=%4)")
-			                        .arg(VulkanRenderer::libplaceboVersion())
+			         qPrintable(QStringLiteral("WebP semi-transparent blend mismatch: actual R=%1 expected R=%2 "
+			                                   "(opaque R=%3)")
 			                        .arg(alphaPx[0], 0, 'f', 4)
 			                        .arg(expR, 0, 'f', 4)
 			                        .arg(px[0], 0, 'f', 4)));

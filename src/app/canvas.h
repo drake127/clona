@@ -19,6 +19,14 @@
 namespace clona
 {
 
+/// Selectable upscaling mode (supports raw pixel inspection via nearest-neighbor).
+enum class Upscaler
+{
+	AutoNearest,     ///< EWA LanczosSharp below 400%, automatically switches to Nearest at >= 400%.
+	EwaLanczosSharp, ///< Always smooth EWA LanczosSharp.
+	Nearest,         ///< Always pixelized nearest-neighbor (1 texel = sharp crisp block).
+};
+
 /// Qt QWindow uniting ViewLayout (geometry), PhotoItem pool (entities), ImageCache (async I/O),
 /// and VulkanRenderer (GPU presentation) into a Gwenview-style wide-gamut photo browser & viewer.
 class Canvas : public QWindow
@@ -49,9 +57,9 @@ public:
 	void setBrowseTileSize(int logicalPx);
 	[[nodiscard]] int browseTileSize() const noexcept { return m_browseTileSize; }
 	void setScrollY(int physicalPx);
-	void setUpscaler(render::Upscaler mode);
+	void setUpscaler(Upscaler mode);
 	void togglePixelized();
-	[[nodiscard]] render::Upscaler upscaler() const noexcept { return m_upscaler; }
+	[[nodiscard]] Upscaler upscaler() const noexcept { return m_upscaler; }
 	void setDownscaler(render::Downscaler filter);
 	[[nodiscard]] render::Downscaler downscaler() const noexcept { return m_downscaler; }
 	void setGamutOverlay(bool enabled);
@@ -81,7 +89,7 @@ signals:
 	void viewModeChanged(ViewMode mode);
 	void browseTileSizeChanged(int logicalPx);
 	void scrollStateChanged(int value, int maximum, int pageStep);
-	void upscalerChanged(render::Upscaler mode);
+	void upscalerChanged(Upscaler mode);
 	void gamutOverlayChanged(bool enabled);
 	void ultraHdrChanged(bool enabled);
 	void fullscreenToggleRequested();
@@ -136,7 +144,7 @@ private:
 	int m_index = 0;
 	ViewMode m_viewMode = ViewMode::Single;
 	int m_browseTileSize = kDefaultTileSize;
-	render::Upscaler m_upscaler = render::Upscaler::AutoNearest;
+	Upscaler m_upscaler = Upscaler::AutoNearest;
 	render::Downscaler m_downscaler = render::Downscaler::Hermite;
 	bool m_gamutOverlay = false;
 	bool m_ultraHdrEnabled = true;

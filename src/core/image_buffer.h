@@ -162,7 +162,6 @@ struct ImageBuffer
 	[[nodiscard]] ImageBuffer convertToRgba8() const;
 	[[nodiscard]] ImageBuffer convertToRgba16() const;
 	[[nodiscard]] ImageBuffer convertToRgba16F() const;
-	[[nodiscard]] ImageBuffer convertToGray8() const;
 };
 
 /// Colorimetric metadata associated with an ImageBuffer.
@@ -228,8 +227,7 @@ struct GainMapParams
 struct GainMapData
 {
 	GainMapParams params;
-	ImageBuffer image;                  ///< Gray8 (1-ch) or Rgba8 (3-ch) gain map aligned to primary image.
-	std::vector<uint8_t> altIccProfile; ///< Optional alternate rendition ICC profile.
+	ImageBuffer image; ///< Gray8 (1-ch) or Rgba8 (3-ch) gain map aligned to primary image.
 };
 
 /// Complete decoded image document: the stored primary raster, how to present it, color info, and an
