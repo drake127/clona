@@ -108,7 +108,7 @@ MainWindow::MainWindow(const QStringList & initialArgs, QWidget * parent) : QMai
 		        m_scrollBar->setVisible(m_canvas->viewMode() == ViewMode::Browse && max > 0);
 	        });
 	connect(m_canvas, &Canvas::upscalerChanged, this,
-	        [this](Upscaler m) { syncActionGroup(m_upscalerGroup, static_cast<int>(m)); });
+	        [this](render::upscaler m) { syncActionGroup(m_upscalerGroup, static_cast<int>(m)); });
 	connect(m_canvas, &Canvas::gamutOverlayChanged, this,
 	        [this](bool enabled)
 	        {
@@ -279,7 +279,7 @@ void MainWindow::setupMenus()
 	QMenu * upMenu = viewMenu->addMenu(tr("&Upscaler (libplacebo)"));
 	m_upscalerGroup = new QActionGroup(this);
 	m_upscalerGroup->setExclusive(true);
-	auto addUpscaler = [&](const QString & label, Upscaler mode, bool checked = false)
+	auto addUpscaler = [&](const QString & label, render::upscaler mode, bool checked = false)
 	{
 		QAction * act = upMenu->addAction(label);
 		act->setCheckable(true);
@@ -288,9 +288,9 @@ void MainWindow::setupMenus()
 		m_upscalerGroup->addAction(act);
 		connect(act, &QAction::triggered, this, [this, mode] { m_canvas->setUpscaler(mode); });
 	};
-	addUpscaler(tr("&Auto (Nearest ≥ 400%)"), Upscaler::AutoNearest, true);
-	addUpscaler(tr("&EWA LanczosSharp (smooth)"), Upscaler::EwaLanczosSharp);
-	addUpscaler(tr("&Nearest (pixelized)"), Upscaler::Nearest);
+	addUpscaler(tr("&Auto (Nearest ≥ 400%)"), render::upscaler::auto_nearest, true);
+	addUpscaler(tr("&EWA LanczosSharp (smooth)"), render::upscaler::ewa_lanczos_sharp);
+	addUpscaler(tr("&Nearest (pixelized)"), render::upscaler::nearest);
 
 	connect(addAppAction(viewMenu, tr("Toggle &Pixelized (Nearest)"), QKeySequence(Qt::Key_N)), &QAction::triggered,
 	        m_canvas, &Canvas::togglePixelized);
@@ -393,10 +393,10 @@ void MainWindow::loadSettings()
 	m_canvas->setBrowseTileSize(tileSz);
 	m_tileSizeSlider->setValue(m_canvas->browseTileSize());
 
-	const int up = s.value(QStringLiteral("view/upscaler"), static_cast<int>(Upscaler::AutoNearest)).toInt();
-	if (up >= static_cast<int>(Upscaler::AutoNearest) && up <= static_cast<int>(Upscaler::Nearest))
+	const int up = s.value(QStringLiteral("view/upscaler"), static_cast<int>(render::upscaler::auto_nearest)).toInt();
+	if (up >= static_cast<int>(render::upscaler::auto_nearest) && up <= static_cast<int>(render::upscaler::nearest))
 	{
-		m_canvas->setUpscaler(static_cast<Upscaler>(up));
+		m_canvas->setUpscaler(static_cast<render::upscaler>(up));
 		syncActionGroup(m_upscalerGroup, up);
 	}
 

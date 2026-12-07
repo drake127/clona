@@ -3,30 +3,16 @@
 #include "device.h"
 #include "display.h"
 #include "image_buffer.h"
-#include "render_image.h"
 #include "surface.h"
+#include "tile.h"
 #include "types.h"
 
-#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
 
 namespace clona::render
 {
-
-/// Describes one image tile to draw into a frame.
-struct tile_draw
-{
-	const render_image * image = nullptr;
-	bool apply_gain_map = false; ///< Weights the gain map of @c image, if it has one, by the display's headroom.
-	/// Subpixel crop in stored image pixels (x0 > x1 mirrors), rotated by @c clockwise_turns onto the dst rect.
-	/// All zero means the whole texture.
-	float src_x0 = 0.0f, src_y0 = 0.0f, src_x1 = 0.0f, src_y1 = 0.0f;
-	int clockwise_turns = 0;
-	float dst_x0 = 0.0f, dst_y0 = 0.0f, dst_x1 = 0.0f, dst_y1 = 0.0f; ///< Clipped rect in top-left physical pixels.
-	bool nearest_upscale = false;
-};
 
 /// Physical highlight rectangle drawn behind the active tile in multi-image layouts.
 struct highlight_rect
@@ -80,13 +66,13 @@ public:
 	presenter(const presenter &) = delete;
 	presenter & operator=(const presenter &) = delete;
 
-	/// Presents one frame of @p tiles (rects in top-left pixels) at the size of the surface, adapted and encoded for
+	/// Presents one frame of @p tiles at the size of the surface, adapted and encoded for
 	/// its display. Describes the output to the surface whenever it changes, before presenting the first frame
 	/// encoded for it. Returns false when the frame could not be presented.
-	bool render(std::span<const tile_draw> tiles, const frame_options & options, frame_metrics & out_metrics);
+	bool render(std::span<const tile> tiles, const frame_options & options, frame_metrics & out_metrics);
 
 	/// Renders the frame render() would present, at the size of the surface, into @p out up to @p stage instead.
-	bool capture(std::span<const tile_draw> tiles, capture_stage stage, core::image_buffer & out,
+	bool capture(std::span<const tile> tiles, capture_stage stage, core::image_buffer & out,
 	             const frame_options & options = {});
 
 private:

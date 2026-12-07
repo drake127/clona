@@ -133,6 +133,8 @@ add_library(clona_render STATIC
     src/render/render_image_impl.h
     src/render/display.h
     src/render/surface.h
+    src/render/tile.cpp
+    src/render/tile.h
     src/render/types.h
 )
 target_include_directories(clona_render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/render")

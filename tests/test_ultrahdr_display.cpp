@@ -626,7 +626,7 @@ private slots:
 
 		// 2. Upload both primary and gain map to Vulkan and render via the 3-pass GPU Gain Map shader.
 		const auto image = prepare_now(*gpu_, doc);
-		const tile_draw tile = tile_of(*image);
+		const render::tile tile = tile_of(image);
 
 		// 3a. HDR display (headroom = 4.0x = +2.0 EV): full HDR dynamic range passthrough!
 		image_buffer hdr_out;
@@ -678,8 +678,8 @@ private slots:
 		// 3b. SDR display (headroom = 1.0x): ISO 21496-1 weight 0 shows the SDR base rendition itself.
 		image_buffer sdr_out;
 		QVERIFY2(render_tile(*gpu_, tile, sdr_out, display_with_headroom(1.0f)), "GPU Gain Map SDR render failed");
-		tile_draw base_tile = tile;
-		base_tile.apply_gain_map = false;
+		render::tile base_tile = tile;
+		base_tile.view.gain_map = false;
 		image_buffer base_out;
 		QVERIFY(render_tile(*gpu_, base_tile, base_out, display_with_headroom(1.0f)));
 		for (int p = 0; p < num_patches; ++p)
@@ -787,7 +787,7 @@ private slots:
 
 		const color_info p3 = parametric_color{color_primaries::display_p3, transfer_function::srgb, {}};
 		const auto image = prepare_now(*gpu_, document_of(base, p3, gain_map_data{gp, gain_map}));
-		const tile_draw tile = tile_of(*image);
+		const render::tile tile = tile_of(image);
 
 		image_buffer scene;
 		QVERIFY(render_tile(*gpu_, tile, scene));

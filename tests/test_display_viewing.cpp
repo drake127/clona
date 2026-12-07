@@ -146,8 +146,8 @@ private:
 		    document_of(base, {}, gain ? std::optional(gain_map_data{*gain_params, *gain}) : std::nullopt);
 		doc.geometry = geometry;
 		const auto image = prepare_now(*gpu_, std::move(doc));
-		tile_draw tile = tile_of(*image);
-		tile.nearest_upscale = true;
+		render::tile tile = tile_of(image);
+		tile.view.upscaler = upscaler::nearest;
 		return render_tile(*gpu_, tile, out, display_with_headroom(4.0f));
 	}
 
@@ -185,6 +185,43 @@ private slots:
 		const std::vector<output_description> expected{output_description{},
 		                                               output_description_for(display_with_headroom(4.0f))};
 		QVERIFY(surface.descriptions() == expected);
+	}
+
+	/// Where a tile shows its image, and how zooming and panning move it.
+	void test_tile_view_places_the_image()
+	{
+		// A 16x8 preview of a 64x32 file.
+		image_document doc = document_of(make_quadrant_rgba8(16, 8));
+		doc.source_size = {64, 32};
+		render::tile tile = tile_of(prepare_now(*gpu_, std::move(doc)));
+		tile.rect = {0.0f, 0.0f, 128.0f, 128.0f};
+
+		const auto compare_rect = [](const rect_f & a, const rect_f & b)
+		{
+			return std::abs(a.x0 - b.x0) < 1e-3f && std::abs(a.y0 - b.y0) < 1e-3f && std::abs(a.x1 - b.x1) < 1e-3f &&
+			       std::abs(a.y1 - b.y1) < 1e-3f;
+		};
+		QVERIFY(compare_rect(image_rect(tile), {0.0f, 32.0f, 128.0f, 96.0f}));
+		QCOMPARE(scale_of(tile), 2.0f);
+		QVERIFY(upscales_nearest(tile)); // 8x the stored pixels
+
+		tile.view.mode = scale_mode::one_to_one;
+		QVERIFY(compare_rect(image_rect(tile), {32.0f, 48.0f, 96.0f, 80.0f}));
+		QCOMPARE(scale_of(tile), 1.0f);
+
+		// The point of the image under the anchor stays there.
+		const render::point_f anchor{40.0f, 60.0f};
+		const rect_f before = image_rect(tile);
+		tile.view = zoomed_at(tile, 3.0f, anchor);
+		const rect_f after = image_rect(tile);
+		QCOMPARE(scale_of(tile), 3.0f);
+		QVERIFY(std::abs((anchor.x - before.x0) / (before.x1 - before.x0) -
+		                 (anchor.x - after.x0) / (after.x1 - after.x0)) < 1e-5f);
+		QVERIFY(std::abs((anchor.y - before.y0) / (before.y1 - before.y0) -
+		                 (anchor.y - after.y0) / (after.y1 - after.y0)) < 1e-5f);
+
+		tile.view = panned_by(tile, {10.0f, -4.0f});
+		QVERIFY(compare_rect(image_rect(tile), {after.x0 + 10.0f, after.y0 - 4.0f, after.x1 + 10.0f, after.y1 - 4.0f}));
 	}
 
 	void test_exif_orientations_data()
@@ -343,7 +380,7 @@ private slots:
 		const auto image = prepare_now(*gpu_, document_of(src, linear_srgb));
 
 		image_buffer out;
-		QVERIFY(render_tile(*gpu_, tile_of(*image), out, display_with_headroom(4.0f), false, true));
+		QVERIFY(render_tile(*gpu_, tile_of(image), out, display_with_headroom(4.0f), false, true));
 
 		// Patch 0 (in-gamut sRGB): neutral dimmed gray (R == G == B < 0.3)
 		const auto p0 = read_fp16_pixel(out, 0 * patch_px + patch_px / 2, patch_px / 2);
@@ -482,7 +519,7 @@ private slots:
 		const auto image = prepare_now(*gpu_, *doc_res);
 
 		image_buffer scrgb;
-		QVERIFY(render_tile(*gpu_, tile_of(*image), scrgb));
+		QVERIFY(render_tile(*gpu_, tile_of(image), scrgb));
 
 		const auto px = read_fp16_pixel(scrgb, test_width / 4, test_height / 2);
 		if (display_p3)

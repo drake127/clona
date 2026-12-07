@@ -241,7 +241,7 @@ private slots:
 		}
 
 		const auto image = prepare_now(*gpu_, document_of(img));
-		const tile_draw tile = tile_of(*image);
+		const render::tile tile = tile_of(image);
 
 		image_buffer down;
 		QVERIFY(
@@ -275,7 +275,7 @@ private slots:
 			}
 		}
 		const auto image = prepare_now(*gpu_, document_of(img));
-		const tile_draw tile = tile_of(*image);
+		const render::tile tile = tile_of(image);
 
 		image_buffer scene;
 		QVERIFY(render_tile(*gpu_, tile, scene));
@@ -312,13 +312,11 @@ private slots:
 		    color_primaries::bt709, transfer_function::linear, {.mastering_max_nits = 4.0f * sdr_white_nits}};
 		const auto sdr_image = prepare_now(*gpu_, document_of(sdr_img));
 		const auto hdr_image = prepare_now(*gpu_, document_of(hdr_img, linear_hdr));
-		std::array<tile_draw, 2> tiles{tile_of(*sdr_image), tile_of(*hdr_image)};
+		std::array<render::tile, 2> tiles{tile_of(sdr_image), tile_of(hdr_image)};
 		for (int i = 0; i < 2; ++i)
 		{
-			tiles[i].src_x1 = tiles[i].src_y1 = static_cast<float>(patch_px);
-			tiles[i].dst_x0 = static_cast<float>(i * patch_px);
-			tiles[i].dst_x1 = static_cast<float>((i + 1) * patch_px);
-			tiles[i].dst_y1 = static_cast<float>(patch_px);
+			tiles[i].rect = {static_cast<float>(i * patch_px), 0.0f, static_cast<float>((i + 1) * patch_px),
+			                 static_cast<float>(patch_px)};
 		}
 
 		image_buffer scene;
@@ -379,7 +377,7 @@ private slots:
 		QCOMPARE(doc_res->primary.format(), pixel_format::rgba16);
 
 		const auto image = prepare_now(*gpu_, *doc_res);
-		const tile_draw tile = tile_of(*image);
+		const render::tile tile = tile_of(image);
 
 		image_buffer out;
 		QVERIFY(render_tile(*gpu_, tile, out));
@@ -574,7 +572,7 @@ private slots:
 		const color_info linear_p3_hdr = parametric_color{
 		    color_primaries::display_p3, transfer_function::linear, {.mastering_max_nits = 4.0f * sdr_white_nits}};
 		const auto image = prepare_now(*gpu_, document_of(doc_res->primary, linear_p3_hdr));
-		const tile_draw tile = tile_of(*image);
+		const render::tile tile = tile_of(image);
 
 		// HDR display (4.0x headroom): exact passthrough of >1.0 peaks and unbounded P3 red.
 		image_buffer hdr_out;
@@ -631,7 +629,7 @@ private slots:
 		QCOMPARE(static_cast<int>(parametric->primaries), expected_prim);
 
 		const auto image = prepare_now(*gpu_, *doc_res);
-		const tile_draw tile = tile_of(*image);
+		const render::tile tile = tile_of(image);
 
 		image_buffer out;
 		QVERIFY(render_tile(*gpu_, tile, out));
@@ -674,7 +672,7 @@ private slots:
 
 		// The display shows the whole range of the image, so nothing is tone-mapped and SDR white stays 1.0.
 		const auto image = prepare_now(*gpu_, *doc_res);
-		const tile_draw tile = tile_of(*image);
+		const render::tile tile = tile_of(image);
 		image_buffer out;
 		QVERIFY(render_tile(*gpu_, tile, out, display_with_headroom(static_cast<float>(max_cll) / sdr_white_nits)));
 		const auto px = read_fp16_pixel(out, patch_px / 2, patch_px / 2);
@@ -717,7 +715,7 @@ private slots:
 		const color_info pq1000 =
 		    parametric_color{color_primaries::bt2020, transfer_function::pq, {.mastering_max_nits = 1000.0f}};
 		const auto image = prepare_now(*gpu_, document_of(img, pq1000));
-		const tile_draw tile = tile_of(*image);
+		const render::tile tile = tile_of(image);
 
 		image_buffer scene;
 		QVERIFY(render_tile(*gpu_, tile, scene));
@@ -801,7 +799,7 @@ private slots:
 			}
 		}
 		const auto image = prepare_now(*gpu_, document_of(img));
-		const tile_draw tile = tile_of(*image);
+		const render::tile tile = tile_of(image);
 
 		image_buffer out;
 		QVERIFY(render_tile(*gpu_, tile, out, display_with_headroom(headroom), true));

@@ -552,7 +552,7 @@ private slots:
 		const auto image = prepare_now(*gpu_, doc);
 
 		image_buffer scrgb_fp16;
-		QVERIFY2(render_tile(*gpu_, tile_of(*image), scrgb_fp16), "presenter::capture failed");
+		QVERIFY2(render_tile(*gpu_, tile_of(image), scrgb_fp16), "presenter::capture failed");
 		QCOMPARE(scrgb_fp16.format(), pixel_format::rgba16f);
 		QCOMPARE(scrgb_fp16.width(), doc.primary.width());
 		QCOMPARE(scrgb_fp16.height(), doc.primary.height());

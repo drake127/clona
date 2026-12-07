@@ -32,7 +32,6 @@ namespace
 constexpr float kMinZoom = 0.1f;
 constexpr float kMaxZoom = 32.0f;
 constexpr float kWheelZoomStep = 1.15f;
-constexpr float kAutoNearestThreshold = 4.0f;
 constexpr int kCellGapPx = 4;
 constexpr float kBrowseCellPaddingPx = 6.0f;
 constexpr float kScrollAnimDurationMs = 240.0f; // Smooth ease-out slide when navigating with keys/wheel.
@@ -199,19 +198,20 @@ void Canvas::emitScrollState()
 	emit scrollStateChanged(qRound(m_scrollY), qRound(m_layout.maxScrollY), std::max(reqH, 1));
 }
 
-void Canvas::setUpscaler(Upscaler mode)
+void Canvas::setUpscaler(render::upscaler mode)
 {
-	if (m_upscaler == mode)
+	if (m_view.upscaler == mode)
 		return;
-	m_upscaler = mode;
-	emit upscalerChanged(m_upscaler);
+	m_view.upscaler = mode;
+	emit upscalerChanged(m_view.upscaler);
 	emit statusChanged();
 	scheduleRender();
 }
 
 void Canvas::togglePixelized()
 {
-	setUpscaler(m_upscaler == Upscaler::Nearest ? Upscaler::AutoNearest : Upscaler::Nearest);
+	setUpscaler(m_view.upscaler == render::upscaler::nearest ? render::upscaler::auto_nearest
+	                                                         : render::upscaler::nearest);
 }
 
 void Canvas::setDownscaler(render::downscaler filter)
@@ -223,16 +223,16 @@ void Canvas::setDownscaler(render::downscaler filter)
 	scheduleRender();
 }
 
-void Canvas::resetView(ZoomMode mode)
+void Canvas::resetView(scale_mode mode)
 {
-	m_zoomMode = mode;
-	m_zoom = 1.0f;
-	m_pan = {};
+	m_view.mode = mode;
+	m_view.zoom = 1.0f;
+	m_view.center = {0.5f, 0.5f};
 }
 
 void Canvas::resetFit()
 {
-	resetView(ZoomMode::Fit);
+	resetView(scale_mode::fit);
 	emit statusChanged();
 	scheduleRender();
 }
@@ -243,7 +243,7 @@ void Canvas::setOneToOne()
 	{
 		setViewMode(ViewMode::Single);
 	}
-	resetView(ZoomMode::OneToOne);
+	resetView(scale_mode::one_to_one);
 	emit statusChanged();
 	scheduleRender();
 }
@@ -258,20 +258,28 @@ void Canvas::zoomBy(float factor)
 	applyZoom(factor, QPointF(width() * 0.5, height() * 0.5));
 }
 
-bool Canvas::useNearestUpscale(float scale) const noexcept
+const PhotoItem * Canvas::itemAt(const LayoutCell & cell) const
 {
-	if (m_viewMode == ViewMode::Browse)
-		return false;
-	switch (m_upscaler)
-	{
-	case Upscaler::Nearest:
-		return true;
-	case Upscaler::EwaLanczosSharp:
-		return false;
-	case Upscaler::AutoNearest:
-		return scale >= kAutoNearestThreshold;
-	}
-	return false;
+	if (cell.fileIndex < 0 || cell.fileIndex >= static_cast<int>(m_files.size()))
+		return nullptr;
+	const auto it = m_items.find(m_files[cell.fileIndex]);
+	return it != m_items.end() ? &it->second : nullptr;
+}
+
+render::tile Canvas::tileFor(const LayoutCell & cell, const PhotoItem & item) const
+{
+	const bool browse = (m_viewMode == ViewMode::Browse);
+	const float pad = browse ? kBrowseCellPaddingPx : 0.0f;
+	const CellRect & r = cell.rect;
+	render::tile tile{
+	    .rect = {r.x + pad, r.y + pad, r.x + pad + std::max(r.w - 2.0f * pad, 1.0f),
+		         r.y + pad + std::max(r.h - 2.0f * pad, 1.0f)},
+	    .image = item.image,
+	    // Browse shows the whole images, smoothly.
+	    .view = browse ? tile_view{.upscaler = render::upscaler::ewa_lanczos_sharp} : m_view,
+	};
+	tile.view.gain_map = m_ultraHdrEnabled && item.maxDimBucket == 0;
+	return tile;
 }
 
 float Canvas::effectiveDpr() const noexcept
@@ -486,15 +494,10 @@ void Canvas::renderFrame()
 	}
 
 	const auto [reqW, reqH] = desiredPhysicalSize();
-	const bool isBrowse = (m_viewMode == ViewMode::Browse);
-	const bool oneToOne = (!isBrowse && m_zoomMode == ZoomMode::OneToOne);
-	const float zoom = isBrowse ? 1.0f : m_zoom;
-	const QVector2D pan = isBrowse ? QVector2D{} : m_pan;
-	const float pad = isBrowse ? kBrowseCellPaddingPx : 0.0f;
 
 	highlight_rect highlight{};
-	std::vector<tile_draw> draws;
-	draws.reserve(m_layout.cells.size());
+	std::vector<render::tile> tiles;
+	tiles.reserve(m_layout.cells.size());
 
 	for (const LayoutCell & cell : m_layout.cells)
 	{
@@ -517,18 +520,13 @@ void Canvas::renderFrame()
 
 		if (item.pendingDocument)
 			startUpload(it->first, item);
-		const float scale = item.effectiveScale(cell.rect, oneToOne, zoom);
-		const bool applyGm = (m_ultraHdrEnabled && item.maxDimBucket == 0);
-		if (auto td =
-		        item.buildTileDraw(cell.rect, reqW, reqH, oneToOne, zoom, pan, useNearestUpscale(scale), pad, applyGm))
-		{
-			draws.push_back(*td);
-		}
+		if (item.image)
+			tiles.push_back(tileFor(cell, item));
 	}
 
 	m_surface->setSize({reqW, reqH});
 	frame_metrics metrics{};
-	if (m_presenter->render(draws, {m_downscaler, m_gamutOverlay, highlight}, metrics))
+	if (m_presenter->render(tiles, {m_downscaler, m_gamutOverlay, highlight}, metrics))
 	{
 		m_metrics = metrics;
 		if (metrics.changed)
@@ -550,24 +548,24 @@ void Canvas::renderFrame()
 
 void Canvas::applyZoom(float factor, QPointF anchorWidgetPos)
 {
-	const float newZoom = std::clamp(m_zoom * factor, kMinZoom, kMaxZoom);
-	const float actualFactor = newZoom / m_zoom;
-	if (qFuzzyCompare(actualFactor, 1.0f))
+	const float newZoom = std::clamp(m_view.zoom * factor, kMinZoom, kMaxZoom);
+	if (qFuzzyCompare(newZoom, m_view.zoom))
 		return;
 
+	// The point of the image under the anchor stays in place; all cells share the view.
 	const float dpr = effectiveDpr();
 	const LayoutCell * cell = cellAtWidgetPos(anchorWidgetPos);
-	const CellRect rect = cell ? cell->rect
-	                           : CellRect{0.0f, 0.0f, static_cast<float>(std::max(m_metrics.fb_width, 1)),
-	                                      static_cast<float>(std::max(m_metrics.fb_height, 1))};
-
-	const float localX = std::clamp(static_cast<float>(anchorWidgetPos.x()) * dpr - rect.x, 0.0f, rect.w);
-	const float localY = std::clamp(static_cast<float>(anchorWidgetPos.y()) * dpr - rect.y, 0.0f, rect.h);
-	const QVector2D cursorNdc(2.0f * localX / std::max(rect.w, 1.0f) - 1.0f,
-	                          1.0f - 2.0f * localY / std::max(rect.h, 1.0f));
-
-	m_pan = cursorNdc + (m_pan - cursorNdc) * actualFactor;
-	m_zoom = newZoom;
+	const PhotoItem * item = cell ? itemAt(*cell) : nullptr;
+	if (item && item->image)
+	{
+		const render::point_f anchor{static_cast<float>(anchorWidgetPos.x()) * dpr,
+		                             static_cast<float>(anchorWidgetPos.y()) * dpr};
+		m_view = zoomed_at(tileFor(*cell, *item), newZoom, anchor);
+	}
+	else
+	{
+		m_view.zoom = newZoom;
+	}
 
 	emit statusChanged();
 	scheduleRender();
@@ -613,7 +611,7 @@ void Canvas::mouseDoubleClickEvent(QMouseEvent * e)
 		return;
 	}
 
-	if (m_zoomMode == ZoomMode::Fit)
+	if (m_view.mode == scale_mode::fit)
 		setOneToOne();
 	else
 		resetFit();
@@ -634,12 +632,13 @@ void Canvas::mouseMoveEvent(QMouseEvent * e)
 		return;
 	if (e->buttons() & Qt::LeftButton)
 	{
-		const QPointF delta = e->position() - m_lastPos;
+		const QPointF delta = (e->position() - m_lastPos) * effectiveDpr();
 		m_lastPos = e->position();
-		const int cols = std::max(m_layout.cols, 1);
-		const int rows = std::max(m_layout.rows, 1);
-		m_pan += QVector2D(static_cast<float>(2.0 * delta.x() * cols / std::max(width(), 1)),
-		                   static_cast<float>(-2.0 * delta.y() * rows / std::max(height(), 1)));
+		const LayoutCell * cell = cellAtWidgetPos(e->position());
+		const PhotoItem * item = cell ? itemAt(*cell) : nullptr;
+		if (!item || !item->image)
+			return;
+		m_view = panned_by(tileFor(*cell, *item), {static_cast<float>(delta.x()), static_cast<float>(delta.y())});
 		scheduleRender();
 	}
 }
@@ -1043,18 +1042,20 @@ QString Canvas::currentStatusText() const
 		    .arg(gamutTag);
 	}
 
-	CellRect activeRect{0.0f, 0.0f, static_cast<float>(m_metrics.fb_width), static_cast<float>(m_metrics.fb_height)};
+	float scale = 1.0f;
+	bool nearest = false;
 	for (const LayoutCell & c : m_layout.cells)
 	{
-		if (c.isActive)
+		if (c.isActive && item.image)
 		{
-			activeRect = c.rect;
+			const render::tile tile = tileFor(c, item);
+			scale = scale_of(tile);
+			nearest = upscales_nearest(tile);
 			break;
 		}
 	}
-	const float scale = item.effectiveScale(activeRect, m_zoomMode == ZoomMode::OneToOne, m_zoom);
 	const int pct = qRound(scale * 100.0f);
-	const QString upName = useNearestUpscale(scale) ? QStringLiteral("Nearest") : QStringLiteral("EWA LanczosSharp");
+	const QString upName = nearest ? QStringLiteral("Nearest") : QStringLiteral("EWA LanczosSharp");
 	const QString downName =
 	    (m_downscaler == downscaler::hermite) ? QStringLiteral("Hermite") : QStringLiteral("Mitchell");
 

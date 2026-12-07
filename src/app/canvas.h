@@ -6,6 +6,7 @@
 #include "presenter.h"
 #include "render_image.h"
 #include "thread_pool.h"
+#include "tile.h"
 #include "types.h"
 #include "view_layout.h"
 #include "wayland_surface.h"
@@ -23,14 +24,6 @@
 
 namespace clona
 {
-
-/// Selectable upscaling mode (supports raw pixel inspection via nearest-neighbor).
-enum class Upscaler
-{
-	AutoNearest,     ///< EWA LanczosSharp below 400%, automatically switches to Nearest at >= 400%.
-	EwaLanczosSharp, ///< Always smooth EWA LanczosSharp.
-	Nearest,         ///< Always pixelized nearest-neighbor (1 texel = sharp crisp block).
-};
 
 /// Qt QWindow uniting ViewLayout (geometry), PhotoItem pool (entities), ImageCache (async I/O),
 /// and render::presenter (GPU presentation) into a Gwenview-style wide-gamut photo browser & viewer.
@@ -62,9 +55,9 @@ public:
 	void setBrowseTileSize(int logicalPx);
 	[[nodiscard]] int browseTileSize() const noexcept { return m_browseTileSize; }
 	void setScrollY(int physicalPx);
-	void setUpscaler(Upscaler mode);
+	void setUpscaler(render::upscaler mode);
 	void togglePixelized();
-	[[nodiscard]] Upscaler upscaler() const noexcept { return m_upscaler; }
+	[[nodiscard]] render::upscaler upscaler() const noexcept { return m_view.upscaler; }
 	void setDownscaler(render::downscaler filter);
 	[[nodiscard]] render::downscaler downscaler() const noexcept { return m_downscaler; }
 	void setGamutOverlay(bool enabled);
@@ -94,7 +87,7 @@ signals:
 	void viewModeChanged(ViewMode mode);
 	void browseTileSizeChanged(int logicalPx);
 	void scrollStateChanged(int value, int maximum, int pageStep);
-	void upscalerChanged(Upscaler mode);
+	void upscalerChanged(render::upscaler mode);
 	void gamutOverlayChanged(bool enabled);
 	void ultraHdrChanged(bool enabled);
 	void fullscreenToggleRequested();
@@ -118,12 +111,6 @@ private:
 		size_t operator()(const QString & s) const noexcept { return qHash(s); }
 	};
 
-	enum class ZoomMode
-	{
-		Fit,
-		OneToOne
-	};
-
 	bool ensureRendererReady();
 	void releaseRenderer();
 	void startUpload(const QString & path, PhotoItem & item);
@@ -136,7 +123,7 @@ private:
 	void prefetchNeighbors();
 	void updateDirectoryWatcher();
 	void onDirectoryChanged(const QString & dirPath);
-	void resetView(ZoomMode mode = ZoomMode::Fit);
+	void resetView(render::scale_mode mode = render::scale_mode::fit);
 	void startScrollAnimation(float targetScrollY);
 	void advanceScrollAnimation();
 	void emitScrollState();
@@ -144,7 +131,8 @@ private:
 	[[nodiscard]] float effectiveDpr() const noexcept;
 	[[nodiscard]] std::pair<int, int> desiredPhysicalSize() const noexcept;
 	[[nodiscard]] int desiredMaxDimBucket() const noexcept;
-	[[nodiscard]] bool useNearestUpscale(float scale) const noexcept;
+	[[nodiscard]] const PhotoItem * itemAt(const LayoutCell & cell) const;
+	[[nodiscard]] render::tile tileFor(const LayoutCell & cell, const PhotoItem & item) const;
 	[[nodiscard]] const LayoutCell * cellAtWidgetPos(QPointF pos) const noexcept;
 	void applyZoom(float factor, QPointF anchorWidgetPos);
 
@@ -152,7 +140,6 @@ private:
 	int m_index = 0;
 	ViewMode m_viewMode = ViewMode::Single;
 	int m_browseTileSize = kDefaultTileSize;
-	Upscaler m_upscaler = Upscaler::AutoNearest;
 	render::downscaler m_downscaler = render::downscaler::hermite;
 	bool m_gamutOverlay = false;
 	bool m_ultraHdrEnabled = true;
@@ -180,9 +167,7 @@ private:
 	bool m_scrollAnimating = false;
 	QElapsedTimer m_scrollAnimTimer;
 
-	ZoomMode m_zoomMode = ZoomMode::Fit;
-	float m_zoom = 1.0f;
-	QVector2D m_pan;
+	render::tile_view m_view; ///< Of the tiles outside Browse mode.
 	QPointF m_pressPos;
 	QPointF m_lastPos;
 };

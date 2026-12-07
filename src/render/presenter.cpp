@@ -188,6 +188,76 @@ pl_color_transfer to_placebo(transfer_function transfer) noexcept
 	return PL_COLOR_TRC_SRGB;
 }
 
+/// A tile placed in a frame: what of its stored pixels is drawn where.
+struct tile_draw
+{
+	const render_image * image = nullptr;
+	bool apply_gain_map = false; ///< Weights the gain map of @c image, if it has one, by the display's headroom.
+	/// Subpixel crop in stored image pixels (x0 > x1 mirrors), rotated by @c clockwise_turns onto the dst rect.
+	float src_x0 = 0.0f, src_y0 = 0.0f, src_x1 = 0.0f, src_y1 = 0.0f;
+	int clockwise_turns = 0;
+	float dst_x0 = 0.0f, dst_y0 = 0.0f, dst_x1 = 0.0f, dst_y1 = 0.0f; ///< Clipped rect in top-left physical pixels.
+	bool nearest_upscale = false;
+};
+
+/// Where @p t is drawn in a @p frame_w x @p frame_h frame, or nothing when none of it is visible.
+std::optional<tile_draw> place(const tile & t, int frame_w, int frame_h) noexcept
+{
+	if (!t.image)
+		return std::nullopt;
+	const rect_f shown = image_rect(t);
+	const float draw_w = shown.x1 - shown.x0;
+	const float draw_h = shown.y1 - shown.y0;
+	// The visible part of the tile, then of the image in it.
+	const float vis_x0 = std::max(t.rect.x0, 0.0f);
+	const float vis_y0 = std::max(t.rect.y0, 0.0f);
+	const float vis_x1 = std::min(t.rect.x1, static_cast<float>(frame_w));
+	const float vis_y1 = std::min(t.rect.y1, static_cast<float>(frame_h));
+	if (draw_w <= 0.0f || draw_h <= 0.0f || vis_x1 <= vis_x0 || vis_y1 <= vis_y0)
+		return std::nullopt;
+	const float clip_x0 = std::clamp(shown.x0, vis_x0, vis_x1);
+	const float clip_x1 = std::clamp(shown.x1, vis_x0, vis_x1);
+	const float clip_y0 = std::clamp(shown.y0, vis_y0, vis_y1);
+	const float clip_y1 = std::clamp(shown.y1, vis_y0, vis_y1);
+	if (clip_x1 <= clip_x0 || clip_y1 <= clip_y0)
+		return std::nullopt;
+
+	const image_size stored = t.image->stored_size();
+	const image_geometry & geometry = t.image->geometry();
+	const float w = static_cast<float>(geometry.display_width(stored.width, stored.height));
+	const float h = static_cast<float>(geometry.display_height(stored.width, stored.height));
+	const rect_f visible{((clip_x0 - shown.x0) / draw_w) * w, ((clip_y0 - shown.y0) / draw_h) * h,
+	                     ((clip_x1 - shown.x0) / draw_w) * w, ((clip_y1 - shown.y0) / draw_h) * h};
+	const stored_sampling sampling = map_display_rect_to_stored(geometry, stored.width, stored.height, visible);
+	return tile_draw{
+	    .image = t.image.get(),
+	    .apply_gain_map = t.view.gain_map,
+	    .src_x0 = sampling.crop.x0,
+	    .src_y0 = sampling.crop.y0,
+	    .src_x1 = sampling.crop.x1,
+	    .src_y1 = sampling.crop.y1,
+	    .clockwise_turns = sampling.clockwise_turns,
+	    .dst_x0 = clip_x0,
+	    .dst_y0 = clip_y0,
+	    .dst_x1 = clip_x1,
+	    .dst_y1 = clip_y1,
+	    .nearest_upscale = upscales_nearest(t),
+	};
+}
+
+/// The visible ones of @p tiles placed in a @p frame_w x @p frame_h frame.
+std::vector<tile_draw> place(std::span<const tile> tiles, int frame_w, int frame_h)
+{
+	std::vector<tile_draw> placed;
+	placed.reserve(tiles.size());
+	for (const tile & t : tiles)
+	{
+		if (std::optional<tile_draw> draw = place(t, frame_w, frame_h))
+			placed.push_back(*draw);
+	}
+	return placed;
+}
+
 const render_image::impl & image_of(const tile_draw & tile) noexcept
 {
 	return internals(*tile.image);
@@ -726,7 +796,7 @@ presenter::presenter(device & dev, surface & target) : impl_(std::make_unique<im
 
 presenter::~presenter() = default;
 
-bool presenter::render(std::span<const tile_draw> tiles, const frame_options & options, frame_metrics & out_metrics)
+bool presenter::render(std::span<const tile> tiles, const frame_options & options, frame_metrics & out_metrics)
 {
 	const pl_swapchain swapchain = impl_->swapchain.get();
 	const image_size size = impl_->target.size();
@@ -768,7 +838,7 @@ bool presenter::render(std::span<const tile_draw> tiles, const frame_options & o
 	pl_frame_from_swapchain(&dst_frame, &sw_frame);
 	dst_frame.color = output_color(output);
 	impl_->compose_frame(dst_frame, sw_frame.flipped, output.peak_nits, options.downscaler, options.gamut_overlay,
-	                     options.highlight, tiles);
+	                     options.highlight, place(tiles, total_w, total_h));
 
 	if (pl_swapchain_submit_frame(swapchain))
 	{
@@ -778,7 +848,7 @@ bool presenter::render(std::span<const tile_draw> tiles, const frame_options & o
 	return false;
 }
 
-bool presenter::capture(std::span<const tile_draw> tiles, capture_stage stage, image_buffer & out,
+bool presenter::capture(std::span<const tile> tiles, capture_stage stage, image_buffer & out,
                         const frame_options & options)
 {
 	const image_size size = impl_->target.size();
@@ -811,8 +881,9 @@ bool presenter::capture(std::span<const tile_draw> tiles, capture_stage stage, i
 		display_peak_nits = output.peak_nits;
 		dst_frame.color = encoded ? output_color(output) : scene_color(output.peak_nits);
 	}
-	const bool rendered = impl_->compose_frame(dst_frame, false, display_peak_nits, options.downscaler,
-	                                           options.gamut_overlay, options.highlight, tiles);
+	const bool rendered =
+	    impl_->compose_frame(dst_frame, false, display_peak_nits, options.downscaler, options.gamut_overlay,
+		                     options.highlight, place(tiles, size.width, size.height));
 
 	bool downloaded = false;
 	if (rendered)

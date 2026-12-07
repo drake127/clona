@@ -87,8 +87,8 @@ void render_and_check_red(test_gpu & gpu, const image_document & doc, bool expec
                           bool apply_gain_map = false)
 {
 	const auto image = prepare_now(gpu, doc);
-	tile_draw tile = tile_of(*image);
-	tile.apply_gain_map = apply_gain_map;
+	render::tile tile = tile_of(image);
+	tile.view.gain_map = apply_gain_map;
 
 	image_buffer scrgb;
 	const float headroom = apply_gain_map ? 4.0f : 1.0f;
@@ -873,7 +873,7 @@ private slots:
 		QCOMPARE(dec->color, src.color);
 
 		const auto image = prepare_now(*gpu_, *dec);
-		const tile_draw tile = tile_of(*image);
+		const render::tile tile = tile_of(image);
 
 		// The scene keeps the decoded HDR values whatever their peak.
 		image_buffer scrgb;
