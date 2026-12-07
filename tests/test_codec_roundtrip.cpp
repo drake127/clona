@@ -506,7 +506,7 @@ private slots:
 		QCOMPARE(exif.software, std::string("Clona Tests"));
 		QCOMPARE(exif.lens, std::string("50mm F1.8"));
 		QCOMPARE(exif.captured, std::string("2026:12:07 10:20:30"));
-		QCOMPARE(exif.exposureTime, std::optional(Rational{1, 250}));
+		QVERIFY(exif.exposureTime && std::abs(*exif.exposureTime - 1.0 / 250.0) < 1e-12);
 		QCOMPARE(exif.fNumber, std::optional(2.8f));
 		QCOMPARE(exif.focalLength, std::optional(50.0f));
 		QCOMPARE(exif.focalLength35mm, std::optional(75));
@@ -518,7 +518,7 @@ private slots:
 	void testExifInfoFromApex()
 	{
 		const ImageMetadata metadata(buildExif(true), {}, {});
-		QCOMPARE(metadata.exif().exposureTime, std::optional(Rational{1, 256}));
+		QCOMPARE(metadata.exif().exposureTime, std::optional(1.0 / 256.0));
 		QVERIFY(metadata.exif().fNumber && std::abs(*metadata.exif().fNumber - 2.828f) < 1e-3f);
 	}
 
@@ -562,7 +562,8 @@ private slots:
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QVERIFY2(dec->ignored.empty(), dec->ignored.empty() ? "" : dec->ignored.front().c_str());
 		QCOMPARE(dec->metadata.exif().model, std::string("Test Camera"));
-		QCOMPARE(dec->metadata.exif().exposureTime, std::optional(Rational{1, 250}));
+		QVERIFY(dec->metadata.exif().exposureTime &&
+		        std::abs(*dec->metadata.exif().exposureTime - 1.0 / 250.0) < 1e-12);
 		QVERIFY(dec->metadata.xmpPacket().find("Rating") != std::string_view::npos);
 
 		ExportSettings strip;

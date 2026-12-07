@@ -962,11 +962,6 @@ bool VulkanRenderer::uploadTexture(const ImageBuffer & img, GpuTexture & inOut)
 		data.pixel_stride = 8;
 		bits = 16;
 		break;
-	case PixelFormat::Rgba32F:
-		data.type = PL_FMT_FLOAT;
-		data.pixel_stride = 16;
-		bits = 32;
-		break;
 	default:
 		std::println(stderr, "clona: unsupported ImageBuffer format {}", static_cast<int>(img.format));
 		return false;

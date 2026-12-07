@@ -45,12 +45,14 @@ QString formatFocalLength(const ExifInfo & exif)
 
 QString formatExposureTime(const ExifInfo & exif)
 {
-	if (!exif.exposureTime || exif.exposureTime->numerator == 0 || exif.exposureTime->denominator == 0)
+	if (!exif.exposureTime || *exif.exposureTime <= 0.0)
 		return {};
-	const double seconds = static_cast<double>(exif.exposureTime->numerator) / exif.exposureTime->denominator;
-	if (seconds >= 1.0)
-		return QStringLiteral("%1 s").arg(formatNumber(seconds));
-	return QStringLiteral("1/%1 s").arg(std::lround(1.0 / seconds));
+	const double seconds = *exif.exposureTime;
+	// Short exposures are fractions of a second, e.g. 1/250 s; 0.8 s is not one.
+	const double reciprocal = 1.0 / seconds;
+	if (seconds < 1.0 && std::abs(reciprocal - std::round(reciprocal)) < 0.01 * reciprocal)
+		return QStringLiteral("1/%1 s").arg(std::lround(reciprocal));
+	return QStringLiteral("%1 s").arg(formatNumber(seconds));
 }
 
 QString formatExposureBias(const ExifInfo & exif)

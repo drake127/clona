@@ -20,14 +20,13 @@
 namespace clona::core
 {
 
-/// Native pixel formats used throughout Clona's decode, edit, and Vulkan upload pipeline (zero QImage).
+/// Pixel formats of decoded images and gain maps.
 enum class PixelFormat
 {
 	Gray8,   ///< 1-channel 8-bit unsigned normalized (e.g. monochrome gain map).
 	Rgba8,   ///< 4-channel 8-bit unsigned normalized RGBA.
 	Rgba16,  ///< 4-channel 16-bit unsigned normalized RGBA.
 	Rgba16F, ///< 4-channel IEEE 754 binary16 half-float RGBA (linear HDR / wide gamut).
-	Rgba32F, ///< 4-channel 32-bit float RGBA.
 };
 
 /// Color primaries the renderer can display, numbered by their ITU-T H.273 (CICP) code points.
@@ -81,8 +80,6 @@ struct ImageBuffer
 		case PixelFormat::Rgba16:
 		case PixelFormat::Rgba16F:
 			return 16;
-		case PixelFormat::Rgba32F:
-			return 32;
 		}
 		return 8;
 	}
@@ -98,16 +95,11 @@ struct ImageBuffer
 		case PixelFormat::Rgba16:
 		case PixelFormat::Rgba16F:
 			return 8;
-		case PixelFormat::Rgba32F:
-			return 16;
 		}
 		return 4;
 	}
 
-	[[nodiscard]] static bool isFloatFormat(PixelFormat fmt) noexcept
-	{
-		return fmt == PixelFormat::Rgba16F || fmt == PixelFormat::Rgba32F;
-	}
+	[[nodiscard]] static bool isFloatFormat(PixelFormat fmt) noexcept { return fmt == PixelFormat::Rgba16F; }
 
 	[[nodiscard]] int channels() const noexcept { return channelCount(format); }
 	[[nodiscard]] int bits() const noexcept { return bitsPerChannel(format); }
@@ -152,7 +144,7 @@ struct ImageBuffer
 		return data.get() + static_cast<size_t>(y) * strideBytes;
 	}
 
-	/// High-quality box/bilinear downscale to fit within @p maxWidth x @p maxHeight (preserving aspect ratio).
+	/// Box-filtered Rgba8 copy that fits within @p maxWidth x @p maxHeight (preserving aspect ratio).
 	[[nodiscard]] ImageBuffer downscaleToFit(int maxWidth, int maxHeight) const;
 
 	/// Copies the pixels inside @p rect (clamped to the image) without resampling.
@@ -195,7 +187,8 @@ struct IccProfile
 /// Holds only what the renderer can display; anything else is reported in ImageDocument::ignored.
 using ColorInfo = std::variant<ParametricColor, IccProfile>;
 
-/// Primaries of @p color: the parametric ones, or those detectPrimariesFromIcc() estimates for an ICC profile.
+/// Primaries of @p color: the parametric ones, or the closest of BT.709, Display P3 and BT.2020 to those of an
+/// ICC profile.
 [[nodiscard]] ColorPrimaries estimatePrimaries(const ColorInfo & color);
 
 /// The ICC profile of @p color, empty when it is described by parameters.
@@ -223,7 +216,7 @@ struct GainMapParams
 	bool isMultichannel = false;
 };
 
-/// Decoded Gain Map image + ISO 21496-1 parameters + optional alternate ICC profile.
+/// Decoded gain map image and its ISO 21496-1 parameters.
 struct GainMapData
 {
 	GainMapParams params;
@@ -242,17 +235,11 @@ struct ImageDocument
 	std::optional<GainMapData> gainMap;
 	ImageMetadata metadata;
 	/// Features of the file that are deliberately not applied, e.g. a gain map stored in another
-	/// orientation than its image. Logged when the image is loaded so that nothing is lost silently.
+	/// orientation than its image, for the application to report so that nothing is lost silently.
 	std::vector<std::string> ignored;
-	/// Values the file does not give and Clona has to guess, e.g. the peak luminance of a PQ image.
-	/// Logged as errors when the image is loaded.
+	/// Values the file does not give and Clona has to guess, e.g. the peak luminance of a PQ image, for the
+	/// application to report as errors.
 	std::vector<std::string> guesses;
 };
-
-/// Returns the human-readable ICC profile description via lcms2 (or empty string if invalid).
-[[nodiscard]] std::string describeIccProfile(std::span<const uint8_t> icc);
-
-/// Inspects an ICC profile via lcms2 to classify its gamut primaries (BT.709, Display P3, or BT.2020).
-[[nodiscard]] ColorPrimaries detectPrimariesFromIcc(std::span<const uint8_t> icc);
 
 } // namespace clona::core

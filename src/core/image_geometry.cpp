@@ -14,6 +14,17 @@ std::optional<Orientation> orientationFromExif(int value) noexcept
 	return static_cast<Orientation>(value);
 }
 
+namespace
+{
+
+/// An orientation split into the steps libplacebo applies: an optional horizontal mirror of the
+/// stored pixels, followed by clockwise quarter turns.
+struct OrientationSteps
+{
+	bool mirror = false;
+	int clockwiseTurns = 0;
+};
+
 OrientationSteps orientationSteps(Orientation orientation) noexcept
 {
 	switch (orientation)
@@ -37,6 +48,8 @@ OrientationSteps orientationSteps(Orientation orientation) noexcept
 	}
 	return {false, 0};
 }
+
+} // namespace
 
 Orientation composeOrientations(Orientation first, Orientation second) noexcept
 {

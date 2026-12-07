@@ -56,12 +56,6 @@ float sampleChannelF32(const uint8_t * px, PixelFormat fmt, int ch) noexcept
 		std::memcpy(&h, px + ch * 2, 2);
 		return static_cast<float>(h);
 	}
-	case PixelFormat::Rgba32F:
-	{
-		float f = 0.0f;
-		std::memcpy(&f, px + ch * 4, 4);
-		return f;
-	}
 	}
 	return 0.0f;
 }
@@ -228,6 +222,10 @@ ImageBuffer ImageBuffer::convertToRgba16F() const
 // lcms2 Color Management & Exact ICC -> Linear HDR Reconstruction
 // -----------------------------------------------------------------------------
 
+namespace
+{
+
+/// The description of the ICC profile @p icc, empty if it has none or is invalid.
 std::string describeIccProfile(std::span<const uint8_t> icc)
 {
 	if (icc.empty())
@@ -244,6 +242,7 @@ std::string describeIccProfile(std::span<const uint8_t> icc)
 	return std::string(buf);
 }
 
+/// The closest of BT.709, Display P3 and BT.2020 to the primaries of the ICC profile @p icc.
 ColorPrimaries detectPrimariesFromIcc(std::span<const uint8_t> icc)
 {
 	if (icc.empty())
@@ -296,6 +295,8 @@ ColorPrimaries detectPrimariesFromIcc(std::span<const uint8_t> icc)
 		return ColorPrimaries::DisplayP3;
 	return ColorPrimaries::Bt709;
 }
+
+} // namespace
 
 namespace
 {

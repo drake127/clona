@@ -60,18 +60,10 @@ ExifInfo parse(const Exiv2::ExifData & exif)
 	if (info.captured.empty())
 		info.captured = text(exif, "Exif.Image.DateTime");
 
-	if (const Exiv2::Exifdatum * datum = find(exif, "Exif.Photo.ExposureTime");
-	    datum && datum->toRational().first > 0 && datum->toRational().second > 0)
-	{
-		const Exiv2::Rational r = datum->toRational();
-		info.exposureTime = Rational{static_cast<uint32_t>(r.first), static_cast<uint32_t>(r.second)};
-	}
+	if (const std::optional<double> seconds = number(exif, "Exif.Photo.ExposureTime"); seconds && *seconds > 0.0)
+		info.exposureTime = *seconds;
 	else if (const std::optional<double> apex = number(exif, "Exif.Photo.ShutterSpeedValue"))
-	{
-		const double seconds = std::exp2(-*apex);
-		info.exposureTime = seconds < 1.0 ? Rational{1, static_cast<uint32_t>(std::lround(1.0 / seconds))}
-		                                  : Rational{static_cast<uint32_t>(std::lround(seconds)), 1};
-	}
+		info.exposureTime = std::exp2(-*apex);
 
 	if (const std::optional<double> f = number(exif, "Exif.Photo.FNumber"); f && *f > 0.0)
 		info.fNumber = static_cast<float>(*f);

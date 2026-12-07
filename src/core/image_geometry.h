@@ -22,16 +22,6 @@ enum class Orientation : uint8_t
 /// Returns the orientation for an EXIF Orientation value, or std::nullopt outside 1–8.
 [[nodiscard]] std::optional<Orientation> orientationFromExif(int value) noexcept;
 
-/// An orientation split into the steps libplacebo applies: an optional horizontal mirror of the
-/// stored pixels, followed by clockwise quarter turns.
-struct OrientationSteps
-{
-	bool mirror = false;
-	int clockwiseTurns = 0;
-};
-
-[[nodiscard]] OrientationSteps orientationSteps(Orientation orientation) noexcept;
-
 /// The orientation that presents pixels like applying @p first and then @p second.
 [[nodiscard]] Orientation composeOrientations(Orientation first, Orientation second) noexcept;
 

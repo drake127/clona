@@ -14,14 +14,6 @@
 namespace clona::core
 {
 
-/// An unsigned fraction as EXIF stores it, e.g. an exposure time of 1/250 s.
-struct Rational
-{
-	uint32_t numerator = 0;
-	uint32_t denominator = 1;
-	bool operator==(const Rational &) const = default;
-};
-
 /// What the EXIF data say about how a photo was taken. Where the standard has two tags for a value, the
 /// one missing is derived from the other.
 struct ExifInfo
@@ -30,8 +22,8 @@ struct ExifInfo
 	std::string model;
 	std::string lens;
 	std::string software;
-	std::string captured;                 ///< As written: "YYYY:MM:DD HH:MM:SS".
-	std::optional<Rational> exposureTime; ///< Seconds.
+	std::string captured;               ///< As written: "YYYY:MM:DD HH:MM:SS".
+	std::optional<double> exposureTime; ///< Seconds.
 	std::optional<float> fNumber;
 	std::optional<float> focalLength;   ///< Millimetres.
 	std::optional<int> focalLength35mm; ///< Millimetres, for 35 mm film.

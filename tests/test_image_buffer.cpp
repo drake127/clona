@@ -337,13 +337,13 @@ private slots:
 		constexpr cmsCIExyYTRIPLE kBt709 = {{0.640, 0.330, 1.0}, {0.300, 0.600, 1.0}, {0.150, 0.060, 1.0}};
 
 		const auto p3Desc = buildRgbIcc(kP3, "Display P3");
-		QCOMPARE(QString::fromStdString(describeIccProfile(p3Desc)), QStringLiteral("Display P3"));
-		QCOMPARE(detectPrimariesFromIcc(p3Desc), ColorPrimaries::DisplayP3);
+		QCOMPARE(QString::fromStdString(describeColor(IccProfile{p3Desc})), QStringLiteral("Display P3"));
+		QCOMPARE(estimatePrimaries(IccProfile{p3Desc}), ColorPrimaries::DisplayP3);
 
 		// Generic description still classifies gamut via chromaticity transform.
 		const auto bt2020Generic = buildRgbIcc(kBt2020, "Generic");
-		QCOMPARE(detectPrimariesFromIcc(bt2020Generic), ColorPrimaries::Bt2020);
-		QCOMPARE(detectPrimariesFromIcc(buildRgbIcc(kBt709, "Generic")), ColorPrimaries::Bt709);
+		QCOMPARE(estimatePrimaries(IccProfile{bt2020Generic}), ColorPrimaries::Bt2020);
+		QCOMPARE(estimatePrimaries(IccProfile{buildRgbIcc(kBt709, "Generic")}), ColorPrimaries::Bt709);
 	}
 
 	void testDocumentHoldsGainMapParams()
