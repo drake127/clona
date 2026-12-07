@@ -144,10 +144,10 @@ private:
 	bool m_gamutOverlay = false;
 	bool m_ultraHdrEnabled = true;
 
-	ImageCache m_cache;
 	// Each outlives the ones declared below it, which are built on it.
 	std::optional<render::device> m_device; ///< Also has the images of m_items.
-	core::thread_pool m_uploadPool{2};      ///< Uploads to m_device.
+	core::thread_pool m_pool;               ///< Decodes and uploads; its workers stop before the device goes.
+	ImageCache m_cache{m_pool};
 	std::optional<WaylandSurface> m_surface;
 	std::optional<render::presenter> m_presenter;
 	bool m_rendererFailed = false;

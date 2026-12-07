@@ -87,7 +87,7 @@ private slots:
 	{
 		QTemporaryDir dir;
 		const QString path = write_png(dir, QStringLiteral("a.png"), 16, 16);
-		ImageCache cache;
+		ImageCache cache(io_pool());
 		collect(cache);
 		cache.request(path, 0, 0);
 		cache.request(path, 0, 0);
@@ -107,7 +107,7 @@ private slots:
 		QTemporaryDir dir;
 		const QString a = write_png(dir, QStringLiteral("a.png"), 16, 16);
 		const QString b = write_png(dir, QStringLiteral("b.png"), 16, 16);
-		ImageCache cache(1536); // One 16x16 RGBA8 image (1024 bytes) at a time.
+		ImageCache cache(io_pool(), 1536); // One 16x16 RGBA8 image (1024 bytes) at a time.
 		collect(cache);
 		cache.request(a, 0, 0);
 		QTRY_COMPARE(decodedCount(), 1);
@@ -122,7 +122,7 @@ private slots:
 	{
 		QTemporaryDir dir;
 		const QString path = write_png(dir, QStringLiteral("large.png"), 2400, 1600);
-		ImageCache cache;
+		ImageCache cache(io_pool());
 		collect(cache);
 		cache.request(path, 0, 0);
 		cache.invalidate(path);
@@ -134,7 +134,7 @@ private slots:
 	/// A failed decoding is emitted with the error the decoder threw.
 	void test_image_cache_reports_failure()
 	{
-		ImageCache cache;
+		ImageCache cache(io_pool());
 		collect(cache);
 		cache.request(QStringLiteral("/nonexistent/clona.png"), 0, 0);
 		QTRY_COMPARE(decodedCount(), 1);

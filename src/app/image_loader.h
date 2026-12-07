@@ -38,7 +38,9 @@ class ImageCache : public QObject
 	Q_OBJECT
 
 public:
-	explicit ImageCache(size_t maxMemoryBytes = 512ULL * 1024 * 1024, QObject * parent = nullptr);
+	/// Decodes on @p pool, which must outlive the cache.
+	explicit ImageCache(core::thread_pool & pool, size_t maxMemoryBytes = 512ULL * 1024 * 1024,
+	                    QObject * parent = nullptr);
 	~ImageCache() override;
 
 	ImageCache(const ImageCache &) = delete;

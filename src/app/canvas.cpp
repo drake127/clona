@@ -11,6 +11,7 @@
 #include <QMouseEvent>
 #include <qpa/qplatformnativeinterface.h>
 #include <QPlatformSurfaceEvent>
+#include <QThread>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -54,7 +55,8 @@ std::string failureText(const std::exception_ptr & error)
 
 } // namespace
 
-Canvas::Canvas(QWindow * parent) : QWindow(parent)
+Canvas::Canvas(QWindow * parent)
+    : QWindow(parent), m_pool(static_cast<unsigned>(std::clamp(QThread::idealThreadCount() / 2, 2, 6)))
 {
 	setSurfaceType(QSurface::VulkanSurface);
 	connect(&m_dirWatcher, &QFileSystemWatcher::directoryChanged, this, &Canvas::onDirectoryChanged);
@@ -407,7 +409,7 @@ void Canvas::startUpload(const QString & path, PhotoItem & item)
 	item.preparingDocument = std::move(item.pendingDocument);
 	const std::shared_ptr<const image_document> document = item.preparingDocument;
 	item.preparing = render_image::prepare(
-	    *m_device, m_uploadPool, document,
+	    *m_device, m_pool, document,
 	    [this, path, document](result<std::shared_ptr<const render_image>> prepared)
 	    {
 		    QMetaObject::invokeMethod(

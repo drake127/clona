@@ -6,7 +6,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSet>
-#include <QThread>
 
 #include <algorithm>
 #include <list>
@@ -94,9 +93,7 @@ struct ImageCache::Impl
 		size_t bytes = 0;
 	};
 
-	Impl(ImageCache & owner, size_t maxBytes)
-	    : owner(owner), maxMemoryBytes(maxBytes),
-	      pool(static_cast<unsigned>(std::clamp(QThread::idealThreadCount() / 2, 2, 6)))
+	Impl(ImageCache & owner, thread_pool & pool, size_t maxBytes) : owner(owner), pool(pool), maxMemoryBytes(maxBytes)
 	{
 	}
 
@@ -161,18 +158,19 @@ struct ImageCache::Impl
 	}
 
 	ImageCache & owner;
+	thread_pool & pool;
 	size_t maxMemoryBytes = 0;
 	size_t usedBytes = 0;
 	std::mutex mutex;
 	std::list<CacheEntry> lru;
 	std::unordered_map<CacheKey, std::list<CacheEntry>::iterator, CacheKeyHash> index;
-	/// Its tasks must not be destroyed under @c mutex, which their callbacks take.
+	/// Destroyed first, so that no callback fills the cache afterwards. The tasks must not be destroyed under
+	/// @c mutex, which their callbacks take.
 	std::unordered_map<CacheKey, task, CacheKeyHash> inFlight;
-	thread_pool pool; ///< Last, so that its workers stop before the cache they fill goes away.
 };
 
-ImageCache::ImageCache(size_t maxMemoryBytes, QObject * parent)
-    : QObject(parent), m_impl(std::make_unique<Impl>(*this, maxMemoryBytes))
+ImageCache::ImageCache(thread_pool & pool, size_t maxMemoryBytes, QObject * parent)
+    : QObject(parent), m_impl(std::make_unique<Impl>(*this, pool, maxMemoryBytes))
 {
 }
 
