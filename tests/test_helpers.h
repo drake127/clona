@@ -1,6 +1,7 @@
 #pragma once
 
 #include "image_buffer.h"
+#include "thread_pool.h"
 
 #include <QFile>
 #include <QFloat16>
@@ -15,14 +16,30 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <optional>
 #include <span>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace clona::test_helpers
 {
+
+/// Starts an operation with @p start(callback) and waits for its value; rethrows the exception it fails with.
+template <typename T, typename Start> T await(Start && start)
+{
+	std::promise<core::result<T>> done;
+	const core::task task = start([&done](core::result<T> result) { done.set_value(std::move(result)); });
+	core::result<T> result = done.get_future().get();
+	if (!result)
+		std::rethrow_exception(result.error());
+	if constexpr (!std::is_void_v<T>)
+		return std::move(*result);
+}
 
 /// The file system path of @p path with the bytes of its name as Qt encodes them.
 [[nodiscard]] inline std::filesystem::path fs_path(const QString & path)

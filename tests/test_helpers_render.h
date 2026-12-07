@@ -10,8 +10,6 @@
 #include <vulkan/vulkan.h>
 
 #include <cmath>
-#include <exception>
-#include <future>
 #include <memory>
 #include <optional>
 #include <span>
@@ -98,15 +96,12 @@ inline core::image_document document_of(core::image_buffer primary, core::color_
 /// Uploads @p doc to the device of @p gpu like the app does, and waits for it. Throws what the upload throws.
 inline std::shared_ptr<const render::render_image> prepare_now(test_gpu & gpu, core::image_document doc)
 {
-	std::promise<core::result<std::shared_ptr<const render::render_image>>> done;
-	std::future<core::result<std::shared_ptr<const render::render_image>>> prepared = done.get_future();
-	const core::task task = render::render_image::prepare(
-	    gpu.device, gpu.pool, std::make_shared<const core::image_document>(std::move(doc)),
-	    [&done](core::result<std::shared_ptr<const render::render_image>> image) { done.set_value(std::move(image)); });
-	core::result<std::shared_ptr<const render::render_image>> image = prepared.get();
-	if (!image)
-		std::rethrow_exception(image.error());
-	return *image;
+	return await<std::shared_ptr<const render::render_image>>(
+	    [&](render::render_image::prepare_callback on_done)
+	    {
+		    return render::render_image::prepare(
+		        gpu.device, gpu.pool, std::make_shared<const core::image_document>(std::move(doc)), std::move(on_done));
+	    });
 }
 
 /// The tile of @p image, fit into its rect and with its gain map applied when it has one.

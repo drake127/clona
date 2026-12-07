@@ -1,10 +1,10 @@
 #pragma once
 
 #include "image_codec.h"
+#include "test_helpers.h"
 
 #include <expected>
 #include <filesystem>
-#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -41,18 +41,6 @@ template <typename F>
 {
 	static core::thread_pool pool(2);
 	return pool;
-}
-
-/// Starts an operation with @p start(callback) and waits for its value; rethrows the exception it fails with.
-template <typename T, typename Start> T await(Start && start)
-{
-	std::promise<core::result<T>> done;
-	const core::task task = start([&done](core::result<T> result) { done.set_value(std::move(result)); });
-	core::result<T> result = done.get_future().get();
-	if (!result)
-		std::rethrow_exception(result.error());
-	if constexpr (!std::is_void_v<T>)
-		return std::move(*result);
 }
 
 [[nodiscard]] inline core::image_document decode_now(const std::filesystem::path & path,
