@@ -14,7 +14,9 @@
 #include <QElapsedTimer>
 #include <QFileSystemWatcher>
 #include <QPointF>
+#include <QSet>
 #include <QString>
+#include <QTimer>
 #include <QVector2D>
 #include <QWindow>
 
@@ -126,6 +128,9 @@ private:
 	void prefetchNeighbors();
 	void updateDirectoryWatcher();
 	void onDirectoryChanged(const QString & dirPath);
+	void watchShownFiles();
+	void onFileChanged(const QString & path);
+	void reloadChangedFiles();
 	void resetView(render::scale_mode mode = render::scale_mode::fit);
 	void startScrollAnimation(float targetScrollY);
 	void advanceScrollAnimation();
@@ -152,6 +157,9 @@ private:
 	std::optional<render::presenter> m_presenter; ///< Destroyed before the surface it presents to.
 	bool m_rendererFailed = false;
 	QFileSystemWatcher m_dirWatcher;
+	QFileSystemWatcher m_fileWatcher; ///< The files of m_items, to reload them when they change.
+	QSet<QString> m_changedFiles;
+	QTimer m_reloadTimer; ///< Waits until a file has been written completely.
 
 	LayoutResult m_layout;
 	std::unordered_map<QString, PhotoItem, QStringHash> m_items; ///< Dynamic VRAM pool of visible photos.

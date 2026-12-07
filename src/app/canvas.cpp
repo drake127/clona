@@ -59,6 +59,10 @@ Canvas::Canvas(QWindow * parent)
 {
 	setSurfaceType(QSurface::VulkanSurface);
 	connect(&m_dirWatcher, &QFileSystemWatcher::directoryChanged, this, &Canvas::onDirectoryChanged);
+	connect(&m_fileWatcher, &QFileSystemWatcher::fileChanged, this, &Canvas::onFileChanged);
+	m_reloadTimer.setSingleShot(true);
+	m_reloadTimer.setInterval(300);
+	connect(&m_reloadTimer, &QTimer::timeout, this, &Canvas::reloadChangedFiles);
 	// Emitted on a worker, so the connection is queued.
 	connect(&m_cache, &ImageCache::decoded, this, &Canvas::onImageDecoded);
 	// Initializing Vulkan and loading the shader cache take a while; the device needs no window.
@@ -912,6 +916,7 @@ void Canvas::syncVisibleItems()
 		m_cache.request(path, target, cell.isActive ? 20 : 10);
 	}
 
+	watchShownFiles();
 	prefetchNeighbors();
 	emitScrollState();
 	emit statusChanged();
@@ -980,6 +985,46 @@ void Canvas::prefetchNeighbors()
 		if (idx < 0 || idx >= n)
 			continue;
 		m_cache.request(m_files[idx], std::nullopt, /*priority=*/-10);
+	}
+}
+
+void Canvas::watchShownFiles()
+{
+	const QStringList watched = m_fileWatcher.files();
+	QStringList gone;
+	for (const QString & path : watched)
+	{
+		if (!m_items.contains(path))
+			gone << path;
+	}
+	if (!gone.isEmpty())
+		m_fileWatcher.removePaths(gone);
+	QStringList added;
+	for (const auto & [path, item] : m_items)
+	{
+		if (!watched.contains(path))
+			added << path;
+	}
+	if (!added.isEmpty())
+		m_fileWatcher.addPaths(added);
+}
+
+void Canvas::onFileChanged(const QString & path)
+{
+	// Programs write a file in several steps; reload it once they are done.
+	m_changedFiles.insert(path);
+	m_reloadTimer.start();
+}
+
+void Canvas::reloadChangedFiles()
+{
+	for (const QString & path : std::exchange(m_changedFiles, {}))
+	{
+		m_cache.invalidate(path);
+		// A program that saves through a new file replaces the watched one, which is no longer watched.
+		m_fileWatcher.addPath(path);
+		if (auto it = m_items.find(path); it != m_items.end())
+			m_cache.request(path, it->second.region, path == activeFilePath() ? 20 : 10);
 	}
 }
 
