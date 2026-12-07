@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cmath>
-#include <functional>
 
 namespace clona::render
 {
@@ -10,7 +9,7 @@ namespace clona::render
 /// wp_color_management_v1 PQ defaults use. libplacebo's PL_COLOR_SDR_WHITE; the renderer asserts they match.
 inline constexpr float sdr_white_nits = 203.0f;
 
-/// Display luminance reported by the platform compositor / windowing system.
+/// Luminance of the display a surface is shown on, as the platform reports it.
 struct display_luminance
 {
 	float min_nits = 0.0f;
@@ -47,28 +46,5 @@ struct output_description
 		return {};
 	return {output_signal::pq, std::round(sdr_white_nits * headroom)};
 }
-
-/// Platform-agnostic external event emitted when the display's HDR/color state changes
-/// (e.g. toggling HDR in KDE/GNOME, adjusting SDR brightness, or moving the window across monitors).
-struct display_color_event
-{
-	display_luminance luminance{};
-};
-
-/// Abstract display color-management backend (Wayland wp_color_management_v1, future X11/DXGI/Cocoa/etc.).
-/// Decouples vulkan_renderer and Canvas from compositor-specific APIs and event loops.
-class display_color_backend
-{
-public:
-	using event_callback = std::function<void(const display_color_event &)>;
-
-	virtual ~display_color_backend() = default;
-
-	[[nodiscard]] virtual bool is_attached() const noexcept = 0;
-	[[nodiscard]] virtual display_luminance luminance() const noexcept = 0;
-
-	/// Registers a listener for external display color/HDR change events.
-	virtual void set_event_callback(event_callback cb) = 0;
-};
 
 } // namespace clona::render

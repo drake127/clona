@@ -5,6 +5,7 @@
 #include "types.h"
 #include "view_layout.h"
 #include "vulkan_renderer.h"
+#include "wayland_surface.h"
 
 #include <QElapsedTimer>
 #include <QFileSystemWatcher>
@@ -13,6 +14,7 @@
 #include <QVector2D>
 #include <QWindow>
 
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -150,7 +152,9 @@ private:
 	bool m_ultraHdrEnabled = true;
 
 	ImageCache m_cache;
+	std::optional<WaylandSurface> m_surface; ///< Outlives the renderer presenting to it.
 	render::vulkan_renderer m_renderer;
+	bool m_rendererFailed = false;
 	QFileSystemWatcher m_dirWatcher;
 
 	LayoutResult m_layout;

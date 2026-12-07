@@ -1,4 +1,4 @@
-#include "display_color_backend.h"
+#include "display.h"
 #include "image_buffer.h"
 #include "image_codec.h"
 #include "test_helpers_io.h"

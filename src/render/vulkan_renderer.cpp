@@ -1,6 +1,4 @@
-#define VK_USE_PLATFORM_WAYLAND_KHR
 #include "vulkan_renderer.h"
-#include "wayland_cm.h"
 
 #include <libplacebo/cache.h>
 #include <libplacebo/colorspace.h>
@@ -372,8 +370,7 @@ bool has_gain_map(const tile_draw & tile) noexcept
 
 struct vulkan_renderer::impl
 {
-	wl_display * wayland_display = nullptr;
-	wl_surface * wayland_surface = nullptr;
+	surface * target_surface = nullptr;
 	std::string cache_path;
 
 	pl_log log = nullptr;
@@ -390,7 +387,6 @@ struct vulkan_renderer::impl
 	// Frame-sized FP16 textures: the scene (see scene_color) and the scene adapted to the display.
 	pl_tex scene_tex = nullptr;
 	pl_tex adapted_tex = nullptr;
-	wayland_color_manager wlcm;
 
 	bool init_failed = false;
 	std::string init_error;
@@ -468,8 +464,7 @@ struct vulkan_renderer::impl
 
 	void destroy() noexcept
 	{
-		// The color management objects tag the wl_surface, which may be destroyed right after this.
-		wlcm.reset();
+		target_surface = nullptr;
 		output.reset();
 		last_req_w = 0;
 		last_req_h = 0;
@@ -790,13 +785,6 @@ std::string vulkan_renderer::init_error() const
 	return impl_ ? impl_->init_error : std::string{};
 }
 
-void vulkan_renderer::set_display_color_event_callback(display_color_backend::event_callback cb)
-{
-	if (!impl_)
-		return;
-	impl_->wlcm.set_event_callback(std::move(cb));
-}
-
 void vulkan_renderer::shutdown() noexcept
 {
 	if (impl_)
@@ -812,69 +800,55 @@ uint64_t vulkan_renderer::compute_icc_signature(std::span<const uint8_t> icc) no
 	return prof.signature;
 }
 
-bool vulkan_renderer::init(wl_display * wayland_display, wl_surface * wayland_surface,
+bool vulkan_renderer::init(std::span<const char * const> surface_extensions, surface & target,
                            const std::string & cache_file_path)
 {
 	if (impl_->renderer)
 		return true;
-	if (impl_->init_failed || !wayland_display || !wayland_surface)
+	if (impl_->init_failed)
 		return false;
 
-	impl_->wayland_display = wayland_display;
-	impl_->wayland_surface = wayland_surface;
+	impl_->target_surface = &target;
 	impl_->cache_path = cache_file_path;
 
 	const auto fail = [this](std::string reason) { return impl_->fail(std::move(reason)); };
 
-	// Step 0: The outputs must be expressible in the compositor's wp_color_management_v1.
-	// Checking up front keeps unsupported requests (fatal protocol errors) from ever being sent.
-	if (const std::string missing = impl_->wlcm.missing_support(wayland_display); !missing.empty())
-	{
-		return fail("The compositor's color management (wp_color_management_v1) does not support: " + missing);
-	}
-
-	// Step 1: Create libplacebo logger and Vulkan instance with Wayland WSI extensions.
-	// VK_EXT_swapchain_colorspace exposes VK_COLOR_SPACE_PASS_THROUGH_EXT, which keeps the WSI out of
-	// wp_color_management_v1 (see Step 4).
+	// Step 1: Create libplacebo logger and Vulkan instance with the WSI extensions of the surface.
+	// VK_EXT_swapchain_colorspace exposes VK_COLOR_SPACE_PASS_THROUGH_EXT, which keeps the WSI from describing the
+	// frames itself (see Step 4).
 	impl_->init_log();
 
-	static constexpr const char * req_exts[] = {
-	    VK_KHR_SURFACE_EXTENSION_NAME,
-	    VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME,
-	};
+	std::vector<const char *> req_exts{VK_KHR_SURFACE_EXTENSION_NAME};
+	req_exts.insert(req_exts.end(), surface_extensions.begin(), surface_extensions.end());
 	static constexpr const char * opt_exts[] = {
 	    VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME,
 	};
 	pl_vk_inst_params inst_params = pl_vk_inst_default_params;
-	inst_params.extensions = req_exts;
-	inst_params.num_extensions = static_cast<int>(std::size(req_exts));
+	inst_params.extensions = req_exts.data();
+	inst_params.num_extensions = static_cast<int>(req_exts.size());
 	inst_params.opt_extensions = opt_exts;
 	inst_params.num_opt_extensions = static_cast<int>(std::size(opt_exts));
 	impl_->inst = pl_vk_inst_create(impl_->log, &inst_params);
 	if (!impl_->inst)
 		return fail("Failed to create a Vulkan instance.");
 
-	// Step 2: Bind Vulkan VkSurfaceKHR directly to Qt's Wayland wl_surface.
-	VkWaylandSurfaceCreateInfoKHR surf_info{};
-	surf_info.sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR;
-	surf_info.display = wayland_display;
-	surf_info.surface = wayland_surface;
-	if (vkCreateWaylandSurfaceKHR(impl_->inst->instance, &surf_info, nullptr, &impl_->surface) != VK_SUCCESS)
-	{
-		return fail("vkCreateWaylandSurfaceKHR failed.");
-	}
+	// Step 2: Let the platform create the Vulkan surface.
+	impl_->surface = target.create_vk_surface(impl_->inst->instance);
+	if (impl_->surface == VK_NULL_HANDLE)
+		return fail("Failed to create the Vulkan surface.");
 
 	// Step 3: Create the libplacebo Vulkan device that can present to the surface, with its cache and renderer.
 	if (!impl_->create_device(impl_->surface))
 		return false;
 
-	// Step 4: wayland_color_manager owns the surface's wp_color_management_surface_v1. With any swapchain color space
-	// other than PASS_THROUGH, Mesa's WSI creates its own one for the same wl_surface (e.g. to tag sRGB on compositors
-	// advertising the sRGB transfer function), and a second one is a fatal protocol error (surface_exists).
+	// Step 4: The surface describes the frames itself (on Wayland with its own wp_color_management_surface_v1). With
+	// any swapchain color space other than PASS_THROUGH, Mesa's WSI creates its own one for the same wl_surface (e.g.
+	// to tag sRGB on compositors advertising the sRGB transfer function), and a second one is a fatal protocol error
+	// (surface_exists).
 	if (!surface_supports_pass_through(impl_->vk->phys_device, impl_->surface))
 	{
 		return fail("The Vulkan surface does not offer VK_COLOR_SPACE_PASS_THROUGH_EXT "
-		            "(required to manage Wayland color management ourselves).");
+		            "(required to describe the frames ourselves).");
 	}
 
 	// Step 5: Create a 16-bit Vulkan swapchain, falling back to 10-bit/8-bit. libplacebo prefers integer formats,
@@ -1029,15 +1003,12 @@ bool vulkan_renderer::render_frame(int req_w, int req_h, downscaler downscaler, 
 	const pl_fmt fmt = sw_frame.fbo->params.format;
 	const int out_bits = fmt ? fmt->component_depth[0] : 8;
 
-	// Describe the output for the display the compositor prefers for the surface, from the next commit on, which
-	// presents the frame encoded for it.
-	impl_->wlcm.track_surface(impl_->wayland_display, impl_->wayland_surface);
-	const display_luminance disp_lum = impl_->wlcm.luminance();
-	const output_description output = output_description_for(disp_lum);
+	// Describe the output for the display the surface is shown on from this frame on, which is encoded for it.
+	const output_description output = output_description_for(impl_->target_surface->display());
 	const bool output_changed = (impl_->output != output);
 	if (output_changed)
 	{
-		impl_->wlcm.attach(impl_->wayland_display, impl_->wayland_surface, output);
+		impl_->target_surface->describe(output);
 		impl_->output = output;
 	}
 

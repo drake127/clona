@@ -317,7 +317,7 @@ bool Canvas::ensureRendererReady()
 {
 	if (m_renderer.is_ready())
 		return true;
-	if (m_renderer.init_failed() || !isExposed())
+	if (m_rendererFailed || !isExposed())
 		return false;
 
 	auto * pni = QGuiApplication::platformNativeInterface();
@@ -328,34 +328,41 @@ bool Canvas::ensureRendererReady()
 	if (!wlDisplay || !wlSurface)
 		return false;
 
+	m_surface.emplace(wlDisplay, wlSurface);
+	if (const std::string & missing = m_surface->missingSupport(); !missing.empty())
+	{
+		m_surface.reset();
+		m_rendererFailed = true;
+		emit rendererFailed(
+		    QStringLiteral("The compositor's color management (wp_color_management_v1) does not support: %1")
+		        .arg(QString::fromStdString(missing)));
+		return false;
+	}
+	m_surface->setDisplayChangedCallback(
+	    [this]
+	    {
+		    QMetaObject::invokeMethod(
+		        this,
+		        [this]
+		        {
+			        scheduleRender();
+			        emit statusChanged();
+		        },
+		        Qt::QueuedConnection);
+	    });
+
 	const QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
 	const std::string cacheFile =
 	    cacheDir.isEmpty() ? std::string{} : (cacheDir + QStringLiteral("/placebo.cache")).toStdString();
 
-	if (!m_renderer.init(wlDisplay, wlSurface, cacheFile))
+	if (!m_renderer.init(WaylandSurface::vulkanExtensions(), *m_surface, cacheFile))
 	{
-		if (m_renderer.init_failed())
+		m_surface.reset();
+		m_rendererFailed = m_renderer.init_failed();
+		if (m_rendererFailed)
 			emit rendererFailed(QString::fromStdString(m_renderer.init_error()));
 		return false;
 	}
-
-	QPointer<Canvas> self(this);
-	m_renderer.set_display_color_event_callback(
-	    [self](const display_color_event &)
-	    {
-		    if (!self)
-			    return;
-		    QMetaObject::invokeMethod(
-		        self,
-		        [self]
-		        {
-			        if (!self)
-				        return;
-			        self->scheduleRender();
-			        emit self->statusChanged();
-		        },
-		        Qt::QueuedConnection);
-	    });
 	return true;
 }
 
@@ -369,6 +376,7 @@ void Canvas::releaseRenderer()
 	}
 	m_items.clear();
 	m_renderer.shutdown();
+	m_surface.reset();
 }
 
 void Canvas::scheduleRender()

@@ -125,24 +125,17 @@ target_link_libraries(clona_io
 add_library(clona_render STATIC
     src/render/vulkan_renderer.cpp
     src/render/vulkan_renderer.h
-    src/render/wayland_cm.cpp
-    src/render/wayland_cm.h
-    src/render/display_color_backend.h
+    src/render/display.h
+    src/render/surface.h
     src/render/types.h
-    "${CM_HDR}"
-    "${CM_SRC}"
 )
-target_include_directories(clona_render
-    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/render"
-    PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
-)
+target_include_directories(clona_render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/render")
 target_compile_options(clona_render PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>)
 target_link_libraries(clona_render
     PUBLIC
         clona_core
-    PRIVATE
         Vulkan::Vulkan
-        PkgConfig::WAYLAND_CLIENT
+    PRIVATE
         PkgConfig::PLACEBO
 )
 
@@ -159,7 +152,12 @@ add_executable(clona
     src/app/photo_item.h
     src/app/view_layout.cpp
     src/app/view_layout.h
+    src/app/wayland_surface.cpp
+    src/app/wayland_surface.h
+    "${CM_HDR}"
+    "${CM_SRC}"
 )
+target_include_directories(clona PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 # Embed data/clona.svg into the binary as :/icons/clona.svg (single source of truth for the app icon).
 qt_add_resources(clona "clona_icons"
@@ -173,6 +171,7 @@ target_compile_options(clona PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wp
 target_link_libraries(clona PRIVATE
     clona_io
     clona_render
+    PkgConfig::WAYLAND_CLIENT
     Qt6::GuiPrivate
     Qt6::Svg
     Qt6::Widgets

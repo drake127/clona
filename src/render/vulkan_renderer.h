@@ -1,7 +1,8 @@
 #pragma once
 
-#include "display_color_backend.h"
+#include "display.h"
 #include "image_buffer.h"
+#include "surface.h"
 #include "types.h"
 
 #include <cstdint>
@@ -10,9 +11,6 @@
 #include <optional>
 #include <span>
 #include <string>
-
-struct wl_display;
-struct wl_surface;
 
 namespace clona::render
 {
@@ -65,10 +63,10 @@ struct frame_metrics
 	bool changed = false;
 };
 
-/// Pure Vulkan + libplacebo + Wayland color-management renderer.
+/// Vulkan + libplacebo renderer presenting to a surface the platform supplies.
 ///
-/// Owns all GPU resources (VkInstance, VkSurfaceKHR, pl_vulkan, pl_swapchain, pl_renderer,
-/// disk-backed pl_cache, and wayland_color_manager). Knows nothing about Qt widgets, input, or files.
+/// Owns all GPU resources (VkInstance, VkSurfaceKHR, pl_vulkan, pl_swapchain, pl_renderer and the disk-backed
+/// pl_cache). Knows nothing about Qt widgets, input, files, or the window system.
 class vulkan_renderer
 {
 public:
@@ -78,12 +76,11 @@ public:
 	vulkan_renderer(const vulkan_renderer &) = delete;
 	vulkan_renderer & operator=(const vulkan_renderer &) = delete;
 
-	/// Initializes Vulkan, libplacebo, and optional disk shader/LUT cache on @p wayland_display / @p wayland_surface.
-	bool init(wl_display * wayland_display, wl_surface * wayland_surface, const std::string & cache_file_path);
-	/// Initializes Vulkan + libplacebo like init(), but without a Wayland surface (offscreen rendering only).
+	/// Initializes Vulkan, libplacebo, and optional disk shader/LUT cache, presenting to @p target, which must outlive
+	/// shutdown(). @p surface_extensions are the instance extensions target.create_vk_surface() needs.
+	bool init(std::span<const char * const> surface_extensions, surface & target, const std::string & cache_file_path);
+	/// Initializes Vulkan + libplacebo like init(), but without a surface (offscreen rendering only).
 	bool init_headless(const std::string & cache_file_path = {});
-	/// Registers a platform-agnostic listener for external display color/HDR change events.
-	void set_display_color_event_callback(display_color_backend::event_callback cb);
 	[[nodiscard]] bool is_ready() const noexcept;
 	[[nodiscard]] bool init_failed() const noexcept;
 	/// Why init() failed, for the user (empty unless init_failed()).
