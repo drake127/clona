@@ -166,12 +166,12 @@ Size FormatCodec::storedSize(const ImageRegion & region, Orientation orientation
 
 std::vector<uint8_t> FormatCodec::stripAlphaToRgb8(const ImageBuffer & rgba8)
 {
-	std::vector<uint8_t> out(static_cast<size_t>(rgba8.width) * static_cast<size_t>(rgba8.height) * 3);
-	for (int y = 0; y < rgba8.height; ++y)
+	std::vector<uint8_t> out(static_cast<size_t>(rgba8.width()) * static_cast<size_t>(rgba8.height()) * 3);
+	for (int y = 0; y < rgba8.height(); ++y)
 	{
 		const uint8_t * s = rgba8.constScanLine(y);
-		uint8_t * d = out.data() + static_cast<size_t>(y) * rgba8.width * 3;
-		for (int x = 0; x < rgba8.width; ++x)
+		uint8_t * d = out.data() + static_cast<size_t>(y) * rgba8.width() * 3;
+		for (int x = 0; x < rgba8.width(); ++x)
 		{
 			d[x * 3 + 0] = s[x * 4 + 0];
 			d[x * 3 + 1] = s[x * 4 + 1];
@@ -183,12 +183,12 @@ std::vector<uint8_t> FormatCodec::stripAlphaToRgb8(const ImageBuffer & rgba8)
 
 std::vector<uint8_t> FormatCodec::stripAlphaToRgb16(const ImageBuffer & rgba16)
 {
-	std::vector<uint8_t> out(static_cast<size_t>(rgba16.width) * static_cast<size_t>(rgba16.height) * 6);
-	for (int y = 0; y < rgba16.height; ++y)
+	std::vector<uint8_t> out(static_cast<size_t>(rgba16.width()) * static_cast<size_t>(rgba16.height()) * 6);
+	for (int y = 0; y < rgba16.height(); ++y)
 	{
 		const auto * s = reinterpret_cast<const uint16_t *>(rgba16.constScanLine(y));
-		auto * d = reinterpret_cast<uint16_t *>(out.data() + static_cast<size_t>(y) * rgba16.width * 6);
-		for (int x = 0; x < rgba16.width; ++x)
+		auto * d = reinterpret_cast<uint16_t *>(out.data() + static_cast<size_t>(y) * rgba16.width() * 6);
+		for (int x = 0; x < rgba16.width(); ++x)
 		{
 			d[x * 3 + 0] = s[x * 4 + 0];
 			d[x * 3 + 1] = s[x * 4 + 1];

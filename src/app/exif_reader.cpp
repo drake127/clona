@@ -76,7 +76,7 @@ ExifSummary summarizeImage(const QString & path, const ImageDocument & doc)
 	// As displayed, for the size of the file rather than of a reduced decoding.
 	const Size source = doc.sourceSize;
 	ImageGeometry geometry = doc.geometry;
-	scaleCrop(geometry, doc.primary.width, doc.primary.height, source.width, source.height);
+	scaleCrop(geometry, doc.primary.width(), doc.primary.height(), source.width, source.height);
 	const int w = geometry.displayWidth(source.width, source.height);
 	const int h = geometry.displayHeight(source.width, source.height);
 	if (w > 0 && h > 0)

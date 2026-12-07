@@ -932,14 +932,14 @@ bool VulkanRenderer::uploadTexture(const ImageBuffer & img, GpuTexture & inOut)
 		return false;
 
 	pl_plane_data data{};
-	data.width = img.width;
-	data.height = img.height;
-	data.row_stride = img.strideBytes;
+	data.width = img.width();
+	data.height = img.height();
+	data.row_stride = img.strideBytes();
 	data.pixels = img.rawData();
 
 	int bits = 8;
 	int numComp = 4;
-	switch (img.format)
+	switch (img.format())
 	{
 	case PixelFormat::Gray8:
 		data.type = PL_FMT_UNORM;
@@ -963,7 +963,7 @@ bool VulkanRenderer::uploadTexture(const ImageBuffer & img, GpuTexture & inOut)
 		bits = 16;
 		break;
 	default:
-		std::println(stderr, "clona: unsupported ImageBuffer format {}", static_cast<int>(img.format));
+		std::println(stderr, "clona: unsupported ImageBuffer format {}", static_cast<int>(img.format()));
 		return false;
 	}
 
@@ -982,10 +982,10 @@ bool VulkanRenderer::uploadTexture(const ImageBuffer & img, GpuTexture & inOut)
 	}
 
 	inOut.tex = const_cast<void *>(static_cast<const void *>(tex));
-	inOut.width = img.width;
-	inOut.height = img.height;
+	inOut.width = img.width();
+	inOut.height = img.height();
 	inOut.srcBits = bits;
-	inOut.hasAlpha = img.hasAlpha;
+	inOut.hasAlpha = img.hasAlpha();
 	for (int c = 0; c < 4; ++c)
 		inOut.componentMap[c] = plane.component_mapping[c];
 	return true;
@@ -1097,7 +1097,7 @@ bool VulkanRenderer::renderOffscreen(std::span<const TileDraw> tiles, int width,
 		out.allocate(width, height, encodeOutput ? PixelFormat::Rgba16 : PixelFormat::Rgba16F, false);
 		pl_tex_transfer_params xfer{};
 		xfer.tex = dstTex;
-		xfer.row_pitch = out.strideBytes;
+		xfer.row_pitch = out.strideBytes();
 		xfer.ptr = out.rawData();
 		downloaded = pl_tex_download(gpu, &xfer);
 	}

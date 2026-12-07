@@ -105,7 +105,7 @@ void renderAndCheckRed(VulkanRenderer & r, const ImageDocument & doc, bool expec
 
 	const auto px = readFp16Pixel(scRgb, kW / 2, kH / 2);
 	const float gain = applyGainMap ? 4.0f : 1.0f;
-	const float alphaScale = doc.primary.hasAlpha
+	const float alphaScale = doc.primary.hasAlpha()
 	                             ? (static_cast<float>(doc.primary.constScanLine(kH / 2)[(kW / 2) * 4 + 3]) / 255.0f)
 	                             : 1.0f;
 	const float scale = gain * alphaScale;
@@ -282,9 +282,10 @@ private slots:
 		QCOMPARE(static_cast<int>(dec->geometry.orientation), orientation);
 		// Some formats pad the stored pixels and crop them back (HEVC aligns HEIC to its block size), so
 		// compare what is presented: the orientation, the cropped size and the pixels inside the crop.
-		const PixelRect shown = dec->geometry.crop.value_or(PixelRect{0, 0, dec->primary.width, dec->primary.height});
-		QCOMPARE(shown.width, src.primary.width);
-		QCOMPARE(shown.height, src.primary.height);
+		const PixelRect shown =
+		    dec->geometry.crop.value_or(PixelRect{0, 0, dec->primary.width(), dec->primary.height()});
+		QCOMPARE(shown.width, src.primary.width());
+		QCOMPARE(shown.height, src.primary.height());
 
 		const ImageBuffer got = dec->primary.convertToRgba8();
 		for (const auto [x, y] : {std::pair{8, 4}, std::pair{24, 4}, std::pair{8, 12}, std::pair{24, 12}})
@@ -349,12 +350,12 @@ private slots:
 		std::unique_ptr<heif_image, decltype(&heif_image_release)> imgGuard(img, heif_image_release);
 		int stride = 0;
 		const uint8_t * plane = heif_image_get_plane_readonly(img, heif_channel_interleaved, &stride);
-		QCOMPARE(presented.width, heif_image_get_width(img, heif_channel_interleaved));
-		QCOMPARE(presented.height, heif_image_get_height(img, heif_channel_interleaved));
-		for (int y = 0; y < presented.height; ++y)
+		QCOMPARE(presented.width(), heif_image_get_width(img, heif_channel_interleaved));
+		QCOMPARE(presented.height(), heif_image_get_height(img, heif_channel_interleaved));
+		for (int y = 0; y < presented.height(); ++y)
 		{
 			QVERIFY2(std::memcmp(presented.constScanLine(y), plane + static_cast<size_t>(y) * stride,
-			                     static_cast<size_t>(presented.width) * 4) == 0,
+			                     static_cast<size_t>(presented.width()) * 4) == 0,
 			         qPrintable(QStringLiteral("Row %1 differs from libheif's transformed decode").arg(y)));
 		}
 
@@ -366,8 +367,8 @@ private slots:
 		QVERIFY2(reenc.has_value(), reenc.has_value() ? "" : reenc.error().c_str());
 		const auto jpeg = decodeFile(fsPath(jpegPath));
 		QVERIFY2(jpeg.has_value(), jpeg.has_value() ? "" : jpeg.error().c_str());
-		QCOMPARE(jpeg->primary.width, dec->geometry.crop->width);
-		QCOMPARE(jpeg->primary.height, dec->geometry.crop->height);
+		QCOMPARE(jpeg->primary.width(), dec->geometry.crop->width);
+		QCOMPARE(jpeg->primary.height(), dec->geometry.crop->height);
 		QVERIFY(!jpeg->geometry.crop.has_value());
 		QCOMPARE(static_cast<int>(jpeg->geometry.orientation), orientation);
 	}
@@ -384,7 +385,7 @@ private slots:
 		avifRGBImageSetDefaults(&rgb, img.get());
 		rgb.format = AVIF_RGB_FORMAT_RGBA;
 		rgb.pixels = const_cast<uint8_t *>(stored.rawData());
-		rgb.rowBytes = static_cast<uint32_t>(stored.strideBytes);
+		rgb.rowBytes = static_cast<uint32_t>(stored.strideBytes());
 		QCOMPARE(avifImageRGBToYUV(img.get(), &rgb), AVIF_RESULT_OK);
 
 		const avifCropRect rect{8, 4, 16, 8};
@@ -406,8 +407,8 @@ private slots:
 
 		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
-		QCOMPARE(dec->primary.width, 32);
-		QCOMPARE(dec->primary.height, 16);
+		QCOMPARE(dec->primary.width(), 32);
+		QCOMPARE(dec->primary.height(), 16);
 		QVERIFY(dec->geometry.crop.has_value());
 		QCOMPARE(dec->geometry.crop->x, 8);
 		QCOMPARE(dec->geometry.crop->y, 4);
@@ -417,8 +418,8 @@ private slots:
 		// the bottom right: the top-left and bottom-right corners swap, a transverse.
 		QCOMPARE(static_cast<int>(dec->geometry.orientation), static_cast<int>(Orientation::Transverse));
 
-		QCOMPARE(dec->geometry.displayWidth(dec->primary.width, dec->primary.height), 8);
-		QCOMPARE(dec->geometry.displayHeight(dec->primary.width, dec->primary.height), 16);
+		QCOMPARE(dec->geometry.displayWidth(dec->primary.width(), dec->primary.height()), 8);
+		QCOMPARE(dec->geometry.displayHeight(dec->primary.width(), dec->primary.height()), 16);
 	}
 
 	void testJpegColorSpaceRoundTrip_data()
@@ -490,8 +491,8 @@ private slots:
 		const auto dec = decodeFile(fsPath(path), ImageRegion{{8, 16}});
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QCOMPARE(dec->geometry.orientation, Orientation::Rotate90);
-		QCOMPARE(dec->primary.width, 16);
-		QCOMPARE(dec->primary.height, 8);
+		QCOMPARE(dec->primary.width(), 16);
+		QCOMPARE(dec->primary.height(), 8);
 		QCOMPARE(dec->sourceSize, (Size{32, 16}));
 
 		QVERIFY_THROWS_EXCEPTION(std::invalid_argument, (void)decodeNow(fsPath(path), ImageRegion{{0, 16}}));
@@ -617,8 +618,8 @@ private slots:
 		const auto dec = decodeFile(fsPath(path), ImageRegion{{10, 10}});
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
 		QVERIFY(dec->gainMap.has_value());
-		QCOMPARE(std::max(dec->primary.width, dec->primary.height), 10);
-		QVERIFY(std::max(dec->gainMap->image.width, dec->gainMap->image.height) <= 10);
+		QCOMPARE(std::max(dec->primary.width(), dec->primary.height()), 10);
+		QVERIFY(std::max(dec->gainMap->image.width(), dec->gainMap->image.height()) <= 10);
 	}
 
 	/// A gain map that libjpeg cannot decode leaves the image and is recorded as ignored.
@@ -676,8 +677,8 @@ private slots:
 
 		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
-		QCOMPARE(dec->primary.format, use16Bit ? PixelFormat::Rgba16 : PixelFormat::Rgba8);
-		QCOMPARE(dec->primary.hasAlpha, withAlpha);
+		QCOMPARE(dec->primary.format(), use16Bit ? PixelFormat::Rgba16 : PixelFormat::Rgba8);
+		QCOMPARE(dec->primary.hasAlpha(), withAlpha);
 		QCOMPARE(estimatePrimaries(dec->color), displayP3 ? ColorPrimaries::DisplayP3 : ColorPrimaries::Bt709);
 		if (withAlpha)
 		{
@@ -696,7 +697,7 @@ private slots:
 
 		const auto dec = decodeFile(path);
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
-		QCOMPARE(dec->primary.width, kW);
+		QCOMPARE(dec->primary.width(), kW);
 	}
 
 	void testWebpColorSpaceRoundTrip_data()
@@ -786,7 +787,7 @@ private slots:
 
 		const auto dec = decodeFile(fsPath(path));
 		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
-		QCOMPARE(dec->primary.format, PixelFormat::Rgba16F);
+		QCOMPARE(dec->primary.format(), PixelFormat::Rgba16F);
 		QCOMPARE(dec->color, src.color);
 
 		ScopedGpuTex tex{m_renderer, {}};

@@ -68,49 +68,49 @@ float sampleChannelF32(const uint8_t * px, PixelFormat fmt, int ch) noexcept
 
 ImageBuffer ImageBuffer::copyRect(const PixelRect & rect) const
 {
-	const int x0 = std::clamp(rect.x, 0, width);
-	const int y0 = std::clamp(rect.y, 0, height);
-	const int x1 = std::clamp(rect.x + rect.width, x0, width);
-	const int y1 = std::clamp(rect.y + rect.height, y0, height);
+	const int x0 = std::clamp(rect.x, 0, m_width);
+	const int y0 = std::clamp(rect.y, 0, m_height);
+	const int x1 = std::clamp(rect.x + rect.width, x0, m_width);
+	const int y1 = std::clamp(rect.y + rect.height, y0, m_height);
 	ImageBuffer dst;
 	if (x1 == x0 || y1 == y0)
 		return dst;
-	dst.allocate(x1 - x0, y1 - y0, format, hasAlpha);
+	dst.allocate(x1 - x0, y1 - y0, m_format, m_hasAlpha);
 	const size_t offset = static_cast<size_t>(x0) * static_cast<size_t>(bpp());
 	for (int y = y0; y < y1; ++y)
 	{
-		std::memcpy(dst.scanLine(y - y0), constScanLine(y) + offset, dst.strideBytes);
+		std::memcpy(dst.scanLine(y - y0), constScanLine(y) + offset, dst.strideBytes());
 	}
 	return dst;
 }
 
 ImageBuffer ImageBuffer::downscaleToFit(int maxWidth, int maxHeight) const
 {
-	if (isEmpty() || maxWidth <= 0 || maxHeight <= 0 || (width <= maxWidth && height <= maxHeight))
+	if (isEmpty() || maxWidth <= 0 || maxHeight <= 0 || (m_width <= maxWidth && m_height <= maxHeight))
 		return *this;
 
-	const double scale = std::min(static_cast<double>(maxWidth) / width, static_cast<double>(maxHeight) / height);
-	const int dstW = std::max(1, static_cast<int>(std::lround(width * scale)));
-	const int dstH = std::max(1, static_cast<int>(std::lround(height * scale)));
+	const double scale = std::min(static_cast<double>(maxWidth) / m_width, static_cast<double>(maxHeight) / m_height);
+	const int dstW = std::max(1, static_cast<int>(std::lround(m_width * scale)));
+	const int dstH = std::max(1, static_cast<int>(std::lround(m_height * scale)));
 
 	// Always produce a clean Rgba8 preview for Browse thumbnails.
-	const ImageBuffer srcRgba = (format == PixelFormat::Rgba8) ? *this : convertToRgba8();
+	const ImageBuffer srcRgba = (m_format == PixelFormat::Rgba8) ? *this : convertToRgba8();
 	ImageBuffer dst;
-	dst.allocate(dstW, dstH, PixelFormat::Rgba8, srcRgba.hasAlpha);
+	dst.allocate(dstW, dstH, PixelFormat::Rgba8, srcRgba.hasAlpha());
 
-	const double rx = static_cast<double>(width) / static_cast<double>(dstW);
-	const double ry = static_cast<double>(height) / static_cast<double>(dstH);
+	const double rx = static_cast<double>(m_width) / static_cast<double>(dstW);
+	const double ry = static_cast<double>(m_height) / static_cast<double>(dstH);
 
 	for (int y = 0; y < dstH; ++y)
 	{
-		const int sy0 = std::clamp(static_cast<int>(std::floor(y * ry)), 0, height - 1);
-		const int sy1 = std::clamp(static_cast<int>(std::ceil((y + 1) * ry)), sy0 + 1, height);
+		const int sy0 = std::clamp(static_cast<int>(std::floor(y * ry)), 0, m_height - 1);
+		const int sy1 = std::clamp(static_cast<int>(std::ceil((y + 1) * ry)), sy0 + 1, m_height);
 		uint8_t * dstRow = dst.scanLine(y);
 
 		for (int x = 0; x < dstW; ++x)
 		{
-			const int sx0 = std::clamp(static_cast<int>(std::floor(x * rx)), 0, width - 1);
-			const int sx1 = std::clamp(static_cast<int>(std::ceil((x + 1) * rx)), sx0 + 1, width);
+			const int sx0 = std::clamp(static_cast<int>(std::floor(x * rx)), 0, m_width - 1);
+			const int sx1 = std::clamp(static_cast<int>(std::ceil((x + 1) * rx)), sx0 + 1, m_width);
 			uint32_t acc[4] = {0, 0, 0, 0};
 			uint32_t cnt = 0;
 			for (int sy = sy0; sy < sy1; ++sy)
@@ -131,7 +131,7 @@ ImageBuffer ImageBuffer::downscaleToFit(int maxWidth, int maxHeight) const
 			d[0] = static_cast<uint8_t>((acc[0] + half) / cnt);
 			d[1] = static_cast<uint8_t>((acc[1] + half) / cnt);
 			d[2] = static_cast<uint8_t>((acc[2] + half) / cnt);
-			d[3] = srcRgba.hasAlpha ? static_cast<uint8_t>((acc[3] + half) / cnt) : 255;
+			d[3] = srcRgba.hasAlpha() ? static_cast<uint8_t>((acc[3] + half) / cnt) : 255;
 		}
 	}
 	return dst;
@@ -139,25 +139,25 @@ ImageBuffer ImageBuffer::downscaleToFit(int maxWidth, int maxHeight) const
 
 ImageBuffer ImageBuffer::convertToRgba8() const
 {
-	if (isEmpty() || format == PixelFormat::Rgba8)
+	if (isEmpty() || m_format == PixelFormat::Rgba8)
 		return *this;
 	ImageBuffer dst;
-	dst.allocate(width, height, PixelFormat::Rgba8, hasAlpha);
+	dst.allocate(m_width, m_height, PixelFormat::Rgba8, m_hasAlpha);
 	const int srcBpp = bpp();
-	for (int y = 0; y < height; ++y)
+	for (int y = 0; y < m_height; ++y)
 	{
 		const uint8_t * srcRow = constScanLine(y);
 		uint8_t * dstRow = dst.scanLine(y);
-		for (int x = 0; x < width; ++x)
+		for (int x = 0; x < m_width; ++x)
 		{
 			const uint8_t * s = srcRow + x * srcBpp;
 			uint8_t * d = dstRow + x * 4;
 			for (int c = 0; c < 4; ++c)
 			{
-				const float v = std::clamp(sampleChannelF32(s, format, c), 0.0f, 1.0f);
+				const float v = std::clamp(sampleChannelF32(s, m_format, c), 0.0f, 1.0f);
 				d[c] = static_cast<uint8_t>(std::lround(v * 255.0f));
 			}
-			if (!hasAlpha)
+			if (!m_hasAlpha)
 				d[3] = 255;
 		}
 	}
@@ -166,25 +166,25 @@ ImageBuffer ImageBuffer::convertToRgba8() const
 
 ImageBuffer ImageBuffer::convertToRgba16() const
 {
-	if (isEmpty() || format == PixelFormat::Rgba16)
+	if (isEmpty() || m_format == PixelFormat::Rgba16)
 		return *this;
 	ImageBuffer dst;
-	dst.allocate(width, height, PixelFormat::Rgba16, hasAlpha);
+	dst.allocate(m_width, m_height, PixelFormat::Rgba16, m_hasAlpha);
 	const int srcBpp = bpp();
-	for (int y = 0; y < height; ++y)
+	for (int y = 0; y < m_height; ++y)
 	{
 		const uint8_t * srcRow = constScanLine(y);
 		auto * dstRow = reinterpret_cast<uint16_t *>(dst.scanLine(y));
-		for (int x = 0; x < width; ++x)
+		for (int x = 0; x < m_width; ++x)
 		{
 			const uint8_t * s = srcRow + x * srcBpp;
 			uint16_t * d = dstRow + x * 4;
 			for (int c = 0; c < 4; ++c)
 			{
-				const float v = std::clamp(sampleChannelF32(s, format, c), 0.0f, 1.0f);
+				const float v = std::clamp(sampleChannelF32(s, m_format, c), 0.0f, 1.0f);
 				d[c] = static_cast<uint16_t>(std::lround(v * 65535.0f));
 			}
-			if (!hasAlpha)
+			if (!m_hasAlpha)
 				d[3] = 65535;
 		}
 	}
@@ -193,24 +193,24 @@ ImageBuffer ImageBuffer::convertToRgba16() const
 
 ImageBuffer ImageBuffer::convertToRgba16F() const
 {
-	if (isEmpty() || format == PixelFormat::Rgba16F)
+	if (isEmpty() || m_format == PixelFormat::Rgba16F)
 		return *this;
 	ImageBuffer dst;
-	dst.allocate(width, height, PixelFormat::Rgba16F, hasAlpha);
+	dst.allocate(m_width, m_height, PixelFormat::Rgba16F, m_hasAlpha);
 	const int srcBpp = bpp();
-	std::vector<_Float16> rowHalf(static_cast<size_t>(width) * 4);
-	for (int y = 0; y < height; ++y)
+	std::vector<_Float16> rowHalf(static_cast<size_t>(m_width) * 4);
+	for (int y = 0; y < m_height; ++y)
 	{
 		const uint8_t * srcRow = constScanLine(y);
-		for (int x = 0; x < width; ++x)
+		for (int x = 0; x < m_width; ++x)
 		{
 			const uint8_t * s = srcRow + x * srcBpp;
 			_Float16 * d = rowHalf.data() + x * 4;
 			for (int c = 0; c < 4; ++c)
 			{
-				d[c] = static_cast<_Float16>(sampleChannelF32(s, format, c));
+				d[c] = static_cast<_Float16>(sampleChannelF32(s, m_format, c));
 			}
-			if (!hasAlpha)
+			if (!m_hasAlpha)
 				d[3] = static_cast<_Float16>(1.0f);
 		}
 		std::memcpy(dst.scanLine(y), rowHalf.data(), rowHalf.size() * sizeof(_Float16));

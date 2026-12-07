@@ -167,9 +167,9 @@ bool pngWriteImage(png_structp png, png_infop info, FILE * fp, const ImageBuffer
 
 	png_init_io(png, fp);
 	png_set_compression_level(png, 9);
-	png_set_IHDR(png, info, static_cast<png_uint_32>(src.width), static_cast<png_uint_32>(src.height), use16 ? 16 : 8,
-	             hasAlpha ? PNG_COLOR_TYPE_RGBA : PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT,
-	             PNG_FILTER_TYPE_DEFAULT);
+	png_set_IHDR(png, info, static_cast<png_uint_32>(src.width()), static_cast<png_uint_32>(src.height()),
+	             use16 ? 16 : 8, hasAlpha ? PNG_COLOR_TYPE_RGBA : PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE,
+	             PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
 	if (!icc.empty())
 	{
 		png_set_iCCP(png, info, "ICC Profile", PNG_COMPRESSION_TYPE_BASE, icc.data(),
@@ -177,13 +177,13 @@ bool pngWriteImage(png_structp png, png_infop info, FILE * fp, const ImageBuffer
 	}
 	png_write_info(png, info);
 
-	for (int y = 0; y < src.height; ++y)
+	for (int y = 0; y < src.height(); ++y)
 	{
 		if (use16)
 		{
 			const int ch = hasAlpha ? 4 : 3;
 			const auto * s = reinterpret_cast<const uint16_t *>(src.constScanLine(y));
-			for (int x = 0; x < src.width; ++x)
+			for (int x = 0; x < src.width(); ++x)
 			{
 				for (int c = 0; c < ch; ++c)
 				{
@@ -201,7 +201,7 @@ bool pngWriteImage(png_structp png, png_infop info, FILE * fp, const ImageBuffer
 		else
 		{
 			const uint8_t * s = src.constScanLine(y);
-			for (int x = 0; x < src.width; ++x)
+			for (int x = 0; x < src.width(); ++x)
 			{
 				rowBuf[x * 3 + 0] = s[x * 4 + 0];
 				rowBuf[x * 3 + 1] = s[x * 4 + 1];
@@ -267,11 +267,11 @@ public:
 	void encode(const std::filesystem::path & dstPath, const ImageDocument & doc, const ExportSettings & settings,
 	            const PreparedMetadata & meta) const override
 	{
-		const bool use16 = (doc.primary.format != PixelFormat::Rgba8 && doc.primary.format != PixelFormat::Gray8);
-		const bool hasAlpha = doc.primary.hasAlpha;
+		const bool use16 = (doc.primary.format() != PixelFormat::Rgba8 && doc.primary.format() != PixelFormat::Gray8);
+		const bool hasAlpha = doc.primary.hasAlpha();
 		const ImageBuffer src = use16 ? doc.primary.convertToRgba16() : doc.primary.convertToRgba8();
 		// Scratch row for 16-bit byte swapping / alpha stripping, allocated before the setjmp step.
-		std::vector<uint8_t> rowBuf(static_cast<size_t>(src.width) * (hasAlpha ? 4 : 3) * (use16 ? 2 : 1));
+		std::vector<uint8_t> rowBuf(static_cast<size_t>(src.width()) * (hasAlpha ? 4 : 3) * (use16 ? 2 : 1));
 		const std::span<const uint8_t> icc = settings.stripIcc ? std::span<const uint8_t>{} : iccBytes(doc.color);
 
 		{

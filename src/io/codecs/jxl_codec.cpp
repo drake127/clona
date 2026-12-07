@@ -333,13 +333,13 @@ std::vector<uint8_t> encodeJxlGainMapCodestream(const ImageBuffer & gmImg)
 	if (!enc)
 		throw EncoderError("Failed to create JxlEncoder for gain map.");
 
-	const bool isGray = (gmImg.format == PixelFormat::Gray8);
+	const bool isGray = (gmImg.format() == PixelFormat::Gray8);
 	const ImageBuffer src = isGray ? gmImg : gmImg.convertToRgba8();
 
 	JxlBasicInfo info{};
 	JxlEncoderInitBasicInfo(&info);
-	info.xsize = static_cast<uint32_t>(src.width);
-	info.ysize = static_cast<uint32_t>(src.height);
+	info.xsize = static_cast<uint32_t>(src.width());
+	info.ysize = static_cast<uint32_t>(src.height());
 	info.bits_per_sample = 8;
 	info.num_color_channels = isGray ? 1 : 3;
 	info.uses_original_profile = JXL_TRUE;
@@ -410,15 +410,15 @@ public:
 			throw EncoderError("Failed to enable JXL container boxes.");
 		}
 
-		const bool useAlpha = doc.primary.hasAlpha;
+		const bool useAlpha = doc.primary.hasAlpha();
 		const bool lossless = settings.jxlLossless;
 		// Quality 100 maps to distance 0 in libjxl, which requires the original profile just like lossless mode.
 		const bool distanceZero = lossless || settings.jxlQuality >= 100;
 
 		JxlBasicInfo basicInfo{};
 		JxlEncoderInitBasicInfo(&basicInfo);
-		basicInfo.xsize = static_cast<uint32_t>(doc.primary.width);
-		basicInfo.ysize = static_cast<uint32_t>(doc.primary.height);
+		basicInfo.xsize = static_cast<uint32_t>(doc.primary.width());
+		basicInfo.ysize = static_cast<uint32_t>(doc.primary.height());
 		basicInfo.orientation = static_cast<JxlOrientation>(doc.geometry.orientation);
 		basicInfo.num_color_channels = 3;
 		basicInfo.num_extra_channels = useAlpha ? 1 : 0;
@@ -428,7 +428,7 @@ public:
 		std::vector<uint8_t> tightBuf;
 		ImageBuffer converted;
 
-		if (lossless && (doc.primary.format == PixelFormat::Rgba8 || doc.primary.format == PixelFormat::Gray8))
+		if (lossless && (doc.primary.format() == PixelFormat::Rgba8 || doc.primary.format() == PixelFormat::Gray8))
 		{
 			converted = doc.primary.convertToRgba8();
 			basicInfo.bits_per_sample = 8;

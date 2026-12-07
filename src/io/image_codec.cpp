@@ -122,12 +122,12 @@ const FormatCodec * codecForBytes(std::span<const uint8_t> head)
 void fitInto(ImageDocument & doc, const ImageRegion & region)
 {
 	const Size fit = FormatCodec::storedSize(region, doc.geometry.orientation);
-	const int w = doc.primary.width;
-	const int h = doc.primary.height;
+	const int w = doc.primary.width();
+	const int h = doc.primary.height();
 	doc.primary = doc.primary.downscaleToFit(fit.width, fit.height);
-	scaleCrop(doc.geometry, w, h, doc.primary.width, doc.primary.height);
+	scaleCrop(doc.geometry, w, h, doc.primary.width(), doc.primary.height());
 	if (doc.gainMap)
-		doc.gainMap->image = doc.gainMap->image.downscaleToFit(doc.primary.width, doc.primary.height);
+		doc.gainMap->image = doc.gainMap->image.downscaleToFit(doc.primary.width(), doc.primary.height());
 }
 
 ImageDocument decodeFile(const std::filesystem::path & path, const std::optional<ImageRegion> & region,
@@ -154,7 +154,7 @@ ImageDocument decodeFile(const std::filesystem::path & path, const std::optional
 		doc.ignored.insert(doc.ignored.begin(), ignored.begin(), ignored.end());
 	}
 	if (doc.sourceSize == Size{})
-		doc.sourceSize = Size{doc.primary.width, doc.primary.height};
+		doc.sourceSize = Size{doc.primary.width(), doc.primary.height()};
 	if (region)
 		fitInto(doc, *region);
 	return doc;
@@ -177,8 +177,8 @@ void encodeFile(const std::filesystem::path & dstPath, const ImageDocument & doc
 		if (cropped.gainMap && !cropped.gainMap->image.isEmpty())
 		{
 			ImageGeometry gainGeometry = doc.geometry;
-			scaleCrop(gainGeometry, doc.primary.width, doc.primary.height, doc.gainMap->image.width,
-			          doc.gainMap->image.height);
+			scaleCrop(gainGeometry, doc.primary.width(), doc.primary.height(), doc.gainMap->image.width(),
+			          doc.gainMap->image.height());
 			cropped.gainMap->image = doc.gainMap->image.copyRect(*gainGeometry.crop);
 		}
 		cropped.geometry.crop.reset();
@@ -189,7 +189,7 @@ void encodeFile(const std::filesystem::path & dstPath, const ImageDocument & doc
 
 	const bool stripGContainer = (format != ExportFormat::Jpeg);
 	const codecs::PreparedMetadata meta =
-	    FormatCodec::prepareMetadata(doc.metadata, settings.stripExif, doc.primary.width, doc.primary.height,
+	    FormatCodec::prepareMetadata(doc.metadata, settings.stripExif, doc.primary.width(), doc.primary.height(),
 		                             doc.geometry.orientation, stripGContainer);
 	codec.encode(dstPath, doc, settings, meta);
 }

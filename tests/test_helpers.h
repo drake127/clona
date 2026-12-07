@@ -221,15 +221,15 @@ inline core::ImageBuffer makeQuadrantGray8(int w, int h)
 /// @p orientation, reading for every display pixel (x, y) the stored pixel the EXIF table names.
 inline core::ImageBuffer orientOnCpu(const core::ImageBuffer & stored, core::Orientation orientation)
 {
-	const int w = stored.width;
-	const int h = stored.height;
+	const int w = stored.width();
+	const int h = stored.height();
 	const bool swap = static_cast<int>(orientation) >= 5;
 	core::ImageBuffer out;
-	out.allocate(swap ? h : w, swap ? w : h, stored.format, stored.hasAlpha);
+	out.allocate(swap ? h : w, swap ? w : h, stored.format(), stored.hasAlpha());
 	const int bpp = stored.bpp();
-	for (int y = 0; y < out.height; ++y)
+	for (int y = 0; y < out.height(); ++y)
 	{
-		for (int x = 0; x < out.width; ++x)
+		for (int x = 0; x < out.width(); ++x)
 		{
 			int sx = x;
 			int sy = y;
@@ -274,17 +274,17 @@ inline core::ImageBuffer orientOnCpu(const core::ImageBuffer & stored, core::Ori
 /// mapDisplayRectToStored(), as a reference for decoders and the renderer.
 inline core::ImageBuffer presentOnCpu(const core::ImageBuffer & stored, const core::ImageGeometry & geometry)
 {
-	const int w = geometry.displayWidth(stored.width, stored.height);
-	const int h = geometry.displayHeight(stored.width, stored.height);
+	const int w = geometry.displayWidth(stored.width(), stored.height());
+	const int h = geometry.displayHeight(stored.width(), stored.height());
 	core::ImageBuffer out;
-	out.allocate(w, h, core::PixelFormat::Rgba8, stored.hasAlpha);
+	out.allocate(w, h, core::PixelFormat::Rgba8, stored.hasAlpha());
 	for (int y = 0; y < h; ++y)
 	{
 		for (int x = 0; x < w; ++x)
 		{
 			const core::RectF pixel{static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + 1),
 			                        static_cast<float>(y + 1)};
-			const core::RectF s = core::mapDisplayRectToStored(geometry, stored.width, stored.height, pixel).crop;
+			const core::RectF s = core::mapDisplayRectToStored(geometry, stored.width(), stored.height(), pixel).crop;
 			const int sx = static_cast<int>(std::min(s.x0, s.x1));
 			const int sy = static_cast<int>(std::min(s.y0, s.y1));
 			std::memcpy(out.scanLine(y) + x * 4, stored.constScanLine(sy) + sx * 4, 4);

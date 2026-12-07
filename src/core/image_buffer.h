@@ -54,36 +54,67 @@ enum class TransferFunction : uint8_t
 	Hlg = 18,    ///< ARIB STD-B67 (Rec.2100 HLG).
 };
 
-/// Contiguous, reference-counted pixel buffer for images and gain maps (zero-copy across cache & UI,
-/// uninitialized overwrite allocation with zero memset overhead).
-struct ImageBuffer
+/// Pixels of an image or gain map, in rows of strideBytes(). Copies share the pixels until one of them writes
+/// through a non-const accessor, which first copies them.
+class ImageBuffer
 {
-	int width = 0;
-	int height = 0;
-	PixelFormat format = PixelFormat::Rgba8;
-	bool hasAlpha = false;
-	size_t strideBytes = 0;
-	size_t byteCount = 0;
-	std::shared_ptr<uint8_t[]> data;
+public:
+	[[nodiscard]] int width() const noexcept { return m_width; }
+	[[nodiscard]] int height() const noexcept { return m_height; }
+	[[nodiscard]] PixelFormat format() const noexcept { return m_format; }
+	[[nodiscard]] bool hasAlpha() const noexcept { return m_hasAlpha; }
+	[[nodiscard]] size_t strideBytes() const noexcept { return m_strideBytes; }
+	[[nodiscard]] size_t sizeInBytes() const noexcept { return m_byteCount; }
+	[[nodiscard]] bool isEmpty() const noexcept { return m_width <= 0 || m_height <= 0 || !m_data; }
+	[[nodiscard]] int bpp() const noexcept { return bytesPerPixel(m_format); }
+	[[nodiscard]] bool isFloat() const noexcept { return m_format == PixelFormat::Rgba16F; }
 
-	[[nodiscard]] bool isEmpty() const noexcept { return width <= 0 || height <= 0 || !data || byteCount == 0; }
-
-	[[nodiscard]] static int channelCount(PixelFormat fmt) noexcept { return (fmt == PixelFormat::Gray8) ? 1 : 4; }
-
-	[[nodiscard]] static int bitsPerChannel(PixelFormat fmt) noexcept
+	[[nodiscard]] const uint8_t * rawData() const noexcept { return m_data.get(); }
+	[[nodiscard]] uint8_t * rawData()
 	{
-		switch (fmt)
-		{
-		case PixelFormat::Gray8:
-		case PixelFormat::Rgba8:
-			return 8;
-		case PixelFormat::Rgba16:
-		case PixelFormat::Rgba16F:
-			return 16;
-		}
-		return 8;
+		detach();
+		return m_data.get();
+	}
+	[[nodiscard]] const uint8_t * constScanLine(int y) const noexcept
+	{
+		return m_data.get() + static_cast<size_t>(y) * m_strideBytes;
+	}
+	[[nodiscard]] uint8_t * scanLine(int y)
+	{
+		detach();
+		return m_data.get() + static_cast<size_t>(y) * m_strideBytes;
 	}
 
+	/// Allocates an uninitialized @p w x @p h buffer (non-positive dimensions yield an empty buffer).
+	/// Throws std::bad_alloc on OOM, or std::bad_array_new_length when the size is not representable.
+	void allocate(int w, int h, PixelFormat fmt, bool alpha = false)
+	{
+		const size_t stride = (w > 0) ? static_cast<size_t>(w) * static_cast<size_t>(bytesPerPixel(fmt)) : 0;
+		const size_t rows = (h > 0) ? static_cast<size_t>(h) : 0;
+		if (rows != 0 && stride > std::numeric_limits<size_t>::max() / rows)
+			throw std::bad_array_new_length();
+		const size_t bytes = stride * rows;
+		m_data = (bytes > 0) ? std::make_shared_for_overwrite<uint8_t[]>(bytes) : nullptr;
+		m_width = w;
+		m_height = h;
+		m_format = fmt;
+		m_hasAlpha = alpha && (fmt != PixelFormat::Gray8);
+		m_strideBytes = stride;
+		m_byteCount = bytes;
+	}
+
+	/// Box-filtered Rgba8 copy that fits within @p maxWidth x @p maxHeight (preserving aspect ratio).
+	[[nodiscard]] ImageBuffer downscaleToFit(int maxWidth, int maxHeight) const;
+
+	/// Copies the pixels inside @p rect (clamped to the image) without resampling.
+	[[nodiscard]] ImageBuffer copyRect(const PixelRect & rect) const;
+
+	/// Format conversion helpers.
+	[[nodiscard]] ImageBuffer convertToRgba8() const;
+	[[nodiscard]] ImageBuffer convertToRgba16() const;
+	[[nodiscard]] ImageBuffer convertToRgba16F() const;
+
+private:
 	[[nodiscard]] static int bytesPerPixel(PixelFormat fmt) noexcept
 	{
 		switch (fmt)
@@ -99,61 +130,24 @@ struct ImageBuffer
 		return 4;
 	}
 
-	[[nodiscard]] static bool isFloatFormat(PixelFormat fmt) noexcept { return fmt == PixelFormat::Rgba16F; }
-
-	[[nodiscard]] int channels() const noexcept { return channelCount(format); }
-	[[nodiscard]] int bits() const noexcept { return bitsPerChannel(format); }
-	[[nodiscard]] int bpp() const noexcept { return bytesPerPixel(format); }
-	[[nodiscard]] bool isFloat() const noexcept { return isFloatFormat(format); }
-	[[nodiscard]] size_t sizeInBytes() const noexcept { return byteCount; }
-	[[nodiscard]] uint8_t * rawData() noexcept { return data.get(); }
-	[[nodiscard]] const uint8_t * rawData() const noexcept { return data.get(); }
-
-	/// Allocates an uninitialized @p w x @p h buffer (non-positive dimensions yield an empty buffer).
-	/// Throws std::bad_alloc on OOM, or std::bad_array_new_length when the size is not representable.
-	void allocate(int w, int h, PixelFormat fmt, bool alpha = false)
-	{
-		const size_t stride = (w > 0) ? static_cast<size_t>(w) * static_cast<size_t>(bytesPerPixel(fmt)) : 0;
-		const size_t rows = (h > 0) ? static_cast<size_t>(h) : 0;
-		if (rows != 0 && stride > std::numeric_limits<size_t>::max() / rows)
-			throw std::bad_array_new_length();
-		const size_t bytes = stride * rows;
-		data = (bytes > 0) ? std::make_shared_for_overwrite<uint8_t[]>(bytes) : nullptr;
-		width = w;
-		height = h;
-		format = fmt;
-		hasAlpha = alpha && (fmt != PixelFormat::Gray8);
-		strideBytes = stride;
-		byteCount = bytes;
-	}
-
-	/// Ensures unique ownership before mutating pixels in-place (copy-on-write).
+	/// Copies the pixels if another buffer shares them.
 	void detach()
 	{
-		if (data && data.use_count() > 1 && byteCount > 0)
+		if (m_data && m_data.use_count() > 1)
 		{
-			auto copy = std::make_shared_for_overwrite<uint8_t[]>(byteCount);
-			std::memcpy(copy.get(), data.get(), byteCount);
-			data = std::move(copy);
+			auto copy = std::make_shared_for_overwrite<uint8_t[]>(m_byteCount);
+			std::memcpy(copy.get(), m_data.get(), m_byteCount);
+			m_data = std::move(copy);
 		}
 	}
 
-	[[nodiscard]] uint8_t * scanLine(int y) noexcept { return data.get() + static_cast<size_t>(y) * strideBytes; }
-	[[nodiscard]] const uint8_t * constScanLine(int y) const noexcept
-	{
-		return data.get() + static_cast<size_t>(y) * strideBytes;
-	}
-
-	/// Box-filtered Rgba8 copy that fits within @p maxWidth x @p maxHeight (preserving aspect ratio).
-	[[nodiscard]] ImageBuffer downscaleToFit(int maxWidth, int maxHeight) const;
-
-	/// Copies the pixels inside @p rect (clamped to the image) without resampling.
-	[[nodiscard]] ImageBuffer copyRect(const PixelRect & rect) const;
-
-	/// Format conversion helpers.
-	[[nodiscard]] ImageBuffer convertToRgba8() const;
-	[[nodiscard]] ImageBuffer convertToRgba16() const;
-	[[nodiscard]] ImageBuffer convertToRgba16F() const;
+	int m_width = 0;
+	int m_height = 0;
+	PixelFormat m_format = PixelFormat::Rgba8;
+	bool m_hasAlpha = false;
+	size_t m_strideBytes = 0;
+	size_t m_byteCount = 0;
+	std::shared_ptr<uint8_t[]> m_data;
 };
 
 /// Colorimetric metadata associated with an ImageBuffer.

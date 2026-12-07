@@ -36,7 +36,7 @@ public:
 		ImageDocument doc;
 		doc.primary.allocate(w, h, PixelFormat::Rgba8, (flags & ALPHA_FLAG) != 0);
 		if (!WebPDecodeRGBAInto(bytes.data(), bytes.size(), doc.primary.rawData(), doc.primary.sizeInBytes(),
-		                        static_cast<int>(doc.primary.strideBytes)))
+		                        static_cast<int>(doc.primary.strideBytes())))
 		{
 			throw WebpError("libwebp cannot decode the image.", VP8_STATUS_BITSTREAM_ERROR);
 		}
@@ -63,14 +63,14 @@ public:
 
 		if (settings.webpLossless)
 		{
-			webpSize = WebPEncodeLosslessRGBA(src.rawData(), src.width, src.height, static_cast<int>(src.strideBytes),
-			                                  &webpOut);
+			webpSize = WebPEncodeLosslessRGBA(src.rawData(), src.width(), src.height(),
+			                                  static_cast<int>(src.strideBytes()), &webpOut);
 		}
 		else
 		{
 			const float q = static_cast<float>(std::clamp(settings.webpQuality, 1, 100));
-			webpSize =
-			    WebPEncodeRGBA(src.rawData(), src.width, src.height, static_cast<int>(src.strideBytes), q, &webpOut);
+			webpSize = WebPEncodeRGBA(src.rawData(), src.width(), src.height(), static_cast<int>(src.strideBytes()), q,
+			                          &webpOut);
 		}
 		if (!webpOut || webpSize == 0)
 			throw EncoderError("WebPEncode failed.");

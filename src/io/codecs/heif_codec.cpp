@@ -305,8 +305,8 @@ public:
 
 		const ImageBuffer src = doc.primary.convertToRgba8();
 		heif_image * hImg = nullptr;
-		if (heif_image_create(src.width, src.height, heif_colorspace_RGB,
-		                      src.hasAlpha ? heif_chroma_interleaved_RGBA : heif_chroma_interleaved_RGB, &hImg)
+		if (heif_image_create(src.width(), src.height(), heif_colorspace_RGB,
+		                      src.hasAlpha() ? heif_chroma_interleaved_RGBA : heif_chroma_interleaved_RGB, &hImg)
 		            .code != heif_error_Ok ||
 		    !hImg)
 		{
@@ -314,27 +314,28 @@ public:
 		}
 		std::unique_ptr<heif_image, decltype(&heif_image_release)> imgGuard(hImg, heif_image_release);
 
-		if (heif_image_add_plane(hImg, heif_channel_interleaved, src.width, src.height, 8).code != heif_error_Ok)
+		if (heif_image_add_plane(hImg, heif_channel_interleaved, src.width(), src.height(), 8).code != heif_error_Ok)
 		{
 			throw EncoderError("heif_image_add_plane failed.");
 		}
 		int stride = 0;
 		uint8_t * dst = heif_image_get_plane(hImg, heif_channel_interleaved, &stride);
-		if (src.hasAlpha)
+		if (src.hasAlpha())
 		{
-			for (int y = 0; y < src.height; ++y)
+			for (int y = 0; y < src.height(); ++y)
 			{
 				std::memcpy(dst + static_cast<size_t>(y) * stride, src.constScanLine(y),
-				            static_cast<size_t>(src.width) * 4);
+				            static_cast<size_t>(src.width()) * 4);
 			}
 		}
 		else
 		{
 			const std::vector<uint8_t> rgb = stripAlphaToRgb8(src);
-			for (int y = 0; y < src.height; ++y)
+			for (int y = 0; y < src.height(); ++y)
 			{
-				std::memcpy(dst + static_cast<size_t>(y) * stride, rgb.data() + static_cast<size_t>(y) * src.width * 3,
-				            static_cast<size_t>(src.width) * 3);
+				std::memcpy(dst + static_cast<size_t>(y) * stride,
+				            rgb.data() + static_cast<size_t>(y) * src.width() * 3,
+				            static_cast<size_t>(src.width()) * 3);
 			}
 		}
 

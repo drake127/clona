@@ -248,8 +248,8 @@ private slots:
 
 		ImageBuffer down;
 		QVERIFY(renderTile(m_renderer, tile, down, std::nullopt, false, false, kW / 2, kH / 2, downscaler));
-		QCOMPARE(down.width, kW / 2);
-		QCOMPARE(down.height, kH / 2);
+		QCOMPARE(down.width(), kW / 2);
+		QCOMPARE(down.height(), kH / 2);
 
 		// Sample interior away from border clamping; linear average of 0.0 and 1.0 must be ~0.50 (gamma-space would be
 		// ~0.214!).
@@ -383,7 +383,7 @@ private slots:
 
 		const auto docRes = decodeFile(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
-		QCOMPARE(docRes->primary.format, PixelFormat::Rgba16);
+		QCOMPARE(docRes->primary.format(), PixelFormat::Rgba16);
 
 		TexGuard tex{m_renderer, {}};
 		QVERIFY(m_renderer.uploadTexture(docRes->primary, tex.tex));
@@ -574,7 +574,7 @@ private slots:
 
 		const auto docRes = decodeFile(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
-		QCOMPARE(docRes->primary.format, PixelFormat::Rgba16F);
+		QCOMPARE(docRes->primary.format(), PixelFormat::Rgba16F);
 		const ColorInfo linearP3 = ParametricColor{ColorPrimaries::DisplayP3, TransferFunction::Linear, {}};
 		QCOMPARE(docRes->color, linearP3);
 
@@ -818,7 +818,7 @@ private slots:
 
 		ImageBuffer out;
 		QVERIFY(renderTile(m_renderer, tile, out, displayWithHeadroom(headroom), true));
-		QCOMPARE(out.format, PixelFormat::Rgba16);
+		QCOMPARE(out.format(), PixelFormat::Rgba16);
 		for (int p = 0; p < 3; ++p)
 		{
 			const auto * px = reinterpret_cast<const uint16_t *>(out.constScanLine(kPS / 2)) + (p * kPS + kPS / 2) * 4;
@@ -875,8 +875,8 @@ private slots:
 
 		const auto docRes = decodeFile(fsPath(path), ImageRegion{{64, 64}});
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
-		QCOMPARE(docRes->primary.width, 64);
-		QCOMPARE(docRes->primary.height, 32);
+		QCOMPARE(docRes->primary.width(), 64);
+		QCOMPARE(docRes->primary.height(), 32);
 
 		const ImageBuffer rgba8 = docRes->primary.convertToRgba8();
 		const uint8_t * px = rgba8.constScanLine(16) + 32 * 4;

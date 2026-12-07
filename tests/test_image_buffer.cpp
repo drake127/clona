@@ -102,25 +102,22 @@ class TestImageBuffer : public QObject
 	Q_OBJECT
 
 private slots:
-	void testAllocateAndDetachCopyOnWrite()
+	void testAllocateAndCopyOnWrite()
 	{
 		ImageBuffer a;
 		QVERIFY(a.isEmpty());
 		a.allocate(4, 3, PixelFormat::Rgba16F, true);
 		QVERIFY(!a.isEmpty());
-		QCOMPARE(a.channels(), 4);
-		QCOMPARE(a.bits(), 16);
 		QCOMPARE(a.bpp(), 8);
 		QVERIFY(a.isFloat());
-		QCOMPARE(a.strideBytes, size_t{32});
+		QCOMPARE(a.strideBytes(), size_t{32});
 		QCOMPARE(a.sizeInBytes(), size_t{96});
 
 		a.scanLine(0)[0] = 42;
-		ImageBuffer b = a; // shallow copy shares data
-		QCOMPARE(a.rawData(), b.rawData());
-		b.detach();
-		QVERIFY(a.rawData() != b.rawData());
-		b.scanLine(0)[0] = 99;
+		ImageBuffer b = a; // copies share the pixels
+		QCOMPARE(std::as_const(a).rawData(), std::as_const(b).rawData());
+		b.scanLine(0)[0] = 99; // until one of them writes
+		QVERIFY(std::as_const(a).rawData() != std::as_const(b).rawData());
 		QCOMPARE(a.constScanLine(0)[0], uint8_t{42});
 		QCOMPARE(b.constScanLine(0)[0], uint8_t{99});
 	}
@@ -154,8 +151,8 @@ private slots:
 		QFETCH(int, expBotLeft);
 
 		const ImageBuffer out = test_helpers::orientOnCpu(make2x3Rgba8Pattern(), *orientationFromExif(orientation));
-		QCOMPARE(out.width, expW);
-		QCOMPARE(out.height, expH);
+		QCOMPARE(out.width(), expW);
+		QCOMPARE(out.height(), expH);
 		QCOMPARE(static_cast<int>(pxRed(out, 0, 0)), expTopLeft);
 		QCOMPARE(static_cast<int>(pxRed(out, expW - 1, 0)), expTopRight);
 		QCOMPARE(static_cast<int>(pxRed(out, 0, expH - 1)), expBotLeft);
@@ -176,14 +173,14 @@ private slots:
 		const ImageBuffer reference = test_helpers::orientOnCpu(stored, *orientationFromExif(orientation));
 		const ImageGeometry geometry{*orientationFromExif(orientation), std::nullopt};
 
-		const int dw = geometry.displayWidth(stored.width, stored.height);
-		const int dh = geometry.displayHeight(stored.width, stored.height);
-		QCOMPARE(dw, reference.width);
-		QCOMPARE(dh, reference.height);
+		const int dw = geometry.displayWidth(stored.width(), stored.height());
+		const int dh = geometry.displayHeight(stored.width(), stored.height());
+		QCOMPARE(dw, reference.width());
+		QCOMPARE(dh, reference.height());
 
 		// The whole image and a single-pixel view (as when zoomed in) must sample the same pixels.
 		const RectF whole{0.0f, 0.0f, static_cast<float>(dw), static_cast<float>(dh)};
-		const StoredSampling all = mapDisplayRectToStored(geometry, stored.width, stored.height, whole);
+		const StoredSampling all = mapDisplayRectToStored(geometry, stored.width(), stored.height(), whole);
 		for (int y = 0; y < dh; ++y)
 		{
 			for (int x = 0; x < dw; ++x)
@@ -192,7 +189,7 @@ private slots:
 
 				const RectF pixel{static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + 1),
 				                  static_cast<float>(y + 1)};
-				const StoredSampling one = mapDisplayRectToStored(geometry, stored.width, stored.height, pixel);
+				const StoredSampling one = mapDisplayRectToStored(geometry, stored.width(), stored.height(), pixel);
 				QCOMPARE(sampledRed(stored, one, pixel, x, y), static_cast<int>(pxRed(reference, x, y)));
 			}
 		}
@@ -203,11 +200,11 @@ private slots:
 		// Crop the right column (20, 40, 60 top to bottom), then rotate it 90° clockwise into a row.
 		const ImageBuffer stored = make2x3Rgba8Pattern();
 		const ImageGeometry geometry{Orientation::Rotate90, PixelRect{1, 0, 1, 3}};
-		QCOMPARE(geometry.displayWidth(stored.width, stored.height), 3);
-		QCOMPARE(geometry.displayHeight(stored.width, stored.height), 1);
+		QCOMPARE(geometry.displayWidth(stored.width(), stored.height()), 3);
+		QCOMPARE(geometry.displayHeight(stored.width(), stored.height()), 1);
 
 		const RectF whole{0.0f, 0.0f, 3.0f, 1.0f};
-		const StoredSampling s = mapDisplayRectToStored(geometry, stored.width, stored.height, whole);
+		const StoredSampling s = mapDisplayRectToStored(geometry, stored.width(), stored.height(), whole);
 		QCOMPARE(sampledRed(stored, s, whole, 0, 0), 60);
 		QCOMPARE(sampledRed(stored, s, whole, 1, 0), 40);
 		QCOMPARE(sampledRed(stored, s, whole, 2, 0), 20);
@@ -225,11 +222,11 @@ private slots:
 				const Orientation composed =
 				    composeOrientations(*orientationFromExif(first), *orientationFromExif(second));
 				const ImageBuffer once = test_helpers::orientOnCpu(pattern, composed);
-				QCOMPARE(once.width, twice.width);
-				QCOMPARE(once.height, twice.height);
-				for (int y = 0; y < once.height; ++y)
+				QCOMPARE(once.width(), twice.width());
+				QCOMPARE(once.height(), twice.height());
+				for (int y = 0; y < once.height(); ++y)
 				{
-					for (int x = 0; x < once.width; ++x)
+					for (int x = 0; x < once.width(); ++x)
 					{
 						QVERIFY2(pxRed(once, x, y) == pxRed(twice, x, y),
 						         qPrintable(QStringLiteral("%1 then %2").arg(first).arg(second)));
@@ -244,13 +241,13 @@ private slots:
 		// Rotated 90° clockwise, the 2x3 pattern displays as 3x2; keep its right two display columns.
 		const ImageBuffer stored = make2x3Rgba8Pattern();
 		ImageGeometry geometry{Orientation::Rotate90, std::nullopt};
-		cropDisplayed(geometry, stored.width, stored.height, PixelRect{1, 0, 2, 2});
-		QCOMPARE(geometry.displayWidth(stored.width, stored.height), 2);
-		QCOMPARE(geometry.displayHeight(stored.width, stored.height), 2);
+		cropDisplayed(geometry, stored.width(), stored.height(), PixelRect{1, 0, 2, 2});
+		QCOMPARE(geometry.displayWidth(stored.width(), stored.height()), 2);
+		QCOMPARE(geometry.displayHeight(stored.width(), stored.height()), 2);
 
 		const ImageBuffer oriented = test_helpers::orientOnCpu(stored, Orientation::Rotate90);
 		const RectF whole{0.0f, 0.0f, 2.0f, 2.0f};
-		const StoredSampling s = mapDisplayRectToStored(geometry, stored.width, stored.height, whole);
+		const StoredSampling s = mapDisplayRectToStored(geometry, stored.width(), stored.height(), whole);
 		for (int y = 0; y < 2; ++y)
 		{
 			for (int x = 0; x < 2; ++x)
@@ -291,7 +288,7 @@ private slots:
 		src.scanLine(0)[7] = 255;
 
 		const ImageBuffer f16 = src.convertToRgba16F();
-		QCOMPARE(f16.format, PixelFormat::Rgba16F);
+		QCOMPARE(f16.format(), PixelFormat::Rgba16F);
 		float unpacked[4]{};
 		qFloatFromFloat16(unpacked, reinterpret_cast<const qfloat16 *>(f16.constScanLine(0)), 4);
 		QVERIFY(std::abs(unpacked[0] - 1.0f) < 1e-3f);
@@ -299,9 +296,9 @@ private slots:
 		QVERIFY(std::abs(unpacked[2] - (128.0f / 255.0f)) < 2e-3f);
 
 		const ImageBuffer u16 = f16.convertToRgba16();
-		QCOMPARE(u16.format, PixelFormat::Rgba16);
+		QCOMPARE(u16.format(), PixelFormat::Rgba16);
 		const ImageBuffer back8 = u16.convertToRgba8();
-		QCOMPARE(back8.format, PixelFormat::Rgba8);
+		QCOMPARE(back8.format(), PixelFormat::Rgba8);
 		QCOMPARE(back8.constScanLine(0)[0], uint8_t{255});
 		QCOMPARE(back8.constScanLine(0)[2], uint8_t{128});
 	}
@@ -322,9 +319,9 @@ private slots:
 			}
 		}
 		const ImageBuffer small = big.downscaleToFit(8, 2);
-		QCOMPARE(small.width, 4);
-		QCOMPARE(small.height, 2);
-		QCOMPARE(small.format, PixelFormat::Rgba8);
+		QCOMPARE(small.width(), 4);
+		QCOMPARE(small.height(), 2);
+		QCOMPARE(small.format(), PixelFormat::Rgba8);
 		QCOMPARE(small.constScanLine(0)[0], uint8_t{100});
 		QCOMPARE(small.constScanLine(0)[1], uint8_t{150});
 		QCOMPARE(small.constScanLine(0)[2], uint8_t{200});

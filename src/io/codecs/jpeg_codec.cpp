@@ -147,7 +147,7 @@ ImageDocument decodeJpegRawBytes(std::span<const uint8_t> bytes, Size fit, bool 
 	if (std::vector<uint8_t> icc = extractJpegIcc(&cinfo); !icc.empty())
 		doc.color = IccProfile{std::move(icc)};
 
-	if (!jpegReadPixels(cinfo, doc.primary.rawData(), doc.primary.strideBytes, stop))
+	if (!jpegReadPixels(cinfo, doc.primary.rawData(), doc.primary.strideBytes(), stop))
 		throw JpegError(jerr.msg, jerr.pub.msg_code);
 	throwIfStopped(stop);
 	return doc;
@@ -265,8 +265,8 @@ bool jpegCompress(jpeg_compress_struct & cinfo, JpegMemoryDestination & dest, co
 
 	jpeg_create_compress(&cinfo);
 	cinfo.dest = &dest.pub;
-	cinfo.image_width = static_cast<JDIMENSION>(src.width);
-	cinfo.image_height = static_cast<JDIMENSION>(src.height);
+	cinfo.image_width = static_cast<JDIMENSION>(src.width());
+	cinfo.image_height = static_cast<JDIMENSION>(src.height());
 	cinfo.input_components = isGray ? 1 : 4;
 	cinfo.in_color_space = isGray ? JCS_GRAYSCALE : JCS_EXT_RGBX;
 
@@ -292,7 +292,7 @@ bool jpegCompress(jpeg_compress_struct & cinfo, JpegMemoryDestination & dest, co
 std::vector<uint8_t> encodeJpegToMemory(const ImageBuffer & img, std::span<const uint8_t> iccProfile, int quality,
                                         bool progressive)
 {
-	const bool isGray = (img.format == PixelFormat::Gray8);
+	const bool isGray = (img.format() == PixelFormat::Gray8);
 	const ImageBuffer src = isGray ? img : img.convertToRgba8();
 
 	// ICC_PROFILE APP2 chunks are built up front: C++ allocations must not happen inside the setjmp step.

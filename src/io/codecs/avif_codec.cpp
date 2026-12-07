@@ -83,7 +83,7 @@ ImageBuffer avifImageToBuffer(const avifImage * avif, bool preferGray = false)
 	rgb.format = AVIF_RGB_FORMAT_RGBA;
 	rgb.depth = use16 ? 16 : 8;
 	rgb.pixels = out.rawData();
-	rgb.rowBytes = static_cast<uint32_t>(out.strideBytes);
+	rgb.rowBytes = static_cast<uint32_t>(out.strideBytes());
 	if (avifImageYUVToRGB(avif, &rgb) != AVIF_RESULT_OK)
 		return {};
 	return out;
@@ -233,11 +233,11 @@ public:
 	            const PreparedMetadata & meta) const override
 	{
 		const bool lossless = settings.avifLossless;
-		const uint32_t depth = (!lossless && doc.primary.format != PixelFormat::Rgba8) ? 10 : 8;
+		const uint32_t depth = (!lossless && doc.primary.format() != PixelFormat::Rgba8) ? 10 : 8;
 
 		std::unique_ptr<avifImage, decltype(&avifImageDestroy)> img(
-		    avifImageCreate(static_cast<uint32_t>(doc.primary.width), static_cast<uint32_t>(doc.primary.height), depth,
-			                lossless ? AVIF_PIXEL_FORMAT_YUV444 : AVIF_PIXEL_FORMAT_YUV420),
+		    avifImageCreate(static_cast<uint32_t>(doc.primary.width()), static_cast<uint32_t>(doc.primary.height()),
+			                depth, lossless ? AVIF_PIXEL_FORMAT_YUV444 : AVIF_PIXEL_FORMAT_YUV420),
 		    avifImageDestroy);
 		if (!img)
 			throw EncoderError("Failed to allocate avifImage.");
@@ -272,9 +272,9 @@ public:
 		avifRGBImageSetDefaults(&rgb, img.get());
 		rgb.format = AVIF_RGB_FORMAT_RGBA;
 		rgb.depth = (depth > 8) ? 16 : 8;
-		rgb.ignoreAlpha = doc.primary.hasAlpha ? AVIF_FALSE : AVIF_TRUE;
+		rgb.ignoreAlpha = doc.primary.hasAlpha() ? AVIF_FALSE : AVIF_TRUE;
 		rgb.pixels = const_cast<uint8_t *>(src.rawData());
-		rgb.rowBytes = static_cast<uint32_t>(src.strideBytes);
+		rgb.rowBytes = static_cast<uint32_t>(src.strideBytes());
 		if (avifImageRGBToYUV(img.get(), &rgb) != AVIF_RESULT_OK)
 		{
 			throw EncoderError("avifImageRGBToYUV failed.");
@@ -302,9 +302,9 @@ public:
 				throw EncoderError("Gain map parameters cannot be stored as AVIF fractions.");
 			gm->useBaseColorSpace = p.useBaseColorSpace ? AVIF_TRUE : AVIF_FALSE;
 
-			const bool isGray = (doc.gainMap->image.format == PixelFormat::Gray8);
-			gm->image = avifImageCreate(static_cast<uint32_t>(doc.gainMap->image.width),
-			                            static_cast<uint32_t>(doc.gainMap->image.height), 8,
+			const bool isGray = (doc.gainMap->image.format() == PixelFormat::Gray8);
+			gm->image = avifImageCreate(static_cast<uint32_t>(doc.gainMap->image.width()),
+			                            static_cast<uint32_t>(doc.gainMap->image.height()), 8,
 			                            isGray ? AVIF_PIXEL_FORMAT_YUV400 : AVIF_PIXEL_FORMAT_YUV444);
 			if (!gm->image)
 				throw EncoderError("Failed to allocate AVIF gain map image.");
@@ -319,10 +319,10 @@ public:
 				{
 					throw EncoderError("avifImageAllocatePlanes (gain map) failed.");
 				}
-				for (int y = 0; y < doc.gainMap->image.height; ++y)
+				for (int y = 0; y < doc.gainMap->image.height(); ++y)
 				{
 					std::memcpy(gm->image->yuvPlanes[AVIF_CHAN_Y] + y * gm->image->yuvRowBytes[AVIF_CHAN_Y],
-					            doc.gainMap->image.constScanLine(y), static_cast<size_t>(doc.gainMap->image.width));
+					            doc.gainMap->image.constScanLine(y), static_cast<size_t>(doc.gainMap->image.width()));
 				}
 			}
 			else
@@ -334,7 +334,7 @@ public:
 				gmRgb.depth = 8;
 				gmRgb.ignoreAlpha = AVIF_TRUE;
 				gmRgb.pixels = const_cast<uint8_t *>(gmRgba.rawData());
-				gmRgb.rowBytes = static_cast<uint32_t>(gmRgba.strideBytes);
+				gmRgb.rowBytes = static_cast<uint32_t>(gmRgba.strideBytes());
 				if (avifImageRGBToYUV(gm->image, &gmRgb) != AVIF_RESULT_OK)
 				{
 					throw EncoderError("avifImageRGBToYUV (gain map) failed.");

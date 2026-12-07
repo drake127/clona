@@ -48,8 +48,8 @@ struct PhotoItem
 		color = decoded.color;
 		iccSignature = decoded.iccSignature;
 		gainMapPrimaries = decoded.gainMapPrimaries;
-		storedWidth = decoded.image.width;
-		storedHeight = decoded.image.height;
+		storedWidth = decoded.image.width();
+		storedHeight = decoded.image.height();
 		geometry = decoded.geometry;
 		imgWidth = geometry.displayWidth(storedWidth, storedHeight);
 		imgHeight = geometry.displayHeight(storedWidth, storedHeight);

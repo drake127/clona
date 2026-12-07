@@ -58,8 +58,8 @@ bool writeJpegWithExifOrient(const QString & path, const ImageBuffer & rgba, uin
 	jpeg_create_compress(&cinfo);
 	jpeg_stdio_dest(&cinfo, fp);
 
-	cinfo.image_width = static_cast<JDIMENSION>(rgba.width);
-	cinfo.image_height = static_cast<JDIMENSION>(rgba.height);
+	cinfo.image_width = static_cast<JDIMENSION>(rgba.width());
+	cinfo.image_height = static_cast<JDIMENSION>(rgba.height());
 	cinfo.input_components = 4;
 	cinfo.in_color_space = JCS_EXT_RGBX;
 	jpeg_set_defaults(&cinfo);
@@ -75,7 +75,7 @@ bool writeJpegWithExifOrient(const QString & path, const ImageBuffer & rgba, uin
 	const std::vector<uint8_t> exifApp1 = buildExifOrientationApp1(orient);
 	jpeg_write_marker(&cinfo, JPEG_APP0 + 1, exifApp1.data(), static_cast<unsigned int>(exifApp1.size()));
 
-	for (int y = 0; y < rgba.height; ++y)
+	for (int y = 0; y < rgba.height(); ++y)
 	{
 		JSAMPROW row = const_cast<JSAMPROW>(rgba.constScanLine(y));
 		jpeg_write_scanlines(&cinfo, &row, 1);
@@ -150,9 +150,9 @@ private:
 		if (gain && !m_renderer.uploadTexture(*gain, gainTex.tex))
 			return false;
 
-		const RectF whole{0.0f, 0.0f, static_cast<float>(geometry.displayWidth(base.width, base.height)),
-		                  static_cast<float>(geometry.displayHeight(base.width, base.height))};
-		const StoredSampling stored = mapDisplayRectToStored(geometry, base.width, base.height, whole);
+		const RectF whole{0.0f, 0.0f, static_cast<float>(geometry.displayWidth(base.width(), base.height())),
+		                  static_cast<float>(geometry.displayHeight(base.width(), base.height()))};
+		const StoredSampling stored = mapDisplayRectToStored(geometry, base.width(), base.height(), whole);
 		TileDraw tile{};
 		tile.texture = &baseTex.tex;
 		if (gain)
@@ -204,17 +204,17 @@ private slots:
 		// 1. Decode returns the stored pixels untouched and the orientation as geometry.
 		const auto docRes = decodeFile(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
-		QCOMPARE(docRes->primary.width, stored.width);
-		QCOMPARE(docRes->primary.height, stored.height);
+		QCOMPARE(docRes->primary.width(), stored.width());
+		QCOMPARE(docRes->primary.height(), stored.height());
 		QCOMPARE(static_cast<int>(docRes->geometry.orientation), orientation);
-		QCOMPARE(docRes->geometry.displayWidth(stored.width, stored.height), kW);
-		QCOMPARE(docRes->geometry.displayHeight(stored.width, stored.height), kH);
+		QCOMPARE(docRes->geometry.displayWidth(stored.width(), stored.height()), kW);
+		QCOMPARE(docRes->geometry.displayHeight(stored.width(), stored.height()), kH);
 
 		// 2. Presented on the GPU, the image shows the canonical 4-quadrant layout.
 		ImageBuffer shown;
 		QVERIFY(renderStored(docRes->primary, nullptr, nullptr, docRes->geometry, shown));
-		QCOMPARE(shown.width, kW);
-		QCOMPARE(shown.height, kH);
+		QCOMPARE(shown.width(), kW);
+		QCOMPARE(shown.height(), kH);
 		auto checkQuadrant = [&](int x, int y, float er, float eg, float eb, const char * label)
 		{
 			const auto px = readFp16Pixel(shown, x, y);
@@ -271,11 +271,11 @@ private slots:
 		const ImageGeometry geometry{*orientationFromExif(orientation), std::nullopt};
 		QVERIFY(renderStored(inverseExifOrientation(canonical, orientation), actualGain, &gp, geometry, actual));
 
-		QCOMPARE(actual.width, expected.width);
-		QCOMPARE(actual.height, expected.height);
-		for (int y = 0; y < expected.height; ++y)
+		QCOMPARE(actual.width(), expected.width());
+		QCOMPARE(actual.height(), expected.height());
+		for (int y = 0; y < expected.height(); ++y)
 		{
-			for (int x = 0; x < expected.width; ++x)
+			for (int x = 0; x < expected.width(); ++x)
 			{
 				const auto e = readFp16Pixel(expected, x, y);
 				const auto a = readFp16Pixel(actual, x, y);
@@ -466,10 +466,10 @@ private slots:
 
 		const auto docRes = decodeFile(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
-		QCOMPARE(docRes->primary.width, kW);
-		QCOMPARE(docRes->primary.height, kH);
+		QCOMPARE(docRes->primary.width(), kW);
+		QCOMPARE(docRes->primary.height(), kH);
 		if (bitDepth > 8)
-			QCOMPARE(docRes->primary.format, PixelFormat::Rgba16);
+			QCOMPARE(docRes->primary.format(), PixelFormat::Rgba16);
 
 		GpuTexture tex;
 		QVERIFY(m_renderer.uploadTexture(docRes->primary, tex));
@@ -492,7 +492,7 @@ private slots:
 		}
 		if (format == QStringLiteral("webp"))
 		{
-			QVERIFY(docRes->primary.hasAlpha);
+			QVERIFY(docRes->primary.hasAlpha());
 			const uint8_t decodedAlpha = docRes->primary.constScanLine(kH / 2)[(3 * kW / 4) * 4 + 3];
 			QCOMPARE(decodedAlpha, static_cast<uint8_t>(128));
 			const auto alphaPx = readFp16Pixel(scRgb, 3 * kW / 4, kH / 2);
@@ -526,7 +526,7 @@ private slots:
 
 		const auto docRes = decodeFile(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
-		QVERIFY2(docRes->primary.width >= 256 && docRes->primary.height >= 256,
+		QVERIFY2(docRes->primary.width() >= 256 && docRes->primary.height() >= 256,
 		         "Small SVG was not rasterized to at least 256x256");
 	}
 
@@ -550,8 +550,8 @@ private slots:
 
 		const auto docRes = decodeFile(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
-		QCOMPARE(docRes->primary.width, 1);
-		QCOMPARE(docRes->primary.height, 1);
+		QCOMPARE(docRes->primary.width(), 1);
+		QCOMPARE(docRes->primary.height(), 1);
 		const uint8_t * outPx = docRes->primary.constScanLine(0);
 		QCOMPARE(outPx[0], static_cast<uint8_t>(128));
 		QCOMPARE(outPx[1], static_cast<uint8_t>(128));
@@ -569,10 +569,10 @@ private slots:
 		png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
 		png_infop info = png_create_info_struct(png);
 		png_init_io(png, fp);
-		png_set_IHDR(png, info, static_cast<png_uint_32>(stored.width), static_cast<png_uint_32>(stored.height), 8,
+		png_set_IHDR(png, info, static_cast<png_uint_32>(stored.width()), static_cast<png_uint_32>(stored.height()), 8,
 		             PNG_COLOR_TYPE_RGBA, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
 		png_write_info(png, info);
-		for (int y = 0; y < stored.height; ++y)
+		for (int y = 0; y < stored.height(); ++y)
 			png_write_row(png, stored.constScanLine(y));
 		// Set after the image data, so png_write_end() writes the chunk there. PNG stores it without "Exif\0\0".
 		std::vector<uint8_t> exif = buildExifOrientationApp1(6);
@@ -605,8 +605,8 @@ private slots:
 		QFETCH(bool, prefixed);
 		const ImageBuffer stored = makeQuadrantRgba8(32, 16);
 		uint8_t * webpOut = nullptr;
-		const size_t webpSize = WebPEncodeLosslessRGBA(stored.constScanLine(0), stored.width, stored.height,
-		                                               static_cast<int>(stored.strideBytes), &webpOut);
+		const size_t webpSize = WebPEncodeLosslessRGBA(stored.constScanLine(0), stored.width(), stored.height(),
+		                                               static_cast<int>(stored.strideBytes()), &webpOut);
 		QVERIFY(webpOut != nullptr && webpSize > 0);
 		WebPData image{webpOut, webpSize};
 		std::unique_ptr<WebPMux, decltype(&WebPMuxDelete)> mux(WebPMuxCreate(&image, 1), WebPMuxDelete);
@@ -639,11 +639,11 @@ private slots:
 		png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
 		png_infop info = png_create_info_struct(png);
 		png_init_io(png, fp);
-		png_set_IHDR(png, info, static_cast<png_uint_32>(stored.width), static_cast<png_uint_32>(stored.height), 8,
+		png_set_IHDR(png, info, static_cast<png_uint_32>(stored.width()), static_cast<png_uint_32>(stored.height()), 8,
 		             PNG_COLOR_TYPE_RGBA, PNG_INTERLACE_ADAM7, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
 		png_write_info(png, info);
-		std::vector<png_bytep> rows(static_cast<size_t>(stored.height));
-		for (int y = 0; y < stored.height; ++y)
+		std::vector<png_bytep> rows(static_cast<size_t>(stored.height()));
+		for (int y = 0; y < stored.height(); ++y)
 			rows[static_cast<size_t>(y)] = const_cast<png_bytep>(stored.constScanLine(y));
 		png_write_image(png, rows.data());
 		png_write_end(png, info);
@@ -652,12 +652,12 @@ private slots:
 
 		const auto docRes = decodeFile(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
-		QCOMPARE(docRes->primary.width, stored.width);
-		QCOMPARE(docRes->primary.height, stored.height);
-		for (int y = 0; y < stored.height; ++y)
+		QCOMPARE(docRes->primary.width(), stored.width());
+		QCOMPARE(docRes->primary.height(), stored.height());
+		for (int y = 0; y < stored.height(); ++y)
 		{
 			QVERIFY2(std::memcmp(docRes->primary.constScanLine(y), stored.constScanLine(y),
-			                     static_cast<size_t>(stored.width) * 4) == 0,
+			                     static_cast<size_t>(stored.width()) * 4) == 0,
 			         qPrintable(QStringLiteral("row %1 differs").arg(y)));
 		}
 	}

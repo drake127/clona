@@ -532,10 +532,10 @@ private slots:
 		QVERIFY2(decoded.has_value(), decoded.has_value() ? "" : decoded.error().c_str());
 
 		const ImageDocument & doc = *decoded;
-		QCOMPARE(doc.primary.width, static_cast<int>(kPatches.size()) * kPatchSize);
-		QCOMPARE(doc.primary.height, kPatchSize);
+		QCOMPARE(doc.primary.width(), static_cast<int>(kPatches.size()) * kPatchSize);
+		QCOMPARE(doc.primary.height(), kPatchSize);
 		const PixelFormat expectedFmt = (bitDepth > 8) ? PixelFormat::Rgba16 : PixelFormat::Rgba8;
-		QCOMPARE(doc.primary.format, expectedFmt);
+		QCOMPARE(doc.primary.format(), expectedFmt);
 
 		if (colorSpace == TestColorSpace::NoIcc && format != TestFileFormat::Jxl)
 		{
@@ -556,9 +556,9 @@ private slots:
 		const bool ok = renderTile(m_renderer, tile, scRgbFp16);
 		m_renderer.destroyTexture(gpuTex);
 		QVERIFY2(ok, "VulkanRenderer::renderOffscreen failed");
-		QCOMPARE(scRgbFp16.format, PixelFormat::Rgba16F);
-		QCOMPARE(scRgbFp16.width, doc.primary.width);
-		QCOMPARE(scRgbFp16.height, doc.primary.height);
+		QCOMPARE(scRgbFp16.format(), PixelFormat::Rgba16F);
+		QCOMPARE(scRgbFp16.width(), doc.primary.width());
+		QCOMPARE(scRgbFp16.height(), doc.primary.height());
 
 		// 3. Compare every patch center against ground-truth linear scRGB (unbounded).
 		// Tolerance accounts for libplacebo's 65^3 GPU ICC 3D-LUT interpolation + FP16 quantization
