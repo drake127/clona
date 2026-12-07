@@ -1,6 +1,7 @@
 #pragma once
 
 #include "clona_error.h"
+#include "image_geometry.h"
 
 #include <cstdint>
 #include <optional>
@@ -36,6 +37,8 @@ struct ExifInfo
 	std::optional<int> focalLength35mm; ///< Millimetres, for 35 mm film.
 	std::optional<uint32_t> iso;
 	std::optional<float> exposureBias; ///< EV.
+	/// How to present the stored pixels, for formats that keep it in EXIF (JPEG, PNG, WebP).
+	std::optional<Orientation> orientation;
 };
 
 /// Metadata blocks that cannot be parsed.

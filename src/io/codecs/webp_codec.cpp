@@ -17,24 +17,12 @@ using namespace core;
 namespace
 {
 
-/// EXIF orientation from the container's EXIF chunk, if any.
-Orientation webpOrientation(const WebPDemuxer * demux) noexcept
-{
-	WebPChunkIterator chunk{};
-	if (!WebPDemuxGetChunk(demux, "EXIF", 1, &chunk))
-		return Orientation::Normal;
-	const int value = (chunk.chunk.bytes && chunk.chunk.size > 0)
-	                      ? FormatCodec::readExifOrientation({chunk.chunk.bytes, chunk.chunk.size})
-	                      : 1;
-	WebPDemuxReleaseChunkIterator(&chunk);
-	return orientationFromExif(value).value_or(Orientation::Normal);
-}
-
 class WebpCodec final : public FormatCodec
 {
 public:
 	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
-	                     const std::optional<ImageRegion> & /*region*/, std::stop_token /*stop*/) const override
+	                     const ImageMetadata & metadata, const std::optional<ImageRegion> & /*region*/,
+	                     std::stop_token /*stop*/) const override
 	{
 		WebPData wdata{bytes.data(), bytes.size()};
 		std::unique_ptr<WebPDemuxer, decltype(&WebPDemuxDelete)> demux(WebPDemux(&wdata), WebPDemuxDelete);
@@ -62,7 +50,7 @@ public:
 			}
 			WebPDemuxReleaseChunkIterator(&chunk);
 		}
-		doc.geometry.orientation = webpOrientation(demux.get());
+		doc.geometry.orientation = metadata.exif().orientation.value_or(Orientation::Normal);
 		return doc;
 	}
 

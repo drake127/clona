@@ -712,6 +712,38 @@ private slots:
 		         qPrintable(QStringLiteral("White at 2.0x headroom rendered as %1").arg(midWhite[0])));
 	}
 
+	/// A gain map whose own EXIF orientation differs from the image's is not applied, but recorded as ignored.
+	void testGainMapInAnotherOrientationIsIgnored()
+	{
+		int gmW = 0, gmH = 0;
+		const std::vector<uint8_t> gmPx = makeGainMapPixels(false, false, gmW, gmH);
+		std::vector<uint8_t> gmJpeg = encodeJpegMem(gmW, gmH, true, gmPx, {});
+		GainMapParams gp;
+		gp.gainMapMax = {2.0f, 2.0f, 2.0f};
+		gp.hdrCapacityMax = 2.0f;
+		injectJpegApp2Segment(gmJpeg, buildJpegIsoApp2Payload(serializeIso214961(gp).value()));
+		// An APP1 EXIF segment right after SOI turns the gain map by 180 degrees.
+		const std::vector<uint8_t> exif = buildExifOrientationApp1(3);
+		const size_t segmentLength = exif.size() + 2;
+		std::vector<uint8_t> app1 = {0xFF, 0xE1, static_cast<uint8_t>(segmentLength >> 8),
+		                             static_cast<uint8_t>(segmentLength & 0xFF)};
+		app1.insert(app1.end(), exif.begin(), exif.end());
+		gmJpeg.insert(gmJpeg.begin() + 2, app1.begin(), app1.end());
+
+		std::vector<uint8_t> combined = encodeJpegMem(kImgW, kImgH, false, makeBaseRgb8(), {});
+		injectJpegUltraHdrApp2(combined, gmJpeg.size());
+		combined.insert(combined.end(), gmJpeg.begin(), gmJpeg.end());
+		const QString path = m_tmpDir.filePath(QStringLiteral("gain_map_rotated.jpg"));
+		QVERIFY(writeBytesFile(path, combined));
+
+		const auto docRes = decodeFile(fsPath(path));
+		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
+		QCOMPARE(docRes->geometry.orientation, Orientation::Normal);
+		QVERIFY(!docRes->gainMap.has_value());
+		QVERIFY(std::ranges::contains(docRes->ignored,
+		                              std::string("gain map stored in another orientation than the image")));
+	}
+
 	void testGainMapOnDisplay_data()
 	{
 		QTest::addColumn<float>("headroom");

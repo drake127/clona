@@ -36,47 +36,6 @@ using namespace clona::io;
 using namespace clona::render;
 using namespace clona::test_helpers;
 
-/// Builds a minimal little-endian TIFF EXIF APP1 payload carrying only Tag 0x0112 (Orientation).
-std::vector<uint8_t> buildExifOrientationApp1(uint16_t orientation)
-{
-	// "Exif\0\0" (6) + TIFF header (8) + IFD count (2) + 1 entry (12) + next IFD (4) = 32 bytes
-	std::vector<uint8_t> buf = {
-	    'E',
-	    'x',
-	    'i',
-	    'f',
-	    0x00,
-	    0x00, // Exif signature
-	    'I',
-	    'I',
-	    0x2A,
-	    0x00, // Little-endian TIFF magic 42
-	    0x08,
-	    0x00,
-	    0x00,
-	    0x00, // Offset to IFD0 = 8
-	    0x01,
-	    0x00, // 1 IFD entry
-	    0x12,
-	    0x01, // Tag 0x0112 = Orientation
-	    0x03,
-	    0x00, // Type 3 = SHORT
-	    0x01,
-	    0x00,
-	    0x00,
-	    0x00, // Count = 1
-	    static_cast<uint8_t>(orientation & 0xFF),
-	    static_cast<uint8_t>(orientation >> 8),
-	    0x00,
-	    0x00,
-	    0x00,
-	    0x00,
-	    0x00,
-	    0x00, // Next IFD = 0
-	};
-	return buf;
-}
-
 /// Inverse of EXIF orientation: transforms canonical (displayed) pixels into raw stored pixels
 /// so that applying EXIF orientation @p orient recovers the canonical image.
 ImageBuffer inverseExifOrientation(const ImageBuffer & canonical, int orient)
@@ -631,6 +590,43 @@ private slots:
 		const auto docRes = decodeFile(fsPath(path));
 		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
 		QCOMPARE(static_cast<int>(docRes->geometry.orientation), 6);
+		QVERIFY(docRes->ignored.empty());
+	}
+
+	void testWebpExifOrientation_data()
+	{
+		QTest::addColumn<bool>("prefixed");
+		QTest::newRow("tiff") << false;
+		QTest::newRow("exif_prefix") << true; // as some writers store it, like a JPEG APP1 segment
+	}
+
+	/// WebP keeps the orientation in an EXIF chunk.
+	void testWebpExifOrientation()
+	{
+		QFETCH(bool, prefixed);
+		const ImageBuffer stored = makeQuadrantRgba8(32, 16);
+		uint8_t * webpOut = nullptr;
+		const size_t webpSize = WebPEncodeLosslessRGBA(stored.constScanLine(0), stored.width, stored.height,
+		                                               static_cast<int>(stored.strideBytes), &webpOut);
+		QVERIFY(webpOut != nullptr && webpSize > 0);
+		WebPData image{webpOut, webpSize};
+		std::unique_ptr<WebPMux, decltype(&WebPMuxDelete)> mux(WebPMuxCreate(&image, 1), WebPMuxDelete);
+		WebPFree(webpOut);
+		QVERIFY(mux != nullptr);
+		const std::vector<uint8_t> app1 = buildExifOrientationApp1(6);
+		const size_t skip = prefixed ? 0 : 6;
+		WebPData exif{app1.data() + skip, app1.size() - skip};
+		QCOMPARE(WebPMuxSetChunk(mux.get(), "EXIF", &exif, 1), WEBP_MUX_OK);
+		WebPData assembled{};
+		QCOMPARE(WebPMuxAssemble(mux.get(), &assembled), WEBP_MUX_OK);
+		const QString path = m_tmpDir.filePath(QStringLiteral("exif_%1.webp").arg(QTest::currentDataTag()));
+		const bool written = writeBytesFile(path, {assembled.bytes, assembled.size});
+		WebPDataClear(&assembled);
+		QVERIFY(written);
+
+		const auto docRes = decodeFile(fsPath(path));
+		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
+		QCOMPARE(docRes->geometry.orientation, Orientation::Rotate90);
 		QVERIFY(docRes->ignored.empty());
 	}
 

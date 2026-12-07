@@ -159,29 +159,10 @@ struct ExtractedJpegGainMap
 	std::span<const uint8_t> jpegSpan;
 };
 
-std::optional<ExtractedJpegGainMap> extractJpegGainMapInfo(std::span<const uint8_t> bytes)
+/// The gain map of the JPEG @p bytes, whose primary image has the XMP packet @p primaryXmp.
+std::optional<ExtractedJpegGainMap> extractJpegGainMapInfo(std::span<const uint8_t> bytes, std::string_view primaryXmp)
 {
 	std::optional<std::span<const uint8_t>> gmSpan = parseJpegMpfSecondary(bytes);
-	Exiv2::XmpData primXmp;
-	bool havePrimXmp = false;
-
-	auto loadPrimXmp = [&]()
-	{
-		if (havePrimXmp)
-			return;
-		havePrimXmp = true;
-		try
-		{
-			if (auto prim = Exiv2::ImageFactory::open(bytes.data(), bytes.size()))
-			{
-				prim->readMetadata();
-				primXmp = prim->xmpData();
-			}
-		}
-		catch (...)
-		{
-		}
-	};
 
 	auto tryParseSpan = [&](std::span<const uint8_t> span) -> std::optional<ExtractedJpegGainMap>
 	{
@@ -209,7 +190,9 @@ std::optional<ExtractedJpegGainMap> extractJpegGainMapInfo(std::span<const uint8
 	}
 
 	// Fallback to XMP GContainer:Directory
-	loadPrimXmp();
+	Exiv2::XmpData primXmp;
+	if (!primaryXmp.empty())
+		(void)Exiv2::XmpParser::decode(primXmp, std::string(primaryXmp)); // Left empty when the packet is invalid.
 	const int64_t gmLen = FormatCodec::findGainMapLengthFromXmp(primXmp);
 	if (gmLen > 64 && static_cast<size_t>(gmLen) < bytes.size())
 	{
@@ -355,19 +338,20 @@ class JpegCodec final : public FormatCodec
 {
 public:
 	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
-	                     const std::optional<ImageRegion> & region, std::stop_token stop) const override
+	                     const ImageMetadata & metadata, const std::optional<ImageRegion> & region,
+	                     std::stop_token stop) const override
 	{
-		const int primOrient = readJpegExifOrientationFast(bytes);
-		const Orientation orientation = orientationFromExif(primOrient).value_or(Orientation::Normal);
+		const Orientation orientation = metadata.exif().orientation.value_or(Orientation::Normal);
 		const Size fit = region ? storedSize(*region, orientation) : Size{};
 		ImageDocument doc = decodeJpegRawBytes(bytes, fit, false, stop);
 		doc.geometry.orientation = orientation;
 
-		if (auto extracted = extractJpegGainMapInfo(bytes))
+		if (auto extracted = extractJpegGainMapInfo(bytes, metadata.xmpPacket()))
 		{
 			// A gain map without an orientation of its own is stored like the primary image.
-			const int gmOrient = readJpegExifOrientationFast(extracted->jpegSpan);
-			if (gmOrient != 1 && gmOrient != primOrient)
+			const std::optional<Orientation> gmOrient =
+			    readMetadata(extracted->jpegSpan, doc.ignored).exif().orientation;
+			if (gmOrient && *gmOrient != Orientation::Normal && *gmOrient != orientation)
 			{
 				doc.ignored.push_back("gain map stored in another orientation than the image");
 			}

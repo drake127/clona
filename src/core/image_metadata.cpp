@@ -86,6 +86,8 @@ ExifInfo parse(const Exiv2::ExifData & exif)
 		info.iso = static_cast<uint32_t>(*iso);
 	if (const std::optional<double> ev = number(exif, "Exif.Photo.ExposureBiasValue"))
 		info.exposureBias = static_cast<float>(*ev);
+	if (const Exiv2::Exifdatum * datum = find(exif, "Exif.Image.Orientation"))
+		info.orientation = orientationFromExif(static_cast<int>(datum->toInt64()));
 	return info;
 }
 

@@ -119,7 +119,8 @@ class HeifCodec final : public FormatCodec
 {
 public:
 	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
-	                     const std::optional<ImageRegion> & /*region*/, std::stop_token stop) const override
+	                     const ImageMetadata & /*metadata*/, const std::optional<ImageRegion> & /*region*/,
+	                     std::stop_token stop) const override
 	{
 		std::unique_ptr<heif_context, decltype(&heif_context_free)> ctx(heif_context_alloc(), heif_context_free);
 		if (!ctx)

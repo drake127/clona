@@ -87,6 +87,47 @@ inline std::array<float, 4> readFp16Pixel(const core::ImageBuffer & buf, int x, 
 	return out;
 }
 
+/// Builds a minimal little-endian TIFF EXIF APP1 payload carrying only Tag 0x0112 (Orientation).
+inline std::vector<uint8_t> buildExifOrientationApp1(uint16_t orientation)
+{
+	// "Exif\0\0" (6) + TIFF header (8) + IFD count (2) + 1 entry (12) + next IFD (4) = 32 bytes
+	std::vector<uint8_t> buf = {
+	    'E',
+	    'x',
+	    'i',
+	    'f',
+	    0x00,
+	    0x00, // Exif signature
+	    'I',
+	    'I',
+	    0x2A,
+	    0x00, // Little-endian TIFF magic 42
+	    0x08,
+	    0x00,
+	    0x00,
+	    0x00, // Offset to IFD0 = 8
+	    0x01,
+	    0x00, // 1 IFD entry
+	    0x12,
+	    0x01, // Tag 0x0112 = Orientation
+	    0x03,
+	    0x00, // Type 3 = SHORT
+	    0x01,
+	    0x00,
+	    0x00,
+	    0x00, // Count = 1
+	    static_cast<uint8_t>(orientation & 0xFF),
+	    static_cast<uint8_t>(orientation >> 8),
+	    0x00,
+	    0x00,
+	    0x00,
+	    0x00,
+	    0x00,
+	    0x00, // Next IFD = 0
+	};
+	return buf;
+}
+
 inline bool writeBytesFile(const QString & path, std::span<const uint8_t> data)
 {
 	QFile f(path);

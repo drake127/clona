@@ -137,7 +137,7 @@ ImageDocument decodeFile(const std::filesystem::path & path, const std::optional
 	ImageDocument doc;
 	if (isSvgPath(path))
 	{
-		doc = codecs::svgCodec().decode({}, path, region, stop);
+		doc = codecs::svgCodec().decode({}, path, {}, region, stop);
 	}
 	else
 	{
@@ -146,8 +146,11 @@ ImageDocument decodeFile(const std::filesystem::path & path, const std::optional
 		const FormatCodec * codec = codecForBytes(bytes);
 		if (!codec)
 			throw DecoderError("Unknown image format.");
-		doc = codec->decode(bytes, path, region, stop);
-		doc.metadata = FormatCodec::readMetadata(bytes, doc.ignored);
+		std::vector<std::string> ignored;
+		ImageMetadata metadata = FormatCodec::readMetadata(bytes, ignored);
+		doc = codec->decode(bytes, path, metadata, region, stop);
+		doc.metadata = std::move(metadata);
+		doc.ignored.insert(doc.ignored.begin(), ignored.begin(), ignored.end());
 	}
 	if (doc.sourceSize == Size{})
 		doc.sourceSize = Size{doc.primary.width, doc.primary.height};

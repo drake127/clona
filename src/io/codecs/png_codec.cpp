@@ -96,22 +96,6 @@ bool pngReadHeader(png_structp png, png_infop info, PngMemReader & reader, bool 
 	return true;
 }
 
-Orientation exifOrientation(std::span<const uint8_t> exif) noexcept
-{
-	return orientationFromExif(FormatCodec::readExifOrientation(exif)).value_or(Orientation::Normal);
-}
-
-/// EXIF orientation from the 'eXIf' chunk, if libpng has read it yet. One placed after the image data is read
-/// only by png_read_end().
-Orientation pngOrientation(png_structp png, png_infop info) noexcept
-{
-	png_uint_32 size = 0;
-	png_bytep exif = nullptr;
-	if (png_get_eXIf_1(png, info, &size, &exif) == 0 || !exif)
-		return Orientation::Normal;
-	return exifOrientation({exif, size});
-}
-
 /// Records the color chunks Clona does not apply yet. cICP takes precedence over all others, and gAMA and cHRM
 /// apply only without iCCP and sRGB; values equal to sRGB's are shown correctly.
 void reportUnappliedColorChunks(png_structp png, png_infop info, std::vector<std::string> & ignored)
@@ -234,7 +218,8 @@ class PngCodec final : public FormatCodec
 {
 public:
 	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
-	                     const std::optional<ImageRegion> & /*region*/, std::stop_token stop) const override
+	                     const ImageMetadata & metadata, const std::optional<ImageRegion> & /*region*/,
+	                     std::stop_token stop) const override
 	{
 		PngErrorText error;
 		png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, &error, pngErrorExit, nullptr);
@@ -265,7 +250,7 @@ public:
 		// The pixels are complete, so damage after them costs only the chunks there.
 		if (!pngReadEnd(png, info))
 			doc.ignored.push_back("damaged data after the image");
-		doc.geometry.orientation = pngOrientation(png, info);
+		doc.geometry.orientation = metadata.exif().orientation.value_or(Orientation::Normal);
 
 		png_charp iccName = nullptr;
 		int compType = 0;
