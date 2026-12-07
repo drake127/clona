@@ -222,9 +222,17 @@ private slots:
 		                         encode_now(fs_path(out_path), empty_doc, export_format::jpeg, export_settings{}));
 	}
 
+	void test_missing_file_reports_the_file_error_data()
+	{
+		QTest::addColumn<QString>("filename");
+		QTest::newRow("PNG") << QStringLiteral("missing.png");
+		QTest::newRow("SVG") << QStringLiteral("missing.svg");
+	}
+
 	void test_missing_file_reports_the_file_error()
 	{
-		const std::filesystem::path path = fs_path(tmp_dir_.filePath(QStringLiteral("missing.png")));
+		QFETCH(QString, filename);
+		const std::filesystem::path path = fs_path(tmp_dir_.filePath(filename));
 		try
 		{
 			(void)decode_now(path);

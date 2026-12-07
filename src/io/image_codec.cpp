@@ -116,21 +116,21 @@ image_document decode_file(const std::filesystem::path & path, const std::option
 {
 	if (region && (region->pixels.width <= 0 || region->pixels.height <= 0))
 		throw std::invalid_argument("The region to decode is empty.");
+	const std::vector<uint8_t> bytes = format_codec::read_whole_file(path);
+	codecs::throw_if_stopped(stop);
 	image_document doc;
 	if (is_svg_path(path))
 	{
-		doc = codecs::svg_codec().decode({}, path, {}, region, stop);
+		doc = codecs::svg_codec().decode(bytes, {}, region, stop);
 	}
 	else
 	{
-		const std::vector<uint8_t> bytes = format_codec::read_whole_file(path);
-		codecs::throw_if_stopped(stop);
 		const format_codec * codec = codec_for_bytes(bytes);
 		if (!codec)
 			throw decode_error("Unknown image format.");
 		std::vector<std::string> ignored;
 		image_metadata metadata = format_codec::read_metadata(bytes, ignored);
-		doc = codec->decode(bytes, path, metadata, region, stop);
+		doc = codec->decode(bytes, metadata, region, stop);
 		doc.metadata = std::move(metadata);
 		doc.ignored.insert(doc.ignored.begin(), ignored.begin(), ignored.end());
 	}

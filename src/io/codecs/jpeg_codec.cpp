@@ -341,9 +341,8 @@ std::vector<uint8_t> encode_jpeg_to_memory(const image_buffer & img, std::span<c
 class jpeg_codec_impl final : public format_codec
 {
 public:
-	image_document decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
-	                      const image_metadata & metadata, const std::optional<image_region> & region,
-	                      std::stop_token stop) const override
+	image_document decode(std::span<const uint8_t> bytes, const image_metadata & metadata,
+	                      const std::optional<image_region> & region, std::stop_token stop) const override
 	{
 		const orientation stored = metadata.exif().orientation.value_or(orientation::normal);
 		const image_size fit = region ? stored_size(*region, stored) : image_size{};

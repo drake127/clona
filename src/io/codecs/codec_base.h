@@ -78,9 +78,10 @@ public:
 	/// A decoder may reduce the image towards @p region where its library does so faster than decoding it whole;
 	/// decode() fits the result into the region.
 	/// @p metadata of the file is read before, for the formats that keep the orientation in EXIF.
-	[[nodiscard]] virtual core::image_document
-	decode(std::span<const uint8_t> bytes, const std::filesystem::path & path, const core::image_metadata & metadata,
-	       const std::optional<core::image_region> & region, std::stop_token stop) const = 0;
+	[[nodiscard]] virtual core::image_document decode(std::span<const uint8_t> bytes,
+	                                                  const core::image_metadata & metadata,
+	                                                  const std::optional<core::image_region> & region,
+	                                                  std::stop_token stop) const = 0;
 
 	virtual void encode(const std::filesystem::path & /*dstPath*/, const core::image_document & /*doc*/,
 	                    const export_settings & /*settings*/, const prepared_metadata & /*meta*/) const

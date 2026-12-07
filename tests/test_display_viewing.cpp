@@ -533,6 +533,27 @@ private slots:
 		         "Small SVG was not rasterized to at least 256x256");
 	}
 
+	void test_svgz_decoded_by_its_signature()
+	{
+		// <svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="300" height="200"
+		// fill="#00f"/></svg>, compressed with gzip.
+		const QByteArray svgz(
+		    "\x1F\x8B\x08\x00\x00\x00\x00\x00\x02\xFF\x75\xCC\x49\x0E\x80\x20\x0C\x40\xD1\xAB\x90\xBA\xA7\x8D\xEC"
+		    "\x0C\x70\x19\x65\x4A\x70\x08\x34\xD6\xE3\x8B\x07\x70\xFD\x7E\xBE\xED\x77\x52\xCF\x5E\x8F\xEE\x20\x33"
+		    "\x5F\x0B\xA2\x88\x68\x31\xFA\x6C\x09\x67\x22\xC2\x51\x80\x92\xB2\x71\x76\x60\x88\x40\xE5\x50\x52\x66"
+		    "\x07\x43\xC1\xDB\x16\x56\xFE\x65\x15\x4B\xAD\x0E\x26\xA2\x08\xE8\xED\xF7\xF2\x2F\x1B\x11\x6B\xF1\x73"
+		    "\x00\x00\x00",
+		    103);
+		const QString path = tmp_dir_.filePath(QStringLiteral("drawing.svgz"));
+		QVERIFY(write_bytes_file(
+		    path, {reinterpret_cast<const uint8_t *>(svgz.constData()), static_cast<size_t>(svgz.size())}));
+
+		const auto doc_res = decode_file(fs_path(path));
+		QVERIFY2(doc_res.has_value(), doc_res.has_value() ? "" : doc_res.error().c_str());
+		QCOMPARE(doc_res->primary.width(), 300);
+		QCOMPARE(doc_res->primary.height(), 200);
+	}
+
 	void test_png_edge_cases()
 	{
 		// 1x1 grayscale 8-bit PNG -> decoded cleanly as Rgba8 with neutral gray.

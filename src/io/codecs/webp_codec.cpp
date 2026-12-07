@@ -20,9 +20,8 @@ namespace
 class webp_codec_impl final : public format_codec
 {
 public:
-	image_document decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
-	                      const image_metadata & metadata, const std::optional<image_region> & /*region*/,
-	                      std::stop_token /*stop*/) const override
+	image_document decode(std::span<const uint8_t> bytes, const image_metadata & metadata,
+	                      const std::optional<image_region> & /*region*/, std::stop_token /*stop*/) const override
 	{
 		WebPData wdata{bytes.data(), bytes.size()};
 		std::unique_ptr<WebPDemuxer, decltype(&WebPDemuxDelete)> demux(WebPDemux(&wdata), WebPDemuxDelete);

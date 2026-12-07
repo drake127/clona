@@ -1,6 +1,6 @@
 #include "codec_base.h"
 
-#include <QFile>
+#include <QByteArray>
 #include <QImage>
 #include <QPainter>
 #include <QSvgRenderer>
@@ -16,19 +16,15 @@ using namespace core;
 namespace
 {
 
-QString to_qstring(const std::filesystem::path & path)
-{
-	return QFile::decodeName(path.c_str());
-}
-
 class svg_codec_impl final : public format_codec
 {
 public:
-	image_document decode(std::span<const uint8_t> /*bytes*/, const std::filesystem::path & path,
-	                      const image_metadata & /*metadata*/, const std::optional<image_region> & region,
-	                      std::stop_token /*stop*/) const override
+	image_document decode(std::span<const uint8_t> bytes, const image_metadata & /*metadata*/,
+	                      const std::optional<image_region> & region, std::stop_token /*stop*/) const override
 	{
-		QSvgRenderer svg(to_qstring(path));
+		// Qt SVG recognizes compressed SVG (svgz) by its gzip signature.
+		QSvgRenderer svg(QByteArray::fromRawData(reinterpret_cast<const char *>(bytes.data()),
+		                                         static_cast<qsizetype>(bytes.size())));
 		if (!svg.isValid())
 			throw svg_decode_error("Qt SVG cannot load the image.");
 		QSize sz = svg.defaultSize();

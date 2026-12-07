@@ -218,9 +218,8 @@ bool write_png_image(png_structp png, png_infop info, FILE * fp, const image_buf
 class png_codec_impl final : public format_codec
 {
 public:
-	image_document decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
-	                      const image_metadata & metadata, const std::optional<image_region> & /*region*/,
-	                      std::stop_token stop) const override
+	image_document decode(std::span<const uint8_t> bytes, const image_metadata & metadata,
+	                      const std::optional<image_region> & /*region*/, std::stop_token stop) const override
 	{
 		png_error_text error;
 		png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, &error, png_error_exit, nullptr);

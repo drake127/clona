@@ -119,9 +119,8 @@ bool presents_alike(const image_geometry & a, int aw, int ah, const image_geomet
 class heif_codec_impl final : public format_codec
 {
 public:
-	image_document decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
-	                      const image_metadata & /*metadata*/, const std::optional<image_region> & /*region*/,
-	                      std::stop_token stop) const override
+	image_document decode(std::span<const uint8_t> bytes, const image_metadata & /*metadata*/,
+	                      const std::optional<image_region> & /*region*/, std::stop_token stop) const override
 	{
 		std::unique_ptr<heif_context, decltype(&heif_context_free)> ctx(heif_context_alloc(), heif_context_free);
 		if (!ctx)

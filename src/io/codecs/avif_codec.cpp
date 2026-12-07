@@ -176,9 +176,8 @@ void write_orientation(avifImage & img, orientation target) noexcept
 class avif_codec_impl final : public format_codec
 {
 public:
-	image_document decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
-	                      const image_metadata & /*metadata*/, const std::optional<image_region> & /*region*/,
-	                      std::stop_token stop) const override
+	image_document decode(std::span<const uint8_t> bytes, const image_metadata & /*metadata*/,
+	                      const std::optional<image_region> & /*region*/, std::stop_token stop) const override
 	{
 		std::unique_ptr<avifDecoder, decltype(&avifDecoderDestroy)> dec(avifDecoderCreate(), avifDecoderDestroy);
 		if (!dec)
