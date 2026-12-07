@@ -13,6 +13,8 @@
 #include <libheif/heif.h>
 #include <libheif/heif_properties.h>
 
+#include <exiv2/exiv2.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -56,6 +58,34 @@ ImageDocument makeSolidRedDoc(bool displayP3Icc, bool withAlpha = false, uint8_t
 	if (displayP3Icc)
 		doc.color = IccProfile{createDisplayP3Icc()};
 	return doc;
+}
+
+/// EXIF data of a photo, with @p apex giving aperture and exposure time only as APEX values.
+std::vector<uint8_t> buildExif(bool apex)
+{
+	Exiv2::ExifData exif;
+	exif["Exif.Image.Make"] = "Clona";
+	exif["Exif.Image.Model"] = "Test Camera";
+	exif["Exif.Image.Software"] = "test_codec_roundtrip";
+	exif["Exif.Photo.LensModel"] = "50mm F1.8";
+	exif["Exif.Photo.DateTimeOriginal"] = "2026:12:07 10:20:30";
+	if (apex)
+	{
+		exif["Exif.Photo.ApertureValue"] = Exiv2::URational(3, 1);    // f/2.83
+		exif["Exif.Photo.ShutterSpeedValue"] = Exiv2::Rational(8, 1); // 1/256 s
+	}
+	else
+	{
+		exif["Exif.Photo.FNumber"] = Exiv2::URational(28, 10);
+		exif["Exif.Photo.ExposureTime"] = Exiv2::URational(1, 250);
+	}
+	exif["Exif.Photo.FocalLength"] = Exiv2::URational(50, 1);
+	exif["Exif.Photo.FocalLengthIn35mmFilm"] = uint16_t{75};
+	exif["Exif.Photo.ISOSpeedRatings"] = uint16_t{400};
+	exif["Exif.Photo.ExposureBiasValue"] = Exiv2::Rational(-1, 3);
+	Exiv2::Blob blob;
+	Exiv2::ExifParser::encode(blob, Exiv2::littleEndian, exif);
+	return blob;
 }
 
 ImageDocument makeUltraHdrRedDoc()
@@ -503,6 +533,84 @@ private slots:
 		QCOMPARE(dec->sourceSize, (Size{32, 16}));
 
 		QVERIFY_THROWS_EXCEPTION(std::invalid_argument, (void)decodeNow(fsPath(path), ImageRegion{{0, 16}}));
+	}
+
+	void testExifInfo()
+	{
+		const ImageMetadata metadata(buildExif(false), {}, {});
+		const ExifInfo & exif = metadata.exif();
+		QCOMPARE(exif.make, std::string("Clona"));
+		QCOMPARE(exif.model, std::string("Test Camera"));
+		QCOMPARE(exif.software, std::string("test_codec_roundtrip"));
+		QCOMPARE(exif.lens, std::string("50mm F1.8"));
+		QCOMPARE(exif.captured, std::string("2026:12:07 10:20:30"));
+		QCOMPARE(exif.exposureTime, std::optional(Rational{1, 250}));
+		QCOMPARE(exif.fNumber, std::optional(2.8f));
+		QCOMPARE(exif.focalLength, std::optional(50.0f));
+		QCOMPARE(exif.focalLength35mm, std::optional(75));
+		QCOMPARE(exif.iso, std::optional(400u));
+		QVERIFY(exif.exposureBias && std::abs(*exif.exposureBias + 1.0f / 3.0f) < 1e-6f);
+	}
+
+	/// Aperture and exposure time are derived from their APEX values when the plain tags are missing.
+	void testExifInfoFromApex()
+	{
+		const ImageMetadata metadata(buildExif(true), {}, {});
+		QCOMPARE(metadata.exif().exposureTime, std::optional(Rational{1, 256}));
+		QVERIFY(metadata.exif().fNumber && std::abs(*metadata.exif().fNumber - 2.828f) < 1e-3f);
+	}
+
+	void testUnparsableExifThrows()
+	{
+		QVERIFY_THROWS_EXCEPTION(MetadataError, ImageMetadata(std::vector<uint8_t>{'n', 'o', 'n', 'e'}, {}, {}));
+	}
+
+	void testMetadataRoundTrip_data()
+	{
+		QTest::addColumn<int>("format");
+		const std::pair<const char *, ExportFormat> formats[] = {
+		    {"JPEG", ExportFormat::Jpeg}, {"JXL", ExportFormat::Jxl}, {"HEIC", ExportFormat::Heic},
+		    {"AVIF", ExportFormat::Avif}, {"PNG", ExportFormat::Png}, {"WebP", ExportFormat::Webp},
+		};
+		for (const auto & [name, fmt] : formats)
+			QTest::newRow(name) << static_cast<int>(fmt);
+	}
+
+	/// The metadata of a document is written with it and read back when it is decoded.
+	void testMetadataRoundTrip()
+	{
+		QFETCH(int, format);
+		const auto fmt = static_cast<ExportFormat>(format);
+		ImageDocument src = makeSolidRedDoc(false);
+		src.metadata =
+		    ImageMetadata(buildExif(false),
+			              "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF "
+			              "xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description "
+			              "xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:Rating=\"4\"/></rdf:RDF></x:xmpmeta>",
+			              {});
+		const QString path =
+		    m_tmpDir.filePath(QStringLiteral("metadata_%1.%2")
+			                      .arg(QTest::currentDataTag(), QString::fromLatin1(extensionForFormat(fmt))));
+		const auto enc = encodeFile(fsPath(path), src, fmt, ExportSettings{});
+		if (!enc.has_value() && enc.error().find("No HEVC encoder") != std::string::npos)
+			QSKIP("libheif has no HEVC encoder plugin (e.g. x265) available.");
+		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
+
+		const auto dec = decodeFile(fsPath(path));
+		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
+		QVERIFY2(dec->ignored.empty(), dec->ignored.empty() ? "" : dec->ignored.front().c_str());
+		QCOMPARE(dec->metadata.exif().model, std::string("Test Camera"));
+		QCOMPARE(dec->metadata.exif().exposureTime, std::optional(Rational{1, 250}));
+		QVERIFY(dec->metadata.xmpPacket().find("Rating") != std::string_view::npos);
+
+		ExportSettings strip;
+		strip.stripExif = true;
+		const auto stripped = encodeFile(fsPath(path), src, fmt, strip);
+		QVERIFY2(stripped.has_value(), stripped.has_value() ? "" : stripped.error().c_str());
+		const auto bare = decodeFile(fsPath(path));
+		QVERIFY2(bare.has_value(), bare.has_value() ? "" : bare.error().c_str());
+		QVERIFY(bare->metadata.exif().model.empty());
+		QVERIFY(bare->metadata.xmpPacket().find("Rating") == std::string_view::npos);
 	}
 
 	/// A preview carries its gain map, reduced to the size of the preview.

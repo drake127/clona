@@ -76,12 +76,14 @@ add_library(clona_core STATIC
     src/core/image_buffer.h
     src/core/image_geometry.cpp
     src/core/image_geometry.h
+    src/core/image_metadata.cpp
+    src/core/image_metadata.h
     src/core/thread_pool.cpp
     src/core/thread_pool.h
 )
 target_include_directories(clona_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/core")
 target_compile_options(clona_core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>)
-target_link_libraries(clona_core PUBLIC Threads::Threads PRIVATE PkgConfig::LCMS2)
+target_link_libraries(clona_core PUBLIC Threads::Threads PRIVATE PkgConfig::EXIV2 PkgConfig::LCMS2)
 
 # Image formats to and from the image model.
 add_library(clona_io STATIC

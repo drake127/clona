@@ -228,7 +228,38 @@ ParametricColor FormatCodec::colorFromCicp(int primaries, int transfer, std::vec
 	return color;
 }
 
-PreparedMetadata FormatCodec::prepareMetadata(const EncodeMetadataOptions & opts, int outW, int outH,
+ImageMetadata FormatCodec::readMetadata(std::span<const uint8_t> bytes, std::vector<std::string> & ignored)
+{
+	try
+	{
+		const auto image = Exiv2::ImageFactory::open(bytes.data(), bytes.size());
+		image->readMetadata();
+		std::vector<uint8_t> exif;
+		if (!image->exifData().empty())
+		{
+			Exiv2::ExifData copy = image->exifData();
+			Exiv2::ExifParser::encode(exif, Exiv2::littleEndian, copy);
+		}
+		std::vector<uint8_t> iptc;
+		if (!image->iptcData().empty())
+		{
+			const Exiv2::DataBuf buf = Exiv2::IptcParser::encode(image->iptcData());
+			iptc.assign(buf.c_data(), buf.c_data() + buf.size());
+		}
+		return ImageMetadata(std::move(exif), image->xmpPacket(), std::move(iptc));
+	}
+	catch (const Exiv2::Error & e)
+	{
+		ignored.push_back(std::format("metadata that Exiv2 cannot read ({})", e.what()));
+	}
+	catch (const MetadataError & e)
+	{
+		ignored.push_back(std::format("metadata that cannot be parsed ({})", e.what()));
+	}
+	return {};
+}
+
+PreparedMetadata FormatCodec::prepareMetadata(const ImageMetadata & source, bool strip, int outW, int outH,
                                               Orientation orientation, bool stripGContainer)
 {
 	PreparedMetadata out;
@@ -239,20 +270,19 @@ PreparedMetadata FormatCodec::prepareMetadata(const EncodeMetadataOptions & opts
 		out.exif["Exif.Image.Orientation"] = static_cast<uint16_t>(orientation);
 		out.valid = true;
 	};
-	if (opts.stripExif || opts.sourcePath.empty())
+	if (strip || source.empty())
 	{
 		writeOrientation();
 		return out;
 	}
 	try
 	{
-		auto src = Exiv2::ImageFactory::open(opts.sourcePath.string());
-		if (!src)
-			return out;
-		src->readMetadata();
-		out.exif = src->exifData();
-		out.iptc = src->iptcData();
-		out.xmp = src->xmpData();
+		if (const std::span<const uint8_t> exif = source.exifBytes(); !exif.empty())
+			Exiv2::ExifParser::decode(out.exif, exif.data(), exif.size());
+		if (const std::span<const uint8_t> iptc = source.iptcBytes(); !iptc.empty())
+			Exiv2::IptcParser::decode(out.iptc, iptc.data(), iptc.size());
+		if (!source.xmpPacket().empty())
+			Exiv2::XmpParser::decode(out.xmp, std::string(source.xmpPacket()));
 		out.valid = true;
 
 		if (!out.exif.empty())

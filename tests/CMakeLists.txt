@@ -17,7 +17,7 @@ clona_add_test(display_viewing clona_io clona_render PkgConfig::LIBJPEG PkgConfi
 clona_add_test(display_fidelity clona_io clona_render PkgConfig::LIBJXL PkgConfig::LIBJPEG PkgConfig::LIBPNG
                PkgConfig::PLACEBO)
 clona_add_test(ultrahdr_display clona_io clona_render PkgConfig::LIBJXL PkgConfig::LIBJPEG)
-clona_add_test(codec_roundtrip clona_io clona_render PkgConfig::LIBHEIF)
+clona_add_test(codec_roundtrip clona_io clona_render PkgConfig::EXIV2 PkgConfig::LIBHEIF)
 
 # Application code that needs no window.
 clona_add_test(app clona_io clona_render PkgConfig::EXIV2)

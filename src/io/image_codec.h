@@ -27,14 +27,6 @@ struct ImageProbeInfo
 	std::string formatName;
 };
 
-/// Optional metadata source used when encoding an edited image so EXIF/XMP/IPTC are preserved
-/// without disturbing format-specific Gain Map boxes (JXL `jhgm`, JPEG MPF, AVIF `tmap`).
-struct EncodeMetadataOptions
-{
-	std::filesystem::path sourcePath; ///< Original file path to copy EXIF/IPTC/XMP from (empty = none).
-	bool stripExif = false;
-};
-
 /// A format Clona can read, for file dialogs and directory listings.
 struct ReadableFormat
 {
@@ -62,12 +54,12 @@ public:
 	                                       int priority = 0);
 
 	/// Encodes @p doc to @p dstPath on @p pool using the native encoder for @p format, and calls @p onDone on the
-	/// worker. Preserves embedded ICC profiles, EXIF/XMP metadata, and (for JPEG, JXL, AVIF) ISO 21496-1 Gain Maps.
+	/// worker. Preserves embedded ICC profiles, the metadata of @p doc unless @p settings strip it, and (for JPEG,
+	/// JXL, AVIF) ISO 21496-1 Gain Maps without disturbing their format-specific boxes.
 	/// Cancelling the task does not interrupt an encoding that has started.
 	[[nodiscard]] static core::Task encode(core::ThreadPool & pool, std::filesystem::path dstPath,
 	                                       std::shared_ptr<const core::ImageDocument> doc, ExportFormat format,
-	                                       ExportSettings settings, EncodeMetadataOptions metaOpts,
-	                                       EncodeCallback onDone, int priority = 0);
+	                                       ExportSettings settings, EncodeCallback onDone, int priority = 0);
 
 	/// Returns true when @p format preserves ISO 21496-1 Gain Maps natively (JPEG, JXL, AVIF).
 	[[nodiscard]] static bool formatPreservesGainMap(ExportFormat format) noexcept;

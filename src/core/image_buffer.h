@@ -1,6 +1,7 @@
 #pragma once
 
 #include "image_geometry.h"
+#include "image_metadata.h"
 
 #include <array>
 #include <cstddef>
@@ -241,6 +242,7 @@ struct ImageDocument
 	ImageGeometry geometry;
 	ColorInfo color;
 	std::optional<GainMapData> gainMap;
+	ImageMetadata metadata;
 	/// Features of the file that are deliberately not applied, e.g. a gain map stored in another
 	/// orientation than its image. Logged when the image is loaded so that nothing is lost silently.
 	std::vector<std::string> ignored;

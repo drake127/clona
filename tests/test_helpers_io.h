@@ -68,13 +68,13 @@ template <typename T, typename Start> T await(Start && start)
 }
 
 inline void encodeNow(const std::filesystem::path & path, const core::ImageDocument & doc, io::ExportFormat format,
-                      const io::ExportSettings & settings, const io::EncodeMetadataOptions & metaOpts = {})
+                      const io::ExportSettings & settings)
 {
 	await<void>(
 	    [&](io::ImageCodec::EncodeCallback onDone)
 	    {
 		    return io::ImageCodec::encode(ioPool(), path, std::make_shared<const core::ImageDocument>(doc), format,
-			                              settings, metaOpts, std::move(onDone));
+			                              settings, std::move(onDone));
 	    });
 }
 
@@ -84,11 +84,12 @@ decodeFile(const std::filesystem::path & path, std::optional<core::ImageRegion> 
 	return catchClonaError([&] { return decodeNow(path, region); });
 }
 
-[[nodiscard]] inline std::expected<void, std::string>
-encodeFile(const std::filesystem::path & path, const core::ImageDocument & doc, io::ExportFormat format,
-           const io::ExportSettings & settings, const io::EncodeMetadataOptions & metaOpts = {})
+[[nodiscard]] inline std::expected<void, std::string> encodeFile(const std::filesystem::path & path,
+                                                                 const core::ImageDocument & doc,
+                                                                 io::ExportFormat format,
+                                                                 const io::ExportSettings & settings)
 {
-	return catchClonaError([&] { encodeNow(path, doc, format, settings, metaOpts); });
+	return catchClonaError([&] { encodeNow(path, doc, format, settings); });
 }
 
 } // namespace clona::test_helpers

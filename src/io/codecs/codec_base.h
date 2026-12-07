@@ -117,10 +117,16 @@ public:
 	[[nodiscard]] static core::ParametricColor colorFromCicp(int primaries, int transfer,
 	                                                         std::vector<std::string> & ignored);
 
+	/// The EXIF, XMP and IPTC metadata of the file @p bytes, read with Exiv2. What cannot be read is recorded in
+	/// @p ignored.
+	[[nodiscard]] static core::ImageMetadata readMetadata(std::span<const uint8_t> bytes,
+	                                                      std::vector<std::string> & ignored);
+
 	/// Copies the source's metadata (unless stripped) and records @p orientation, which is always written
 	/// when it is not Normal because the pixels are encoded as stored.
-	[[nodiscard]] static PreparedMetadata prepareMetadata(const EncodeMetadataOptions & opts, int outW, int outH,
-	                                                      core::Orientation orientation, bool stripGContainer);
+	[[nodiscard]] static PreparedMetadata prepareMetadata(const core::ImageMetadata & source, bool strip, int outW,
+	                                                      int outH, core::Orientation orientation,
+	                                                      bool stripGContainer);
 	static void writeExiv2MetadataToFile(const std::filesystem::path & path, const PreparedMetadata & meta);
 
 	/// Fast zero-Exiv2 EXIF Orientation (tag 0x0112) reader from JPEG APP1 segment.

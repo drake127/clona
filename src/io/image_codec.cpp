@@ -148,6 +148,7 @@ ImageDocument decodeFile(const std::filesystem::path & path, const std::optional
 		if (!codec)
 			throw DecoderError("Unknown image format.");
 		doc = codec->decode(bytes, path, region, stop);
+		doc.metadata = FormatCodec::readMetadata(bytes, doc.ignored);
 	}
 	if (doc.sourceSize == Size{})
 		doc.sourceSize = Size{doc.primary.width, doc.primary.height};
@@ -157,7 +158,7 @@ ImageDocument decodeFile(const std::filesystem::path & path, const std::optional
 }
 
 void encodeFile(const std::filesystem::path & dstPath, const ImageDocument & doc, ExportFormat format,
-                const ExportSettings & settings, const EncodeMetadataOptions & metaOpts)
+                const ExportSettings & settings)
 {
 	if (doc.primary.isEmpty())
 		throw EncoderError("Cannot encode an empty image.");
@@ -175,7 +176,7 @@ void encodeFile(const std::filesystem::path & dstPath, const ImageDocument & doc
 			cropped.gainMap->image = doc.gainMap->image.copyRect(*gainGeometry.crop);
 		}
 		cropped.geometry.crop.reset();
-		encodeFile(dstPath, cropped, format, settings, metaOpts);
+		encodeFile(dstPath, cropped, format, settings);
 		return;
 	}
 	const FormatCodec * codec = codecForExportFormat(format);
@@ -183,8 +184,9 @@ void encodeFile(const std::filesystem::path & dstPath, const ImageDocument & doc
 		throw EncoderError("Unsupported export format.");
 
 	const bool stripGContainer = (format != ExportFormat::Jpeg);
-	const codecs::PreparedMetadata meta = FormatCodec::prepareMetadata(metaOpts, doc.primary.width, doc.primary.height,
-	                                                                   doc.geometry.orientation, stripGContainer);
+	const codecs::PreparedMetadata meta =
+	    FormatCodec::prepareMetadata(doc.metadata, settings.stripExif, doc.primary.width, doc.primary.height,
+		                             doc.geometry.orientation, stripGContainer);
 	codec->encode(dstPath, doc, settings, meta);
 }
 
@@ -209,12 +211,10 @@ Task ImageCodec::decode(ThreadPool & pool, std::filesystem::path path, std::opti
 }
 
 Task ImageCodec::encode(ThreadPool & pool, std::filesystem::path dstPath, std::shared_ptr<const ImageDocument> doc,
-                        ExportFormat format, ExportSettings settings, EncodeMetadataOptions metaOpts,
-                        EncodeCallback onDone, int priority)
+                        ExportFormat format, ExportSettings settings, EncodeCallback onDone, int priority)
 {
-	return pool.run([dstPath = std::move(dstPath), doc = std::move(doc), format, settings = std::move(settings),
-	                 metaOpts = std::move(metaOpts)](std::stop_token)
-	                { encodeFile(dstPath, *doc, format, settings, metaOpts); },
+	return pool.run([dstPath = std::move(dstPath), doc = std::move(doc), format,
+	                 settings = std::move(settings)](std::stop_token) { encodeFile(dstPath, *doc, format, settings); },
 	                std::move(onDone), priority);
 }
 

@@ -35,7 +35,7 @@ struct ExportSettings
 
 	// Universal options
 	ExportColorSpace colorSpace = ExportColorSpace::KeepOriginal;
-	bool stripExif = false;
+	bool stripExif = false; ///< Writes no EXIF, XMP or IPTC metadata, only the orientation.
 	bool stripIcc = false;
 
 	// JPEG XL
