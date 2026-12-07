@@ -2,14 +2,14 @@
 
 #include "exif_reader.h"
 #include "image_buffer.h"
+#include "thread_pool.h"
 
+#include <QObject>
 #include <QString>
 #include <QStringList>
 
 #include <cstddef>
 #include <cstdint>
-#include <expected>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -28,31 +28,38 @@ struct DecodedImage
 	ExifSummary summary;      ///< For the EXIF panel.
 };
 
+/// A decoded image, or the exception its decoding failed with.
+using DecodeResult = core::result<DecodedImage>;
+
 /// Asynchronous multithreaded image decode queue with a bounded LRU RAM cache and priority scheduling.
 /// Guarantees the GUI thread never blocks on disk I/O or image decoding.
-class ImageCache
+class ImageCache : public QObject
 {
-public:
-	using Callback =
-	    std::function<void(const QString & path, int maxDimension, std::expected<DecodedImage, std::string> result)>;
+	Q_OBJECT
 
-	explicit ImageCache(size_t maxMemoryBytes = 512ULL * 1024 * 1024);
-	~ImageCache();
+public:
+	explicit ImageCache(size_t maxMemoryBytes = 512ULL * 1024 * 1024, QObject * parent = nullptr);
+	~ImageCache() override;
 
 	ImageCache(const ImageCache &) = delete;
 	ImageCache & operator=(const ImageCache &) = delete;
 
-	/// Non-blocking LRU cache lookup for (@p path, @p maxDimension).
+	/// Non-blocking LRU cache lookup for (@p path, @p maxDimension), which becomes the most recently used.
 	[[nodiscard]] std::optional<DecodedImage> get(const QString & path, int maxDimension = 0);
 
-	/// Queues an asynchronous decode if not cached or already in-flight.
-	void requestAsync(const QString & path, int maxDimension, int priority, Callback onReady);
+	/// Decodes (@p path, @p maxDimension) in the background unless it is cached or already being decoded, and
+	/// emits decoded() when it is done. A cached entry becomes the most recently used.
+	void request(const QString & path, int maxDimension, int priority);
 
-	/// Removes @p path from the cache (e.g. after deleting a file).
+	/// Removes @p path from the cache and stops decoding it (e.g. after deleting the file).
 	void invalidate(const QString & path);
 
 	/// Drops all cached entries.
 	void clear();
+
+signals:
+	/// Emitted on a worker thread when a requested decoding is done, also when it failed.
+	void decoded(const QString & path, int maxDimension, const clona::DecodeResult & result);
 
 private:
 	struct Impl;

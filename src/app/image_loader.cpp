@@ -94,52 +94,44 @@ struct ImageCache::Impl
 		size_t bytes = 0;
 	};
 
-	struct InFlight
-	{
-		std::vector<Callback> callbacks;
-		core::task task;
-	};
-
-	explicit Impl(size_t maxBytes)
-	    : maxMemoryBytes(maxBytes), pool(static_cast<unsigned>(std::clamp(QThread::idealThreadCount() / 2, 2, 6)))
+	Impl(ImageCache & owner, size_t maxBytes)
+	    : owner(owner), maxMemoryBytes(maxBytes),
+	      pool(static_cast<unsigned>(std::clamp(QThread::idealThreadCount() / 2, 2, 6)))
 	{
 	}
 
-	/// Caches the result of decoding @p key and passes it to the callbacks waiting for it. Runs on a worker.
+	/// Caches the result of decoding @p key and emits it, unless the key was invalidated meanwhile. Runs on a worker.
 	void finish(const CacheKey & key, result<std::shared_ptr<const image_document>> decoded)
 	{
-		// Decoding allocates buffers sized by untrusted input; an OOM fails this image only.
-		std::expected<DecodedImage, std::string> result = std::unexpected(std::string{});
+		const DecodeResult result = describe(key, std::move(decoded));
+		std::optional<task> done;
+		{
+			std::scoped_lock lock(mutex);
+			auto it = inFlight.find(key);
+			if (it == inFlight.end())
+				return;
+			done = std::move(it->second);
+			inFlight.erase(it);
+			if (result)
+				insertLocked(key, *result);
+		}
+		emit owner.decoded(key.path, key.maxDim, result);
+		// Destroys the task of this callback, which it may, outside the mutex its callback takes.
+		done.reset();
+	}
+
+	static DecodeResult describe(const CacheKey & key, result<std::shared_ptr<const image_document>> decoded)
+	{
+		if (!decoded)
+			return std::unexpected(decoded.error());
+		// Describing allocates too; an OOM fails this image only.
 		try
 		{
-			if (!decoded)
-				std::rethrow_exception(decoded.error());
-			result = describeDecoded(key.path, key.maxDim, std::move(*decoded));
-		}
-		catch (const clona_error & e)
-		{
-			result = std::unexpected(std::string(e.what()));
+			return describeDecoded(key.path, key.maxDim, std::move(*decoded));
 		}
 		catch (const std::bad_alloc &)
 		{
-			result = std::unexpected(std::string("Out of memory while decoding."));
-		}
-		std::vector<Callback> callbacks;
-		{
-			std::scoped_lock lock(mutex);
-			if (result)
-			{
-				insertLocked(key, *result);
-			}
-			if (auto it = inFlight.find(key); it != inFlight.end())
-			{
-				callbacks = std::move(it->second.callbacks);
-				inFlight.erase(it); // Destroys the task of this callback, which it may.
-			}
-		}
-		for (const Callback & cb : callbacks)
-		{
-			cb(key.path, key.maxDim, result);
+			return std::unexpected(std::current_exception());
 		}
 	}
 
@@ -168,17 +160,21 @@ struct ImageCache::Impl
 		usedBytes += bytes;
 	}
 
+	ImageCache & owner;
 	size_t maxMemoryBytes = 0;
 	size_t usedBytes = 0;
 	std::mutex mutex;
 	std::list<CacheEntry> lru;
 	std::unordered_map<CacheKey, std::list<CacheEntry>::iterator, CacheKeyHash> index;
 	/// Its tasks must not be destroyed under @c mutex, which their callbacks take.
-	std::unordered_map<CacheKey, InFlight, CacheKeyHash> inFlight;
+	std::unordered_map<CacheKey, task, CacheKeyHash> inFlight;
 	thread_pool pool; ///< Last, so that its workers stop before the cache they fill goes away.
 };
 
-ImageCache::ImageCache(size_t maxMemoryBytes) : m_impl(std::make_unique<Impl>(maxMemoryBytes)) {}
+ImageCache::ImageCache(size_t maxMemoryBytes, QObject * parent)
+    : QObject(parent), m_impl(std::make_unique<Impl>(*this, maxMemoryBytes))
+{
+}
 
 ImageCache::~ImageCache() = default;
 
@@ -193,60 +189,59 @@ std::optional<DecodedImage> ImageCache::get(const QString & path, int maxDimensi
 	return it->second->img;
 }
 
-void ImageCache::requestAsync(const QString & path, int maxDimension, int priority, Callback onReady)
+void ImageCache::request(const QString & path, int maxDimension, int priority)
 {
 	const Impl::CacheKey key{path, maxDimension};
-	std::optional<DecodedImage> immediateHit;
+	std::scoped_lock lock(m_impl->mutex);
+	if (auto it = m_impl->index.find(key); it != m_impl->index.end())
 	{
-		std::scoped_lock lock(m_impl->mutex);
-		if (auto it = m_impl->index.find(key); it != m_impl->index.end())
-		{
-			m_impl->lru.splice(m_impl->lru.begin(), m_impl->lru, it->second);
-			immediateHit = it->second->img;
-		}
-		else if (auto it = m_impl->inFlight.find(key); it != m_impl->inFlight.end())
-		{
-			if (onReady)
-				it->second.callbacks.push_back(std::move(onReady));
-			return;
-		}
-		else
-		{
-			// Started under the lock, so that the decoding cannot finish before its task is stored.
-			Impl::InFlight & entry = m_impl->inFlight[key];
-			if (onReady)
-				entry.callbacks.push_back(std::move(onReady));
-			Impl * impl = m_impl.get();
-			const std::optional<image_region> region =
-			    maxDimension > 0 ? std::optional(image_region{image_size{maxDimension, maxDimension}}) : std::nullopt;
-			entry.task = io::decode(
-			    m_impl->pool, QFile::encodeName(path).toStdString(), region,
-			    [impl, key](result<std::shared_ptr<const image_document>> decoded)
-			    { impl->finish(key, std::move(decoded)); }, priority);
-			return;
-		}
+		m_impl->lru.splice(m_impl->lru.begin(), m_impl->lru, it->second);
+		return;
 	}
-
-	if (onReady)
-		onReady(path, maxDimension, std::move(*immediateHit));
+	if (m_impl->inFlight.contains(key))
+		return;
+	// Started under the lock, so that the decoding cannot finish before its task is stored.
+	Impl * impl = m_impl.get();
+	const std::optional<image_region> region =
+	    maxDimension > 0 ? std::optional(image_region{image_size{maxDimension, maxDimension}}) : std::nullopt;
+	m_impl->inFlight[key] = io::decode(
+	    m_impl->pool, QFile::encodeName(path).toStdString(), region,
+	    [impl, key](result<std::shared_ptr<const image_document>> decoded) { impl->finish(key, std::move(decoded)); },
+	    priority);
 }
 
 void ImageCache::invalidate(const QString & path)
 {
-	std::scoped_lock lock(m_impl->mutex);
-	for (auto it = m_impl->lru.begin(); it != m_impl->lru.end();)
+	std::vector<task> stopped;
 	{
-		if (it->key.path == path)
+		std::scoped_lock lock(m_impl->mutex);
+		for (auto it = m_impl->lru.begin(); it != m_impl->lru.end();)
 		{
-			m_impl->usedBytes -= it->bytes;
-			m_impl->index.erase(it->key);
-			it = m_impl->lru.erase(it);
+			if (it->key.path == path)
+			{
+				m_impl->usedBytes -= it->bytes;
+				m_impl->index.erase(it->key);
+				it = m_impl->lru.erase(it);
+			}
+			else
+			{
+				++it;
+			}
 		}
-		else
+		for (auto it = m_impl->inFlight.begin(); it != m_impl->inFlight.end();)
 		{
-			++it;
+			if (it->first.path == path)
+			{
+				stopped.push_back(std::move(it->second));
+				it = m_impl->inFlight.erase(it);
+			}
+			else
+			{
+				++it;
+			}
 		}
 	}
+	// Destroying the tasks outside the mutex stops the decodings; a callback running now finishes first.
 }
 
 void ImageCache::clear()

@@ -11,7 +11,6 @@
 #include <QMouseEvent>
 #include <qpa/qplatformnativeinterface.h>
 #include <QPlatformSurfaceEvent>
-#include <QPointer>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -36,12 +35,31 @@ constexpr int kCellGapPx = 4;
 constexpr float kBrowseCellPaddingPx = 6.0f;
 constexpr float kScrollAnimDurationMs = 240.0f; // Smooth ease-out slide when navigating with keys/wheel.
 
+/// What failed for the user, from the exception an operation failed with. Programming errors propagate.
+std::string failureText(const std::exception_ptr & error)
+{
+	try
+	{
+		std::rethrow_exception(error);
+	}
+	catch (const clona_error & e)
+	{
+		return e.what();
+	}
+	catch (const std::bad_alloc &)
+	{
+		return "out of memory";
+	}
+}
+
 } // namespace
 
 Canvas::Canvas(QWindow * parent) : QWindow(parent)
 {
 	setSurfaceType(QSurface::VulkanSurface);
 	connect(&m_dirWatcher, &QFileSystemWatcher::directoryChanged, this, &Canvas::onDirectoryChanged);
+	// Emitted on a worker, so the connection is queued.
+	connect(&m_cache, &ImageCache::decoded, this, &Canvas::onImageDecoded);
 }
 
 Canvas::~Canvas()
@@ -408,20 +426,13 @@ void Canvas::onImagePrepared(const QString & path, const std::shared_ptr<const i
 	PhotoItem & item = it->second;
 	item.preparingDocument.reset();
 	item.preparing = {};
-	try
+	if (prepared)
 	{
-		if (!prepared)
-			std::rethrow_exception(prepared.error());
 		item.image = *prepared;
 	}
-	catch (const clona_error & e)
+	else
 	{
-		std::println(stderr, "clona: failed to show {}: {}", path.toStdString(), e.what());
-		item.sourceCS = QStringLiteral("Load error");
-	}
-	catch (const std::bad_alloc &)
-	{
-		std::println(stderr, "clona: failed to show {}: out of GPU memory", path.toStdString());
+		std::println(stderr, "clona: failed to show {}: {}", path.toStdString(), failureText(prepared.error()));
 		item.sourceCS = QStringLiteral("Load error");
 	}
 	emit statusChanged();
@@ -848,7 +859,6 @@ void Canvas::syncVisibleItems()
 		}
 	}
 
-	QPointer<Canvas> self(this);
 	for (const LayoutCell & cell : m_layout.cells)
 	{
 		if (cell.fileIndex < 0 || cell.fileIndex >= static_cast<int>(m_files.size()))
@@ -872,21 +882,7 @@ void Canvas::syncVisibleItems()
 		item.loading = !item.image;
 		if (item.loading)
 			item.sourceCS = QStringLiteral("Loading...");
-		const int prio = cell.isActive ? 20 : 10;
-		m_cache.requestAsync(path, targetDim, prio,
-		                     [self](const QString & p, int dim, auto res)
-		                     {
-			                     if (!self)
-				                     return;
-			                     QMetaObject::invokeMethod(
-			                         self,
-			                         [self, p, dim, r = std::move(res)]() mutable
-			                         {
-				                         if (self)
-					                         self->onImageDecoded(p, dim, std::move(r));
-			                         },
-			                         Qt::QueuedConnection);
-		                     });
+		m_cache.request(path, targetDim, cell.isActive ? 20 : 10);
 	}
 
 	prefetchNeighbors();
@@ -901,7 +897,7 @@ void Canvas::syncVisibleItems()
 	}
 }
 
-void Canvas::onImageDecoded(const QString & path, int maxDim, std::expected<DecodedImage, std::string> result)
+void Canvas::onImageDecoded(const QString & path, int maxDim, const DecodeResult & result)
 {
 	auto it = m_items.find(path);
 	if (it == m_items.end() || it->second.maxDimBucket != maxDim)
@@ -914,7 +910,7 @@ void Canvas::onImageDecoded(const QString & path, int maxDim, std::expected<Deco
 	}
 	else
 	{
-		std::println(stderr, "clona: failed to load {}: {}", path.toStdString(), result.error());
+		std::println(stderr, "clona: failed to load {}: {}", path.toStdString(), failureText(result.error()));
 		item.loading = false;
 		item.pendingDocument.reset();
 		item.preparingDocument.reset();
@@ -945,10 +941,7 @@ void Canvas::prefetchNeighbors()
 		const int end = std::min(nextStart + m_layout.pageSize, n);
 		for (int idx = nextStart; idx < end; ++idx)
 		{
-			if (!m_cache.get(m_files[idx], targetDim))
-			{
-				m_cache.requestAsync(m_files[idx], targetDim, /*priority=*/-10, nullptr);
-			}
+			m_cache.request(m_files[idx], targetDim, /*priority=*/-10);
 		}
 		return;
 	}
@@ -960,10 +953,7 @@ void Canvas::prefetchNeighbors()
 		const int idx = m_index + off;
 		if (idx < 0 || idx >= n)
 			continue;
-		if (!m_cache.get(m_files[idx], 0))
-		{
-			m_cache.requestAsync(m_files[idx], 0, /*priority=*/-10, nullptr);
-		}
+		m_cache.request(m_files[idx], 0, /*priority=*/-10);
 	}
 }
 

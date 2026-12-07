@@ -119,7 +119,7 @@ private:
 	void renderFrame();
 	void scheduleRender();
 	void syncVisibleItems();
-	void onImageDecoded(const QString & path, int maxDim, std::expected<DecodedImage, std::string> result);
+	void onImageDecoded(const QString & path, int maxDim, const DecodeResult & result);
 	void prefetchNeighbors();
 	void updateDirectoryWatcher();
 	void onDirectoryChanged(const QString & dirPath);

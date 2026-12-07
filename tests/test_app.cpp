@@ -1,18 +1,43 @@
 #include "exif_reader.h"
 #include "image_loader.h"
 #include "test_helpers_exif.h"
+#include "test_helpers_io.h"
 #include "view_layout.h"
 
+#include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QtTest/QtTest>
 
 using namespace clona;
 using namespace clona::core;
+using namespace clona::test_helpers;
 
-/// Application code that needs no window: texts for the user and the layout of the canvas.
+/// Application code that needs no window: texts for the user, the layout of the canvas and the image cache.
 class test_app : public QObject
 {
 	Q_OBJECT
+
+	std::vector<DecodeResult> results_;
+
+	/// Records what @p cache emits, received on this thread.
+	void collect(ImageCache & cache)
+	{
+		results_.clear();
+		connect(&cache, &ImageCache::decoded, this,
+		        [this](const QString &, int, const DecodeResult & result) { results_.push_back(result); });
+	}
+	[[nodiscard]] int decodedCount() const { return static_cast<int>(results_.size()); }
+	[[nodiscard]] const DecodeResult & lastResult() const { return results_.back(); }
+
+	/// Writes a @p w x @p h PNG named @p name into @p dir and returns its path.
+	static QString write_png(const QTemporaryDir & dir, const QString & name, int w, int h)
+	{
+		const QString path = dir.filePath(name);
+		image_document doc;
+		doc.primary = make_quadrant_rgba8(w, h);
+		encode_now(QFile::encodeName(path).toStdString(), doc, io::export_format::png, io::export_settings{});
+		return path;
+	}
 
 private slots:
 	void test_describe_gain_map()
@@ -55,6 +80,66 @@ private slots:
 		QCOMPARE(s.exposureBias, QStringLiteral("-0.3 EV"));
 		QCOMPARE(s.dateTaken, QStringLiteral("2026:12:07 10:20:30"));
 		QCOMPARE(s.software, QStringLiteral("Clona Tests"));
+	}
+
+	/// Requests of one image share one decoding, whose result the cache keeps and emits to the receiver's thread.
+	void test_image_cache_decodes_once()
+	{
+		QTemporaryDir dir;
+		const QString path = write_png(dir, QStringLiteral("a.png"), 16, 16);
+		ImageCache cache;
+		collect(cache);
+		cache.request(path, 0, 0);
+		cache.request(path, 0, 0);
+		QTRY_COMPARE(decodedCount(), 1);
+		QVERIFY(lastResult().has_value());
+		QCOMPARE(lastResult()->document->primary.width(), 16);
+		QVERIFY(cache.get(path, 0).has_value());
+
+		cache.request(path, 0, 0); // cached
+		QTest::qWait(100);
+		QCOMPARE(decodedCount(), 1);
+	}
+
+	/// Over its memory limit, the cache drops the least recently used image.
+	void test_image_cache_evicts_least_recently_used()
+	{
+		QTemporaryDir dir;
+		const QString a = write_png(dir, QStringLiteral("a.png"), 16, 16);
+		const QString b = write_png(dir, QStringLiteral("b.png"), 16, 16);
+		ImageCache cache(1536); // One 16x16 RGBA8 image (1024 bytes) at a time.
+		collect(cache);
+		cache.request(a, 0, 0);
+		QTRY_COMPARE(decodedCount(), 1);
+		cache.request(b, 0, 0);
+		QTRY_COMPARE(decodedCount(), 2);
+		QVERIFY(!cache.get(a, 0).has_value());
+		QVERIFY(cache.get(b, 0).has_value());
+	}
+
+	/// An invalidated file is neither emitted nor cached, also when it was being decoded.
+	void test_image_cache_invalidate_stops_decoding()
+	{
+		QTemporaryDir dir;
+		const QString path = write_png(dir, QStringLiteral("large.png"), 2400, 1600);
+		ImageCache cache;
+		collect(cache);
+		cache.request(path, 0, 0);
+		cache.invalidate(path);
+		QTest::qWait(500);
+		QCOMPARE(decodedCount(), 0);
+		QVERIFY(!cache.get(path, 0).has_value());
+	}
+
+	/// A failed decoding is emitted with the error the decoder threw.
+	void test_image_cache_reports_failure()
+	{
+		ImageCache cache;
+		collect(cache);
+		cache.request(QStringLiteral("/nonexistent/clona.png"), 0, 0);
+		QTRY_COMPARE(decodedCount(), 1);
+		QVERIFY(!lastResult().has_value());
+		QVERIFY_THROWS_EXCEPTION(io::file_error, std::rethrow_exception(lastResult().error()));
 	}
 
 	void test_image_file_dialog_filter()
