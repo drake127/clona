@@ -298,7 +298,7 @@ void MainWindow::setupMenus()
 	QMenu * downMenu = viewMenu->addMenu(tr("&Downscaler (libplacebo)"));
 	m_downscalerGroup = new QActionGroup(this);
 	m_downscalerGroup->setExclusive(true);
-	auto addDownscaler = [&](const QString & label, Downscaler filter, bool checked = false)
+	auto addDownscaler = [&](const QString & label, downscaler filter, bool checked = false)
 	{
 		QAction * act = downMenu->addAction(label);
 		act->setCheckable(true);
@@ -307,8 +307,8 @@ void MainWindow::setupMenus()
 		m_downscalerGroup->addAction(act);
 		connect(act, &QAction::triggered, this, [this, filter] { m_canvas->setDownscaler(filter); });
 	};
-	addDownscaler(tr("&Hermite (sharp, minimal ringing)"), Downscaler::Hermite, true);
-	addDownscaler(tr("&Mitchell (balanced)"), Downscaler::Mitchell);
+	addDownscaler(tr("&Hermite (sharp, minimal ringing)"), downscaler::hermite, true);
+	addDownscaler(tr("&Mitchell (balanced)"), downscaler::mitchell);
 
 	m_gamutAct = addAppAction(viewMenu, tr("&Gamut Overlay (Out-of-sRGB)"), QKeySequence(Qt::Key_G));
 	m_gamutAct->setCheckable(true);
@@ -400,10 +400,10 @@ void MainWindow::loadSettings()
 		syncActionGroup(m_upscalerGroup, up);
 	}
 
-	const int down = s.value(QStringLiteral("view/downscaler"), static_cast<int>(Downscaler::Hermite)).toInt();
-	if (down == static_cast<int>(Downscaler::Hermite) || down == static_cast<int>(Downscaler::Mitchell))
+	const int down = s.value(QStringLiteral("view/downscaler"), static_cast<int>(downscaler::hermite)).toInt();
+	if (down == static_cast<int>(downscaler::hermite) || down == static_cast<int>(downscaler::mitchell))
 	{
-		m_canvas->setDownscaler(static_cast<Downscaler>(down));
+		m_canvas->setDownscaler(static_cast<downscaler>(down));
 		syncActionGroup(m_downscalerGroup, down);
 	}
 

@@ -9,7 +9,7 @@ namespace clona::test_helpers
 {
 
 /// EXIF data of a photo, with @p apex giving aperture and exposure time only as APEX values.
-[[nodiscard]] inline std::vector<uint8_t> buildExif(bool apex)
+[[nodiscard]] inline std::vector<uint8_t> build_exif(bool apex)
 {
 	Exiv2::ExifData exif;
 	exif["Exif.Image.Make"] = "Clona";

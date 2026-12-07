@@ -28,7 +28,7 @@ enum class Upscaler
 };
 
 /// Qt QWindow uniting ViewLayout (geometry), PhotoItem pool (entities), ImageCache (async I/O),
-/// and VulkanRenderer (GPU presentation) into a Gwenview-style wide-gamut photo browser & viewer.
+/// and render::vulkan_renderer (GPU presentation) into a Gwenview-style wide-gamut photo browser & viewer.
 class Canvas : public QWindow
 {
 	Q_OBJECT
@@ -60,8 +60,8 @@ public:
 	void setUpscaler(Upscaler mode);
 	void togglePixelized();
 	[[nodiscard]] Upscaler upscaler() const noexcept { return m_upscaler; }
-	void setDownscaler(render::Downscaler filter);
-	[[nodiscard]] render::Downscaler downscaler() const noexcept { return m_downscaler; }
+	void setDownscaler(render::downscaler filter);
+	[[nodiscard]] render::downscaler downscaler() const noexcept { return m_downscaler; }
 	void setGamutOverlay(bool enabled);
 	void toggleGamutOverlay();
 	[[nodiscard]] bool gamutOverlay() const noexcept { return m_gamutOverlay; }
@@ -145,12 +145,12 @@ private:
 	ViewMode m_viewMode = ViewMode::Single;
 	int m_browseTileSize = kDefaultTileSize;
 	Upscaler m_upscaler = Upscaler::AutoNearest;
-	render::Downscaler m_downscaler = render::Downscaler::Hermite;
+	render::downscaler m_downscaler = render::downscaler::hermite;
 	bool m_gamutOverlay = false;
 	bool m_ultraHdrEnabled = true;
 
 	ImageCache m_cache;
-	render::VulkanRenderer m_renderer;
+	render::vulkan_renderer m_renderer;
 	QFileSystemWatcher m_dirWatcher;
 
 	LayoutResult m_layout;
@@ -158,7 +158,7 @@ private:
 	QString m_lastEmittedActivePath;
 
 	bool m_renderScheduled = false;
-	render::FrameMetrics m_metrics{};
+	render::frame_metrics m_metrics{};
 
 	// Smooth animated vertical scroll for Browse mode (~240 ms cubic ease-out).
 	float m_scrollY = 0.0f;

@@ -7,40 +7,40 @@ namespace clona::core
 {
 
 /// How stored pixels are transformed for display, using the EXIF Orientation values 1–8.
-enum class Orientation : uint8_t
+enum class orientation : uint8_t
 {
-	Normal = 1,
-	MirrorHorizontal = 2,
-	Rotate180 = 3,
-	MirrorVertical = 4,
-	Transpose = 5,  ///< Mirror horizontally, then rotate 270° clockwise.
-	Rotate90 = 6,   ///< Rotate 90° clockwise.
-	Transverse = 7, ///< Mirror horizontally, then rotate 90° clockwise.
-	Rotate270 = 8,  ///< Rotate 270° clockwise.
+	normal = 1,
+	mirror_horizontal = 2,
+	rotate180 = 3,
+	mirror_vertical = 4,
+	transpose = 5,  ///< Mirror horizontally, then rotate 270° clockwise.
+	rotate90 = 6,   ///< Rotate 90° clockwise.
+	transverse = 7, ///< Mirror horizontally, then rotate 90° clockwise.
+	rotate270 = 8,  ///< Rotate 270° clockwise.
 };
 
 /// Returns the orientation for an EXIF Orientation value, or std::nullopt outside 1–8.
-[[nodiscard]] std::optional<Orientation> orientationFromExif(int value) noexcept;
+[[nodiscard]] std::optional<orientation> orientation_from_exif(int value) noexcept;
 
 /// The orientation that presents pixels like applying @p first and then @p second.
-[[nodiscard]] Orientation composeOrientations(Orientation first, Orientation second) noexcept;
+[[nodiscard]] orientation compose_orientations(orientation first, orientation second) noexcept;
 
 /// The size of an image in pixels.
-struct Size
+struct image_size
 {
 	int width = 0;
 	int height = 0;
-	bool operator==(const Size &) const = default;
+	bool operator==(const image_size &) const = default;
 };
 
 /// What to decode of an image: today the whole image, reduced to fit into @c pixels as it is displayed.
-struct ImageRegion
+struct image_region
 {
-	Size pixels;
+	image_size pixels;
 };
 
 /// Integer rectangle in stored pixel coordinates.
-struct PixelRect
+struct pixel_rect
 {
 	int x = 0;
 	int y = 0;
@@ -49,7 +49,7 @@ struct PixelRect
 };
 
 /// Rectangle given by two corners. As in libplacebo, x0 > x1 denotes a horizontal mirror.
-struct RectF
+struct rect_f
 {
 	float x0 = 0.0f;
 	float y0 = 0.0f;
@@ -59,34 +59,34 @@ struct RectF
 
 /// How the stored pixels of an image are presented: the crop is applied first, in stored
 /// coordinates, then the orientation. Decoders describe the geometry instead of applying it.
-struct ImageGeometry
+struct image_geometry
 {
-	Orientation orientation = Orientation::Normal;
-	std::optional<PixelRect> crop;
+	core::orientation orientation = core::orientation::normal;
+	std::optional<pixel_rect> crop;
 
-	/// Width and height of the image as displayed, for stored pixels of @p storedWidth x @p storedHeight.
-	[[nodiscard]] int displayWidth(int storedWidth, int storedHeight) const noexcept;
-	[[nodiscard]] int displayHeight(int storedWidth, int storedHeight) const noexcept;
+	/// Width and height of the image as displayed, for stored pixels of @p stored_width x @p stored_height.
+	[[nodiscard]] int display_width(int stored_width, int stored_height) const noexcept;
+	[[nodiscard]] int display_height(int stored_width, int stored_height) const noexcept;
 };
 
-/// Where to sample the stored pixels so that @p displayRect (in display coordinates of an image with
-/// @p geometry and stored size @p storedWidth x @p storedHeight) ends up upright: @c crop is in stored
-/// coordinates (mirrored as x0 > x1) and is rotated by @c clockwiseTurns onto the target.
-struct StoredSampling
+/// Where to sample the stored pixels so that @p display_rect (in display coordinates of an image with
+/// @p geometry and stored size @p stored_width x @p stored_height) ends up upright: @c crop is in stored
+/// coordinates (mirrored as x0 > x1) and is rotated by @c clockwise_turns onto the target.
+struct stored_sampling
 {
-	RectF crop;
-	int clockwiseTurns = 0;
+	rect_f crop;
+	int clockwise_turns = 0;
 };
 
-[[nodiscard]] StoredSampling mapDisplayRectToStored(const ImageGeometry & geometry, int storedWidth, int storedHeight,
-                                                    RectF displayRect) noexcept;
+[[nodiscard]] stored_sampling map_display_rect_to_stored(const image_geometry & geometry, int stored_width,
+                                                         int stored_height, rect_f display_rect) noexcept;
 
-/// Crops the image as currently displayed by @p geometry to @p displayRect, given in display coordinates
+/// Crops the image as currently displayed by @p geometry to @p display_rect, given in display coordinates
 /// (for formats whose crop can follow a rotation, e.g. HEIF 'clap' after 'irot').
-void cropDisplayed(ImageGeometry & geometry, int storedWidth, int storedHeight, PixelRect displayRect) noexcept;
+void crop_displayed(image_geometry & geometry, int stored_width, int stored_height, pixel_rect display_rect) noexcept;
 
-/// Scales the crop of @p geometry when the stored pixels are resampled from @p fromWidth x @p fromHeight
-/// to @p toWidth x @p toHeight (e.g. decoding a thumbnail).
-void scaleCrop(ImageGeometry & geometry, int fromWidth, int fromHeight, int toWidth, int toHeight) noexcept;
+/// Scales the crop of @p geometry when the stored pixels are resampled from @p from_width x @p from_height
+/// to @p to_width x @p to_height (e.g. decoding a thumbnail).
+void scale_crop(image_geometry & geometry, int from_width, int from_height, int to_width, int to_height) noexcept;
 
 } // namespace clona::core

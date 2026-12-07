@@ -20,7 +20,7 @@ using namespace clona::core;
 using namespace std::chrono_literals;
 
 /// Waits for @p stop with a bound, so that a broken cancellation fails the test instead of hanging it.
-bool waitForStop(const std::stop_token & stop)
+bool wait_for_stop(const std::stop_token & stop)
 {
 	for (int i = 0; i < 5000 && !stop.stop_requested(); ++i)
 		std::this_thread::sleep_for(1ms);
@@ -29,90 +29,90 @@ bool waitForStop(const std::stop_token & stop)
 
 } // namespace
 
-class TestThreadPool : public QObject
+class test_thread_pool : public QObject
 {
 	Q_OBJECT
 
 private slots:
-	void testValueReachesCallback()
+	void test_value_reaches_callback()
 	{
-		ThreadPool pool(2);
-		std::promise<Result<int>> done;
-		const Task task = pool.run([](std::stop_token) { return 42; },
-		                           [&done](Result<int> result) { done.set_value(std::move(result)); });
-		const Result<int> result = done.get_future().get();
+		thread_pool pool(2);
+		std::promise<result<int>> done;
+		const task task = pool.run([](std::stop_token) { return 42; },
+		                           [&done](result<int> result) { done.set_value(std::move(result)); });
+		const result<int> result = done.get_future().get();
 		QVERIFY(result.has_value());
 		QCOMPARE(*result, 42);
 	}
 
-	void testExceptionReachesCallback()
+	void test_exception_reaches_callback()
 	{
-		ThreadPool pool(1);
-		std::promise<Result<void>> done;
-		const Task task = pool.run([](std::stop_token) { throw std::runtime_error("broken"); },
-		                           [&done](Result<void> result) { done.set_value(std::move(result)); });
-		const Result<void> result = done.get_future().get();
+		thread_pool pool(1);
+		std::promise<result<void>> done;
+		const task task = pool.run([](std::stop_token) { throw std::runtime_error("broken"); },
+		                           [&done](result<void> result) { done.set_value(std::move(result)); });
+		const result<void> result = done.get_future().get();
 		QVERIFY(!result.has_value());
 		QVERIFY_THROWS_EXCEPTION(std::runtime_error, std::rethrow_exception(result.error()));
 	}
 
 	/// An operation cancelled before it starts neither runs nor calls back.
-	void testCancelledBeforeStart()
+	void test_cancelled_before_start()
 	{
-		ThreadPool pool(1);
+		thread_pool pool(1);
 		std::latch release(1);
-		std::promise<void> firstDone;
-		const Task blocker = pool.run([&release](std::stop_token) { release.wait(); },
-		                              [&firstDone](Result<void>) { firstDone.set_value(); });
+		std::promise<void> first_done;
+		const task blocker = pool.run([&release](std::stop_token) { release.wait(); },
+		                              [&first_done](result<void>) { first_done.set_value(); });
 		std::atomic<bool> ran = false;
-		std::atomic<bool> calledBack = false;
+		std::atomic<bool> called_back = false;
 		{
-			const Task cancelled =
-			    pool.run([&ran](std::stop_token) { ran = true; }, [&calledBack](Result<void>) { calledBack = true; });
+			const task cancelled =
+			    pool.run([&ran](std::stop_token) { ran = true; }, [&called_back](result<void>) { called_back = true; });
 		}
-		std::promise<void> lastDone;
-		const Task last = pool.run([](std::stop_token) {}, [&lastDone](Result<void>) { lastDone.set_value(); });
+		std::promise<void> last_done;
+		const task last = pool.run([](std::stop_token) {}, [&last_done](result<void>) { last_done.set_value(); });
 		release.count_down();
-		firstDone.get_future().wait();
-		lastDone.get_future().wait();
+		first_done.get_future().wait();
+		last_done.get_future().wait();
 		QVERIFY(!ran);
-		QVERIFY(!calledBack);
+		QVERIFY(!called_back);
 	}
 
 	/// Destroying the task stops a running operation through its stop token, and its callback does not run.
-	void testCancelStopsRunningOperation()
+	void test_cancel_stops_running_operation()
 	{
-		ThreadPool pool(1);
+		thread_pool pool(1);
 		std::latch started(1);
 		std::promise<bool> stopped;
-		std::atomic<bool> calledBack = false;
+		std::atomic<bool> called_back = false;
 		{
-			const Task task = pool.run(
+			const task task = pool.run(
 			    [&](std::stop_token stop)
 			    {
 				    started.count_down();
-				    stopped.set_value(waitForStop(stop));
+				    stopped.set_value(wait_for_stop(stop));
 			    },
-			    [&calledBack](Result<void>) { calledBack = true; });
+			    [&called_back](result<void>) { called_back = true; });
 			started.wait();
 		}
 		QVERIFY(stopped.get_future().get());
 		// The pool runs nothing else, so a callback would have run before this operation ends.
-		std::promise<void> nextDone;
-		const Task next = pool.run([](std::stop_token) {}, [&nextDone](Result<void>) { nextDone.set_value(); });
-		nextDone.get_future().wait();
-		QVERIFY(!calledBack);
+		std::promise<void> next_done;
+		const task next = pool.run([](std::stop_token) {}, [&next_done](result<void>) { next_done.set_value(); });
+		next_done.get_future().wait();
+		QVERIFY(!called_back);
 	}
 
 	/// Destroying the task while its callback runs waits until the callback returns.
-	void testCancelWaitsForRunningCallback()
+	void test_cancel_waits_for_running_callback()
 	{
-		ThreadPool pool(1);
+		thread_pool pool(1);
 		std::latch entered(1);
 		std::atomic<bool> finished = false;
 		{
-			const Task task = pool.run([](std::stop_token) {},
-			                           [&](Result<void>)
+			const task task = pool.run([](std::stop_token) {},
+			                           [&](result<void>)
 			                           {
 				                           entered.count_down();
 				                           std::this_thread::sleep_for(50ms);
@@ -123,14 +123,14 @@ private slots:
 		QVERIFY(finished);
 	}
 
-	void testCallbackMayDestroyItsTask()
+	void test_callback_may_destroy_its_task()
 	{
-		ThreadPool pool(1);
-		std::optional<Task> task;
+		thread_pool pool(1);
+		std::optional<task> task;
 		std::promise<void> assigned;
 		std::promise<void> done;
 		task = pool.run([future = assigned.get_future()](std::stop_token) { future.wait(); },
-		                [&](Result<void>)
+		                [&](result<void>)
 		                {
 			                task.reset();
 			                done.set_value();
@@ -139,15 +139,15 @@ private slots:
 		QCOMPARE(done.get_future().wait_for(5s), std::future_status::ready);
 	}
 
-	void testHigherPriorityRunsFirst()
+	void test_higher_priority_runs_first()
 	{
-		ThreadPool pool(1);
+		thread_pool pool(1);
 		std::latch release(1);
 		std::mutex mutex;
 		std::vector<int> order;
-		std::promise<void> lowDone;
-		std::vector<Task> tasks;
-		tasks.push_back(pool.run([&release](std::stop_token) { release.wait(); }, [](Result<void>) {}));
+		std::promise<void> low_done;
+		std::vector<task> tasks;
+		tasks.push_back(pool.run([&release](std::stop_token) { release.wait(); }, [](result<void>) {}));
 		const auto record = [&](int priority)
 		{
 			return pool.run(
@@ -156,10 +156,10 @@ private slots:
 				    std::scoped_lock lock(mutex);
 				    order.push_back(priority);
 			    },
-			    [&lowDone, priority](Result<void>)
+			    [&low_done, priority](result<void>)
 			    {
 				    if (priority == 0)
-					    lowDone.set_value();
+					    low_done.set_value();
 			    },
 			    priority);
 		};
@@ -167,32 +167,32 @@ private slots:
 		tasks.push_back(record(2));
 		tasks.push_back(record(1));
 		release.count_down();
-		lowDone.get_future().wait();
+		low_done.get_future().wait();
 		QCOMPARE(order, (std::vector<int>{2, 1, 0}));
 	}
 
 	/// Destroying the pool stops the running operations and returns.
-	void testPoolDestructionStopsOperations()
+	void test_pool_destruction_stops_operations()
 	{
 		std::promise<bool> stopped;
-		std::atomic<bool> calledBack = false;
-		Task task; // Outlives the pool, so that only the pool can stop the operation.
+		std::atomic<bool> called_back = false;
+		task task; // Outlives the pool, so that only the pool can stop the operation.
 		{
-			ThreadPool pool(1);
+			thread_pool pool(1);
 			std::latch started(1);
 			task = pool.run(
 			    [&](std::stop_token stop)
 			    {
 				    started.count_down();
-				    stopped.set_value(waitForStop(stop));
+				    stopped.set_value(wait_for_stop(stop));
 			    },
-			    [&calledBack](Result<void>) { calledBack = true; });
+			    [&called_back](result<void>) { called_back = true; });
 			started.wait();
 		}
 		QVERIFY(stopped.get_future().get());
-		QVERIFY(!calledBack);
+		QVERIFY(!called_back);
 	}
 };
 
-QTEST_GUILESS_MAIN(TestThreadPool)
+QTEST_GUILESS_MAIN(test_thread_pool)
 #include "test_thread_pool.moc"

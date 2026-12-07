@@ -16,7 +16,7 @@ namespace clona::test_helpers
 
 /// The result of @p call, or the message of the Clona error it throws, for tests to report.
 template <typename F>
-[[nodiscard]] auto catchClonaError(F && call) -> std::expected<std::invoke_result_t<F>, std::string>
+[[nodiscard]] auto catch_clona_error(F && call) -> std::expected<std::invoke_result_t<F>, std::string>
 {
 	try
 	{
@@ -30,61 +30,61 @@ template <typename F>
 			return call();
 		}
 	}
-	catch (const core::ClonaError & e)
+	catch (const core::clona_error & e)
 	{
 		return std::unexpected(std::string(e.what()));
 	}
 }
 
 /// Workers for the codecs in tests.
-[[nodiscard]] inline core::ThreadPool & ioPool()
+[[nodiscard]] inline core::thread_pool & io_pool()
 {
-	static core::ThreadPool pool(2);
+	static core::thread_pool pool(2);
 	return pool;
 }
 
 /// Starts an operation with @p start(callback) and waits for its value; rethrows the exception it fails with.
 template <typename T, typename Start> T await(Start && start)
 {
-	std::promise<core::Result<T>> done;
-	const core::Task task = start([&done](core::Result<T> result) { done.set_value(std::move(result)); });
-	core::Result<T> result = done.get_future().get();
+	std::promise<core::result<T>> done;
+	const core::task task = start([&done](core::result<T> result) { done.set_value(std::move(result)); });
+	core::result<T> result = done.get_future().get();
 	if (!result)
 		std::rethrow_exception(result.error());
 	if constexpr (!std::is_void_v<T>)
 		return std::move(*result);
 }
 
-[[nodiscard]] inline core::ImageDocument decodeNow(const std::filesystem::path & path,
-                                                   std::optional<core::ImageRegion> region = std::nullopt)
+[[nodiscard]] inline core::image_document decode_now(const std::filesystem::path & path,
+                                                     std::optional<core::image_region> region = std::nullopt)
 {
-	return *await<std::shared_ptr<const core::ImageDocument>>(
-	    [&](io::DecodeCallback onDone) { return io::decode(ioPool(), path, region, std::move(onDone)); });
+	return *await<std::shared_ptr<const core::image_document>>(
+	    [&](io::decode_callback on_done) { return io::decode(io_pool(), path, region, std::move(on_done)); });
 }
 
-inline void encodeNow(const std::filesystem::path & path, const core::ImageDocument & doc, io::ExportFormat format,
-                      const io::ExportSettings & settings)
+inline void encode_now(const std::filesystem::path & path, const core::image_document & doc, io::export_format format,
+                       const io::export_settings & settings)
 {
 	await<void>(
-	    [&](io::EncodeCallback onDone)
+	    [&](io::encode_callback on_done)
 	    {
-		    return io::encode(ioPool(), path, std::make_shared<const core::ImageDocument>(doc), format, settings,
-			                  std::move(onDone));
+		    return io::encode(io_pool(), path, std::make_shared<const core::image_document>(doc), format, settings,
+			                  std::move(on_done));
 	    });
 }
 
-[[nodiscard]] inline std::expected<core::ImageDocument, std::string>
-decodeFile(const std::filesystem::path & path, std::optional<core::ImageRegion> region = std::nullopt)
+[[nodiscard]] inline std::expected<core::image_document, std::string>
+decode_file(const std::filesystem::path & path, std::optional<core::image_region> region = std::nullopt)
 {
-	return catchClonaError([&] { return decodeNow(path, region); });
+	return catch_clona_error([&] { return decode_now(path, region); });
 }
 
-[[nodiscard]] inline std::expected<void, std::string> encodeFile(const std::filesystem::path & path,
-                                                                 const core::ImageDocument & doc,
-                                                                 io::ExportFormat format,
-                                                                 const io::ExportSettings & settings)
+[[nodiscard]] inline std::expected<void, std::string> encode_file(const std::filesystem::path & path,
+                                                                  const core::image_document & doc,
+                                                                  io::export_format format,
+                                                                  const io::export_settings & settings)
 {
-	return catchClonaError([&] { encodeNow(path, doc, format, settings); });
+	return catch_clona_error([&] { encode_now(path, doc, format, settings); });
 }
 
 } // namespace clona::test_helpers

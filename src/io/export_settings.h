@@ -4,46 +4,46 @@ namespace clona::io
 {
 
 /// Supported output image formats for Save As / Export.
-enum class ExportFormat
+enum class export_format
 {
-	Jxl,
-	Jpeg,
-	Png,
-	Heic,
-	Avif,
-	Webp,
+	jxl,
+	jpeg,
+	png,
+	heic,
+	avif,
+	webp,
 };
 
 /// Encoder and export options.
-struct ExportSettings
+struct export_settings
 {
 	// Universal options
-	bool stripExif = false; ///< Writes no EXIF, XMP or IPTC metadata, only the orientation.
-	bool stripIcc = false;
-	/// Encodes an image with a gain map in a format that cannot store one (see ImageFormat::storesGainMap)
+	bool strip_exif = false; ///< Writes no EXIF, XMP or IPTC metadata, only the orientation.
+	bool strip_icc = false;
+	/// Encodes an image with a gain map in a format that cannot store one (see image_format::stores_gain_map)
 	/// without it, instead of failing.
-	bool dropGainMap = false;
+	bool drop_gain_map = false;
 
 	// JPEG XL
-	int jxlQuality = 90; ///< 1..100 (100 = lossless or use jxlLossless)
-	int jxlEffort = 7;   ///< 1 (Lightning) .. 7 (Squirrel) .. 9 (Tortoise)
-	bool jxlLossless = false;
+	int jxl_quality = 90; ///< 1..100 (100 = lossless or use jxl_lossless)
+	int jxl_effort = 7;   ///< 1 (Lightning) .. 7 (Squirrel) .. 9 (Tortoise)
+	bool jxl_lossless = false;
 
 	// JPEG (compatibility)
-	int jpegQuality = 95; ///< 1..100
-	bool jpegProgressive = true;
+	int jpeg_quality = 95; ///< 1..100
+	bool jpeg_progressive = true;
 
 	// HEIC
-	int heicQuality = 90; ///< 1..100
-	bool heicLossless = false;
+	int heic_quality = 90; ///< 1..100
+	bool heic_lossless = false;
 
 	// AVIF
-	int avifQuality = 90; ///< 1..100
-	bool avifLossless = false;
+	int avif_quality = 90; ///< 1..100
+	bool avif_lossless = false;
 
 	// WebP
-	int webpQuality = 90; ///< 1..100
-	bool webpLossless = false;
+	int webp_quality = 90; ///< 1..100
+	bool webp_lossless = false;
 };
 
 } // namespace clona::io

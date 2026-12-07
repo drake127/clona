@@ -9,20 +9,20 @@ namespace clona::core
 
 /// Base of the exceptions the Clona libraries throw. Each library derives its own classes, so callers catch at the
 /// level of detail they can handle.
-class ClonaError : public std::exception
+class clona_error : public std::exception
 {
 public:
-	~ClonaError() override = 0;
+	~clona_error() override = 0;
 
-	[[nodiscard]] const char * what() const noexcept override { return m_message.c_str(); }
+	[[nodiscard]] const char * what() const noexcept override { return message_.c_str(); }
 
 protected:
-	explicit ClonaError(std::string message) : m_message(std::move(message)) {}
+	explicit clona_error(std::string message) : message_(std::move(message)) {}
 
 private:
-	std::string m_message;
+	std::string message_;
 };
 
-inline ClonaError::~ClonaError() = default;
+inline clona_error::~clona_error() = default;
 
 } // namespace clona::core

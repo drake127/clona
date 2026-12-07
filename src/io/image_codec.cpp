@@ -17,180 +17,180 @@ using namespace core;
 namespace
 {
 
-using codecs::FormatCodec;
+using codecs::format_codec;
 
 /// The encoder of @p format.
-const FormatCodec & codecFor(ExportFormat format) noexcept
+const format_codec & codec_for(export_format format) noexcept
 {
 	switch (format)
 	{
-	case ExportFormat::Jxl:
-		return codecs::jxlCodec();
-	case ExportFormat::Jpeg:
-		return codecs::jpegCodec();
-	case ExportFormat::Avif:
-		return codecs::avifCodec();
-	case ExportFormat::Heic:
-		return codecs::heifCodec();
-	case ExportFormat::Png:
-		return codecs::pngCodec();
-	case ExportFormat::Webp:
-		return codecs::webpCodec();
+	case export_format::jxl:
+		return codecs::jxl_codec();
+	case export_format::jpeg:
+		return codecs::jpeg_codec();
+	case export_format::avif:
+		return codecs::avif_codec();
+	case export_format::heic:
+		return codecs::heif_codec();
+	case export_format::png:
+		return codecs::png_codec();
+	case export_format::webp:
+		return codecs::webp_codec();
 	}
-	return codecs::jpegCodec();
+	return codecs::jpeg_codec();
 }
 
 /// SVG has no signature to recognize it by, only its extension.
-bool isSvgPath(const std::filesystem::path & path)
+bool is_svg_path(const std::filesystem::path & path)
 {
 	std::string ext = path.extension().string();
 	if (!ext.empty())
 		ext.erase(0, 1);
-	return std::ranges::any_of(detail::kSvgExtensions,
-	                           [&ext](std::string_view svg) { return detail::equalsIgnoringCase(ext, svg); });
+	return std::ranges::any_of(detail::svg_extensions,
+	                           [&ext](std::string_view svg) { return detail::equals_ignoring_case(ext, svg); });
 }
 
 /// The decoder for the file starting with @p head, recognized by its signature.
-const FormatCodec * codecForBytes(std::span<const uint8_t> head)
+const format_codec * codec_for_bytes(std::span<const uint8_t> head)
 {
 	if (head.size() >= 12)
 	{
-		static constexpr uint8_t kJxlContainer[12] = {0x00, 0x00, 0x00, 0x0C, 0x4A, 0x58,
+		static constexpr uint8_t jxl_container[12] = {0x00, 0x00, 0x00, 0x0C, 0x4A, 0x58,
 		                                              0x4C, 0x20, 0x0D, 0x0A, 0x87, 0x0A};
-		if (std::memcmp(head.data(), kJxlContainer, 12) == 0)
-			return &codecs::jxlCodec();
+		if (std::memcmp(head.data(), jxl_container, 12) == 0)
+			return &codecs::jxl_codec();
 
-		static constexpr uint8_t kPngSig[8] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
-		if (std::memcmp(head.data(), kPngSig, 8) == 0)
-			return &codecs::pngCodec();
+		static constexpr uint8_t png_sig[8] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+		if (std::memcmp(head.data(), png_sig, 8) == 0)
+			return &codecs::png_codec();
 
 		if (std::memcmp(head.data(), "RIFF", 4) == 0 && std::memcmp(head.data() + 8, "WEBP", 4) == 0)
 		{
-			return &codecs::webpCodec();
+			return &codecs::webp_codec();
 		}
 
 		if (std::memcmp(head.data() + 4, "ftyp", 4) == 0)
 		{
 			const char * brand = reinterpret_cast<const char *>(head.data() + 8);
 			if (std::memcmp(brand, "avif", 4) == 0 || std::memcmp(brand, "avis", 4) == 0)
-				return &codecs::avifCodec();
+				return &codecs::avif_codec();
 			if (std::memcmp(brand, "heic", 4) == 0 || std::memcmp(brand, "heix", 4) == 0 ||
 			    std::memcmp(brand, "hevc", 4) == 0 || std::memcmp(brand, "hevx", 4) == 0 ||
 			    std::memcmp(brand, "mif1", 4) == 0 || std::memcmp(brand, "msf1", 4) == 0)
 			{
 				if (std::memcmp(brand, "mif1", 4) == 0 || std::memcmp(brand, "msf1", 4) == 0)
 				{
-					const size_t scanEnd = std::min<size_t>(head.size(), 64);
-					for (size_t off = 16; off + 4 <= scanEnd; off += 4)
+					const size_t scan_end = std::min<size_t>(head.size(), 64);
+					for (size_t off = 16; off + 4 <= scan_end; off += 4)
 					{
 						if (std::memcmp(head.data() + off, "avif", 4) == 0)
-							return &codecs::avifCodec();
+							return &codecs::avif_codec();
 					}
 				}
-				return &codecs::heifCodec();
+				return &codecs::heif_codec();
 			}
 		}
 	}
 	if (head.size() >= 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF)
-		return &codecs::jpegCodec();
+		return &codecs::jpeg_codec();
 	if (head.size() >= 2 && head[0] == 0xFF && head[1] == 0x0A)
-		return &codecs::jxlCodec();
+		return &codecs::jxl_codec();
 
 	return nullptr;
 }
 
 /// Reduces @p doc to fit into @p region as displayed, its gain map to the size of the image at most.
-void fitInto(ImageDocument & doc, const ImageRegion & region)
+void fit_into(image_document & doc, const image_region & region)
 {
-	const Size fit = FormatCodec::storedSize(region, doc.geometry.orientation);
+	const image_size fit = format_codec::stored_size(region, doc.geometry.orientation);
 	const int w = doc.primary.width();
 	const int h = doc.primary.height();
-	doc.primary = doc.primary.downscaleToFit(fit.width, fit.height);
-	scaleCrop(doc.geometry, w, h, doc.primary.width(), doc.primary.height());
-	if (doc.gainMap)
-		doc.gainMap->image = doc.gainMap->image.downscaleToFit(doc.primary.width(), doc.primary.height());
+	doc.primary = doc.primary.downscale_to_fit(fit.width, fit.height);
+	scale_crop(doc.geometry, w, h, doc.primary.width(), doc.primary.height());
+	if (doc.gain_map)
+		doc.gain_map->image = doc.gain_map->image.downscale_to_fit(doc.primary.width(), doc.primary.height());
 }
 
-ImageDocument decodeFile(const std::filesystem::path & path, const std::optional<ImageRegion> & region,
-                         std::stop_token stop)
+image_document decode_file(const std::filesystem::path & path, const std::optional<image_region> & region,
+                           std::stop_token stop)
 {
 	if (region && (region->pixels.width <= 0 || region->pixels.height <= 0))
 		throw std::invalid_argument("The region to decode is empty.");
-	ImageDocument doc;
-	if (isSvgPath(path))
+	image_document doc;
+	if (is_svg_path(path))
 	{
-		doc = codecs::svgCodec().decode({}, path, {}, region, stop);
+		doc = codecs::svg_codec().decode({}, path, {}, region, stop);
 	}
 	else
 	{
-		const std::vector<uint8_t> bytes = FormatCodec::readWholeFile(path);
-		codecs::throwIfStopped(stop);
-		const FormatCodec * codec = codecForBytes(bytes);
+		const std::vector<uint8_t> bytes = format_codec::read_whole_file(path);
+		codecs::throw_if_stopped(stop);
+		const format_codec * codec = codec_for_bytes(bytes);
 		if (!codec)
-			throw DecoderError("Unknown image format.");
+			throw decode_error("Unknown image format.");
 		std::vector<std::string> ignored;
-		ImageMetadata metadata = FormatCodec::readMetadata(bytes, ignored);
+		image_metadata metadata = format_codec::read_metadata(bytes, ignored);
 		doc = codec->decode(bytes, path, metadata, region, stop);
 		doc.metadata = std::move(metadata);
 		doc.ignored.insert(doc.ignored.begin(), ignored.begin(), ignored.end());
 	}
-	if (doc.sourceSize == Size{})
-		doc.sourceSize = Size{doc.primary.width(), doc.primary.height()};
+	if (doc.source_size == image_size{})
+		doc.source_size = image_size{doc.primary.width(), doc.primary.height()};
 	if (region)
-		fitInto(doc, *region);
+		fit_into(doc, *region);
 	return doc;
 }
 
-void encodeFile(const std::filesystem::path & dstPath, const ImageDocument & doc, ExportFormat format,
-                const ExportSettings & settings)
+void encode_file(const std::filesystem::path & dst_path, const image_document & doc, export_format format,
+                 const export_settings & settings)
 {
-	if (doc.primary.isEmpty())
-		throw EncoderError("Cannot encode an empty image.");
-	const ImageFormat & target = formatOf(format);
-	if (doc.gainMap && !target.storesGainMap && !settings.dropGainMap)
-		throw EncoderError(std::format("{} cannot store the gain map of the image.", target.name));
+	if (doc.primary.is_empty())
+		throw encode_error("Cannot encode an empty image.");
+	const image_format & target = format_of(format);
+	if (doc.gain_map && !target.stores_gain_map && !settings.drop_gain_map)
+		throw encode_error(std::format("{} cannot store the gain map of the image.", target.name));
 	// Not every format can store a crop, so every encoder gets just the presented region of the stored
 	// pixels (rows are copied, nothing is resampled); the orientation is still written as metadata.
 	if (doc.geometry.crop)
 	{
-		ImageDocument cropped = doc;
-		cropped.primary = doc.primary.copyRect(*doc.geometry.crop);
-		if (cropped.gainMap && !cropped.gainMap->image.isEmpty())
+		image_document cropped = doc;
+		cropped.primary = doc.primary.copy_rect(*doc.geometry.crop);
+		if (cropped.gain_map && !cropped.gain_map->image.is_empty())
 		{
-			ImageGeometry gainGeometry = doc.geometry;
-			scaleCrop(gainGeometry, doc.primary.width(), doc.primary.height(), doc.gainMap->image.width(),
-			          doc.gainMap->image.height());
-			cropped.gainMap->image = doc.gainMap->image.copyRect(*gainGeometry.crop);
+			image_geometry gain_geometry = doc.geometry;
+			scale_crop(gain_geometry, doc.primary.width(), doc.primary.height(), doc.gain_map->image.width(),
+			           doc.gain_map->image.height());
+			cropped.gain_map->image = doc.gain_map->image.copy_rect(*gain_geometry.crop);
 		}
 		cropped.geometry.crop.reset();
-		encodeFile(dstPath, cropped, format, settings);
+		encode_file(dst_path, cropped, format, settings);
 		return;
 	}
-	const FormatCodec & codec = codecFor(format);
+	const format_codec & codec = codec_for(format);
 
-	const bool stripGContainer = (format != ExportFormat::Jpeg);
-	const codecs::PreparedMetadata meta =
-	    FormatCodec::prepareMetadata(doc.metadata, settings.stripExif, doc.primary.width(), doc.primary.height(),
-		                             doc.geometry.orientation, stripGContainer);
-	codec.encode(dstPath, doc, settings, meta);
+	const bool strip_g_container = (format != export_format::jpeg);
+	const codecs::prepared_metadata meta =
+	    format_codec::prepare_metadata(doc.metadata, settings.strip_exif, doc.primary.width(), doc.primary.height(),
+		                               doc.geometry.orientation, strip_g_container);
+	codec.encode(dst_path, doc, settings, meta);
 }
 
 } // namespace
 
-Task decode(ThreadPool & pool, std::filesystem::path path, std::optional<ImageRegion> region, DecodeCallback onDone,
+task decode(thread_pool & pool, std::filesystem::path path, std::optional<image_region> region, decode_callback on_done,
             int priority)
 {
 	return pool.run([path = std::move(path), region](std::stop_token stop)
-	                { return std::make_shared<const ImageDocument>(decodeFile(path, region, std::move(stop))); },
-	                std::move(onDone), priority);
+	                { return std::make_shared<const image_document>(decode_file(path, region, std::move(stop))); },
+	                std::move(on_done), priority);
 }
 
-Task encode(ThreadPool & pool, std::filesystem::path dstPath, std::shared_ptr<const ImageDocument> doc,
-            ExportFormat format, ExportSettings settings, EncodeCallback onDone, int priority)
+task encode(thread_pool & pool, std::filesystem::path dst_path, std::shared_ptr<const image_document> doc,
+            export_format format, export_settings settings, encode_callback on_done, int priority)
 {
-	return pool.run([dstPath = std::move(dstPath), doc = std::move(doc), format,
-	                 settings = std::move(settings)](std::stop_token) { encodeFile(dstPath, *doc, format, settings); },
-	                std::move(onDone), priority);
+	return pool.run(
+	    [dst_path = std::move(dst_path), doc = std::move(doc), format, settings = std::move(settings)](std::stop_token)
+	    { encode_file(dst_path, *doc, format, settings); }, std::move(on_done), priority);
 }
 
 } // namespace clona::io

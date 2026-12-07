@@ -25,12 +25,12 @@ namespace clona::test_helpers
 {
 
 /// The file system path of @p path with the bytes of its name as Qt encodes them.
-[[nodiscard]] inline std::filesystem::path fsPath(const QString & path)
+[[nodiscard]] inline std::filesystem::path fs_path(const QString & path)
 {
 	return QFile::encodeName(path).toStdString();
 }
 
-struct CmsProfileDeleter
+struct cms_profile_deleter
 {
 	void operator()(cmsHPROFILE p) const noexcept
 	{
@@ -39,7 +39,7 @@ struct CmsProfileDeleter
 	}
 };
 
-struct CmsTransformDeleter
+struct cms_transform_deleter
 {
 	void operator()(cmsHTRANSFORM t) const noexcept
 	{
@@ -48,7 +48,7 @@ struct CmsTransformDeleter
 	}
 };
 
-struct CmsToneCurveDeleter
+struct cms_tone_curve_deleter
 {
 	void operator()(cmsToneCurve * c) const noexcept
 	{
@@ -57,18 +57,18 @@ struct CmsToneCurveDeleter
 	}
 };
 
-using UniqueProfile = std::unique_ptr<void, CmsProfileDeleter>;
-using UniqueTransform = std::unique_ptr<void, CmsTransformDeleter>;
-using UniqueToneCurve = std::unique_ptr<cmsToneCurve, CmsToneCurveDeleter>;
+using unique_profile = std::unique_ptr<void, cms_profile_deleter>;
+using unique_transform = std::unique_ptr<void, cms_transform_deleter>;
+using unique_tone_curve = std::unique_ptr<cmsToneCurve, cms_tone_curve_deleter>;
 
-inline std::vector<uint8_t> createDisplayP3Icc()
+inline std::vector<uint8_t> create_display_p3_icc()
 {
-	constexpr cmsCIExyY kD65 = {0.3127, 0.3290, 1.0};
-	constexpr cmsCIExyYTRIPLE kP3 = {{0.680, 0.320, 1.0}, {0.265, 0.690, 1.0}, {0.150, 0.060, 1.0}};
-	constexpr cmsFloat64Number kSrgbParams[5] = {2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045};
-	UniqueToneCurve trc(cmsBuildParametricToneCurve(nullptr, 4, kSrgbParams));
+	constexpr cmsCIExyY d65 = {0.3127, 0.3290, 1.0};
+	constexpr cmsCIExyYTRIPLE p3 = {{0.680, 0.320, 1.0}, {0.265, 0.690, 1.0}, {0.150, 0.060, 1.0}};
+	constexpr cmsFloat64Number srgb_params[5] = {2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045};
+	unique_tone_curve trc(cmsBuildParametricToneCurve(nullptr, 4, srgb_params));
 	cmsToneCurve * curves[3] = {trc.get(), trc.get(), trc.get()};
-	UniqueProfile prof(cmsCreateRGBProfile(&kD65, &kP3, curves));
+	unique_profile prof(cmsCreateRGBProfile(&d65, &p3, curves));
 	cmsUInt32Number sz = 0;
 	if (!prof || !cmsSaveProfileToMem(prof.get(), nullptr, &sz) || sz == 0)
 		return {};
@@ -79,16 +79,16 @@ inline std::vector<uint8_t> createDisplayP3Icc()
 	return out;
 }
 
-inline std::array<float, 4> readFp16Pixel(const core::ImageBuffer & buf, int x, int y)
+inline std::array<float, 4> read_fp16_pixel(const core::image_buffer & buf, int x, int y)
 {
-	const auto * px = reinterpret_cast<const qfloat16 *>(buf.constScanLine(y) + static_cast<size_t>(x) * 8);
+	const auto * px = reinterpret_cast<const qfloat16 *>(buf.const_scan_line(y) + static_cast<size_t>(x) * 8);
 	std::array<float, 4> out{};
 	qFloatFromFloat16(out.data(), px, 4);
 	return out;
 }
 
 /// Builds a minimal little-endian TIFF EXIF APP1 payload carrying only Tag 0x0112 (Orientation).
-inline std::vector<uint8_t> buildExifOrientationApp1(uint16_t orientation)
+inline std::vector<uint8_t> build_exif_orientation_app1(uint16_t orientation)
 {
 	// "Exif\0\0" (6) + TIFF header (8) + IFD count (2) + 1 entry (12) + next IFD (4) = 32 bytes
 	std::vector<uint8_t> buf = {
@@ -128,7 +128,7 @@ inline std::vector<uint8_t> buildExifOrientationApp1(uint16_t orientation)
 	return buf;
 }
 
-inline bool writeBytesFile(const QString & path, std::span<const uint8_t> data)
+inline bool write_bytes_file(const QString & path, std::span<const uint8_t> data)
 {
 	QFile f(path);
 	if (!f.open(QIODevice::WriteOnly))
@@ -139,12 +139,12 @@ inline bool writeBytesFile(const QString & path, std::span<const uint8_t> data)
 
 /// Writes 16-bit RGB pixels as a lossless AVIF that describes its colors only by the CICP code points @p primaries
 /// and @p transfer.
-inline bool writeAvifCicp(const QString & path, int w, int h, int bitDepth, avifColorPrimaries primaries,
-                          avifTransferCharacteristics transfer, const std::vector<uint16_t> & rgb16,
-                          uint16_t maxCllNits = 0)
+inline bool write_avif_cicp(const QString & path, int w, int h, int bit_depth, avifColorPrimaries primaries,
+                            avifTransferCharacteristics transfer, const std::vector<uint16_t> & rgb16,
+                            uint16_t max_cll_nits = 0)
 {
 	std::unique_ptr<avifImage, decltype(&avifImageDestroy)> img(
-	    avifImageCreate(static_cast<uint32_t>(w), static_cast<uint32_t>(h), static_cast<uint32_t>(bitDepth),
+	    avifImageCreate(static_cast<uint32_t>(w), static_cast<uint32_t>(h), static_cast<uint32_t>(bit_depth),
 		                AVIF_PIXEL_FORMAT_YUV444),
 	    avifImageDestroy);
 	if (!img)
@@ -153,7 +153,7 @@ inline bool writeAvifCicp(const QString & path, int w, int h, int bitDepth, avif
 	img->transferCharacteristics = transfer;
 	img->matrixCoefficients = AVIF_MATRIX_COEFFICIENTS_IDENTITY;
 	img->yuvRange = AVIF_RANGE_FULL;
-	img->clli.maxCLL = maxCllNits;
+	img->clli.maxCLL = max_cll_nits;
 
 	avifRGBImage rgb{};
 	avifRGBImageSetDefaults(&rgb, img.get());
@@ -169,22 +169,22 @@ inline bool writeAvifCicp(const QString & path, int w, int h, int bitDepth, avif
 		return false;
 	enc->quality = AVIF_QUALITY_LOSSLESS;
 	enc->speed = 10;
-	avifRWData outData = AVIF_DATA_EMPTY;
-	const avifResult res = avifEncoderWrite(enc.get(), img.get(), &outData);
-	const bool ok = (res == AVIF_RESULT_OK) && writeBytesFile(path, {outData.data, outData.size});
-	avifRWDataFree(&outData);
+	avifRWData out_data = AVIF_DATA_EMPTY;
+	const avifResult res = avifEncoderWrite(enc.get(), img.get(), &out_data);
+	const bool ok = (res == AVIF_RESULT_OK) && write_bytes_file(path, {out_data.data, out_data.size});
+	avifRWDataFree(&out_data);
 	return ok;
 }
 
 /// Asymmetric image with 4 distinct quadrant colors, so that every orientation looks different:
 /// TL = Red (255,0,0), TR = Green (0,255,0), BL = Blue (0,0,255), BR = White (255,255,255).
-inline core::ImageBuffer makeQuadrantRgba8(int w, int h)
+inline core::image_buffer make_quadrant_rgba8(int w, int h)
 {
-	core::ImageBuffer img;
-	img.allocate(w, h, core::PixelFormat::Rgba8, false);
+	core::image_buffer img;
+	img.allocate(w, h, core::pixel_format::rgba8, false);
 	for (int y = 0; y < h; ++y)
 	{
-		uint8_t * row = img.scanLine(y);
+		uint8_t * row = img.scan_line(y);
 		for (int x = 0; x < w; ++x)
 		{
 			const bool right = (x >= w / 2);
@@ -202,13 +202,13 @@ inline core::ImageBuffer makeQuadrantRgba8(int w, int h)
 }
 
 /// Gray8 image whose 4 quadrants hold distinct values (0, 85, 170, 255 in reading order).
-inline core::ImageBuffer makeQuadrantGray8(int w, int h)
+inline core::image_buffer make_quadrant_gray8(int w, int h)
 {
-	core::ImageBuffer img;
-	img.allocate(w, h, core::PixelFormat::Gray8, false);
+	core::image_buffer img;
+	img.allocate(w, h, core::pixel_format::gray8, false);
 	for (int y = 0; y < h; ++y)
 	{
-		uint8_t * row = img.scanLine(y);
+		uint8_t * row = img.scan_line(y);
 		for (int x = 0; x < w; ++x)
 		{
 			row[x] = static_cast<uint8_t>(85 * ((x >= w / 2 ? 1 : 0) + (y >= h / 2 ? 2 : 0)));
@@ -219,13 +219,13 @@ inline core::ImageBuffer makeQuadrantGray8(int w, int h)
 
 /// Reference orientation for tests, written from the EXIF definitions: returns @p stored as displayed with
 /// @p orientation, reading for every display pixel (x, y) the stored pixel the EXIF table names.
-inline core::ImageBuffer orientOnCpu(const core::ImageBuffer & stored, core::Orientation orientation)
+inline core::image_buffer orient_on_cpu(const core::image_buffer & stored, core::orientation orientation)
 {
 	const int w = stored.width();
 	const int h = stored.height();
 	const bool swap = static_cast<int>(orientation) >= 5;
-	core::ImageBuffer out;
-	out.allocate(swap ? h : w, swap ? w : h, stored.format(), stored.hasAlpha());
+	core::image_buffer out;
+	out.allocate(swap ? h : w, swap ? w : h, stored.format(), stored.has_alpha());
 	const int bpp = stored.bpp();
 	for (int y = 0; y < out.height(); ++y)
 	{
@@ -235,59 +235,60 @@ inline core::ImageBuffer orientOnCpu(const core::ImageBuffer & stored, core::Ori
 			int sy = y;
 			switch (orientation)
 			{
-			case core::Orientation::Normal:
+			case core::orientation::normal:
 				break;
-			case core::Orientation::MirrorHorizontal:
+			case core::orientation::mirror_horizontal:
 				sx = w - 1 - x;
 				break;
-			case core::Orientation::Rotate180:
+			case core::orientation::rotate180:
 				sx = w - 1 - x;
 				sy = h - 1 - y;
 				break;
-			case core::Orientation::MirrorVertical:
+			case core::orientation::mirror_vertical:
 				sy = h - 1 - y;
 				break;
-			case core::Orientation::Transpose:
+			case core::orientation::transpose:
 				sx = y;
 				sy = x;
 				break;
-			case core::Orientation::Rotate90:
+			case core::orientation::rotate90:
 				sx = y;
 				sy = h - 1 - x;
 				break;
-			case core::Orientation::Transverse:
+			case core::orientation::transverse:
 				sx = w - 1 - y;
 				sy = h - 1 - x;
 				break;
-			case core::Orientation::Rotate270:
+			case core::orientation::rotate270:
 				sx = w - 1 - y;
 				sy = x;
 				break;
 			}
-			std::memcpy(out.scanLine(y) + x * bpp, stored.constScanLine(sy) + sx * bpp, static_cast<size_t>(bpp));
+			std::memcpy(out.scan_line(y) + x * bpp, stored.const_scan_line(sy) + sx * bpp, static_cast<size_t>(bpp));
 		}
 	}
 	return out;
 }
 
 /// Presents Rgba8 @p stored pixels with @p geometry on the CPU, sampling each display pixel through
-/// mapDisplayRectToStored(), as a reference for decoders and the renderer.
-inline core::ImageBuffer presentOnCpu(const core::ImageBuffer & stored, const core::ImageGeometry & geometry)
+/// map_display_rect_to_stored(), as a reference for decoders and the renderer.
+inline core::image_buffer present_on_cpu(const core::image_buffer & stored, const core::image_geometry & geometry)
 {
-	const int w = geometry.displayWidth(stored.width(), stored.height());
-	const int h = geometry.displayHeight(stored.width(), stored.height());
-	core::ImageBuffer out;
-	out.allocate(w, h, core::PixelFormat::Rgba8, stored.hasAlpha());
+	const int w = geometry.display_width(stored.width(), stored.height());
+	const int h = geometry.display_height(stored.width(), stored.height());
+	core::image_buffer out;
+	out.allocate(w, h, core::pixel_format::rgba8, stored.has_alpha());
 	for (int y = 0; y < h; ++y)
 	{
 		for (int x = 0; x < w; ++x)
 		{
-			const core::RectF pixel{static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + 1),
-			                        static_cast<float>(y + 1)};
-			const core::RectF s = core::mapDisplayRectToStored(geometry, stored.width(), stored.height(), pixel).crop;
+			const core::rect_f pixel{static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + 1),
+			                         static_cast<float>(y + 1)};
+			const core::rect_f s =
+			    core::map_display_rect_to_stored(geometry, stored.width(), stored.height(), pixel).crop;
 			const int sx = static_cast<int>(std::min(s.x0, s.x1));
 			const int sy = static_cast<int>(std::min(s.y0, s.y1));
-			std::memcpy(out.scanLine(y) + x * 4, stored.constScanLine(sy) + sx * 4, 4);
+			std::memcpy(out.scan_line(y) + x * 4, stored.const_scan_line(sy) + sx * 4, 4);
 		}
 	}
 	return out;

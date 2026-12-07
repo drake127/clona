@@ -15,7 +15,7 @@ namespace clona::core
 namespace
 {
 
-struct CmsProfileDeleter
+struct cms_profile_deleter
 {
 	void operator()(cmsHPROFILE p) const noexcept
 	{
@@ -24,7 +24,7 @@ struct CmsProfileDeleter
 	}
 };
 
-struct CmsTransformDeleter
+struct cms_transform_deleter
 {
 	void operator()(cmsHTRANSFORM t) const noexcept
 	{
@@ -33,24 +33,24 @@ struct CmsTransformDeleter
 	}
 };
 
-using UniqueProfile = std::unique_ptr<void, CmsProfileDeleter>;
-using UniqueTransform = std::unique_ptr<void, CmsTransformDeleter>;
+using unique_profile = std::unique_ptr<void, cms_profile_deleter>;
+using unique_transform = std::unique_ptr<void, cms_transform_deleter>;
 
-float sampleChannelF32(const uint8_t * px, PixelFormat fmt, int ch) noexcept
+float sample_channel_f32(const uint8_t * px, pixel_format fmt, int ch) noexcept
 {
 	switch (fmt)
 	{
-	case PixelFormat::Gray8:
+	case pixel_format::gray8:
 		return (ch == 3) ? 1.0f : (static_cast<float>(px[0]) / 255.0f);
-	case PixelFormat::Rgba8:
+	case pixel_format::rgba8:
 		return static_cast<float>(px[ch]) / 255.0f;
-	case PixelFormat::Rgba16:
+	case pixel_format::rgba16:
 	{
 		uint16_t v = 0;
 		std::memcpy(&v, px + ch * 2, 2);
 		return static_cast<float>(v) / 65535.0f;
 	}
-	case PixelFormat::Rgba16F:
+	case pixel_format::rgba16f:
 	{
 		_Float16 h{};
 		std::memcpy(&h, px + ch * 2, 2);
@@ -63,62 +63,62 @@ float sampleChannelF32(const uint8_t * px, PixelFormat fmt, int ch) noexcept
 } // namespace
 
 // -----------------------------------------------------------------------------
-// ImageBuffer operations
+// image_buffer operations
 // -----------------------------------------------------------------------------
 
-ImageBuffer ImageBuffer::copyRect(const PixelRect & rect) const
+image_buffer image_buffer::copy_rect(const pixel_rect & rect) const
 {
-	const int x0 = std::clamp(rect.x, 0, m_width);
-	const int y0 = std::clamp(rect.y, 0, m_height);
-	const int x1 = std::clamp(rect.x + rect.width, x0, m_width);
-	const int y1 = std::clamp(rect.y + rect.height, y0, m_height);
-	ImageBuffer dst;
+	const int x0 = std::clamp(rect.x, 0, width_);
+	const int y0 = std::clamp(rect.y, 0, height_);
+	const int x1 = std::clamp(rect.x + rect.width, x0, width_);
+	const int y1 = std::clamp(rect.y + rect.height, y0, height_);
+	image_buffer dst;
 	if (x1 == x0 || y1 == y0)
 		return dst;
-	dst.allocate(x1 - x0, y1 - y0, m_format, m_hasAlpha);
+	dst.allocate(x1 - x0, y1 - y0, format_, has_alpha_);
 	const size_t offset = static_cast<size_t>(x0) * static_cast<size_t>(bpp());
 	for (int y = y0; y < y1; ++y)
 	{
-		std::memcpy(dst.scanLine(y - y0), constScanLine(y) + offset, dst.strideBytes());
+		std::memcpy(dst.scan_line(y - y0), const_scan_line(y) + offset, dst.stride_bytes());
 	}
 	return dst;
 }
 
-ImageBuffer ImageBuffer::downscaleToFit(int maxWidth, int maxHeight) const
+image_buffer image_buffer::downscale_to_fit(int max_width, int max_height) const
 {
-	if (isEmpty() || maxWidth <= 0 || maxHeight <= 0 || (m_width <= maxWidth && m_height <= maxHeight))
+	if (is_empty() || max_width <= 0 || max_height <= 0 || (width_ <= max_width && height_ <= max_height))
 		return *this;
 
-	const double scale = std::min(static_cast<double>(maxWidth) / m_width, static_cast<double>(maxHeight) / m_height);
-	const int dstW = std::max(1, static_cast<int>(std::lround(m_width * scale)));
-	const int dstH = std::max(1, static_cast<int>(std::lround(m_height * scale)));
+	const double scale = std::min(static_cast<double>(max_width) / width_, static_cast<double>(max_height) / height_);
+	const int dst_w = std::max(1, static_cast<int>(std::lround(width_ * scale)));
+	const int dst_h = std::max(1, static_cast<int>(std::lround(height_ * scale)));
 
 	// Always produce a clean Rgba8 preview for Browse thumbnails.
-	const ImageBuffer srcRgba = (m_format == PixelFormat::Rgba8) ? *this : convertToRgba8();
-	ImageBuffer dst;
-	dst.allocate(dstW, dstH, PixelFormat::Rgba8, srcRgba.hasAlpha());
+	const image_buffer src_rgba = (format_ == pixel_format::rgba8) ? *this : convert_to_rgba8();
+	image_buffer dst;
+	dst.allocate(dst_w, dst_h, pixel_format::rgba8, src_rgba.has_alpha());
 
-	const double rx = static_cast<double>(m_width) / static_cast<double>(dstW);
-	const double ry = static_cast<double>(m_height) / static_cast<double>(dstH);
+	const double rx = static_cast<double>(width_) / static_cast<double>(dst_w);
+	const double ry = static_cast<double>(height_) / static_cast<double>(dst_h);
 
-	for (int y = 0; y < dstH; ++y)
+	for (int y = 0; y < dst_h; ++y)
 	{
-		const int sy0 = std::clamp(static_cast<int>(std::floor(y * ry)), 0, m_height - 1);
-		const int sy1 = std::clamp(static_cast<int>(std::ceil((y + 1) * ry)), sy0 + 1, m_height);
-		uint8_t * dstRow = dst.scanLine(y);
+		const int sy0 = std::clamp(static_cast<int>(std::floor(y * ry)), 0, height_ - 1);
+		const int sy1 = std::clamp(static_cast<int>(std::ceil((y + 1) * ry)), sy0 + 1, height_);
+		uint8_t * dst_row = dst.scan_line(y);
 
-		for (int x = 0; x < dstW; ++x)
+		for (int x = 0; x < dst_w; ++x)
 		{
-			const int sx0 = std::clamp(static_cast<int>(std::floor(x * rx)), 0, m_width - 1);
-			const int sx1 = std::clamp(static_cast<int>(std::ceil((x + 1) * rx)), sx0 + 1, m_width);
+			const int sx0 = std::clamp(static_cast<int>(std::floor(x * rx)), 0, width_ - 1);
+			const int sx1 = std::clamp(static_cast<int>(std::ceil((x + 1) * rx)), sx0 + 1, width_);
 			uint32_t acc[4] = {0, 0, 0, 0};
 			uint32_t cnt = 0;
 			for (int sy = sy0; sy < sy1; ++sy)
 			{
-				const uint8_t * sRow = srcRgba.constScanLine(sy);
+				const uint8_t * s_row = src_rgba.const_scan_line(sy);
 				for (int sx = sx0; sx < sx1; ++sx)
 				{
-					const uint8_t * p = sRow + sx * 4;
+					const uint8_t * p = s_row + sx * 4;
 					acc[0] += p[0];
 					acc[1] += p[1];
 					acc[2] += p[2];
@@ -127,93 +127,93 @@ ImageBuffer ImageBuffer::downscaleToFit(int maxWidth, int maxHeight) const
 				}
 			}
 			const uint32_t half = cnt / 2;
-			uint8_t * d = dstRow + x * 4;
+			uint8_t * d = dst_row + x * 4;
 			d[0] = static_cast<uint8_t>((acc[0] + half) / cnt);
 			d[1] = static_cast<uint8_t>((acc[1] + half) / cnt);
 			d[2] = static_cast<uint8_t>((acc[2] + half) / cnt);
-			d[3] = srcRgba.hasAlpha() ? static_cast<uint8_t>((acc[3] + half) / cnt) : 255;
+			d[3] = src_rgba.has_alpha() ? static_cast<uint8_t>((acc[3] + half) / cnt) : 255;
 		}
 	}
 	return dst;
 }
 
-ImageBuffer ImageBuffer::convertToRgba8() const
+image_buffer image_buffer::convert_to_rgba8() const
 {
-	if (isEmpty() || m_format == PixelFormat::Rgba8)
+	if (is_empty() || format_ == pixel_format::rgba8)
 		return *this;
-	ImageBuffer dst;
-	dst.allocate(m_width, m_height, PixelFormat::Rgba8, m_hasAlpha);
-	const int srcBpp = bpp();
-	for (int y = 0; y < m_height; ++y)
+	image_buffer dst;
+	dst.allocate(width_, height_, pixel_format::rgba8, has_alpha_);
+	const int src_bpp = bpp();
+	for (int y = 0; y < height_; ++y)
 	{
-		const uint8_t * srcRow = constScanLine(y);
-		uint8_t * dstRow = dst.scanLine(y);
-		for (int x = 0; x < m_width; ++x)
+		const uint8_t * src_row = const_scan_line(y);
+		uint8_t * dst_row = dst.scan_line(y);
+		for (int x = 0; x < width_; ++x)
 		{
-			const uint8_t * s = srcRow + x * srcBpp;
-			uint8_t * d = dstRow + x * 4;
+			const uint8_t * s = src_row + x * src_bpp;
+			uint8_t * d = dst_row + x * 4;
 			for (int c = 0; c < 4; ++c)
 			{
-				const float v = std::clamp(sampleChannelF32(s, m_format, c), 0.0f, 1.0f);
+				const float v = std::clamp(sample_channel_f32(s, format_, c), 0.0f, 1.0f);
 				d[c] = static_cast<uint8_t>(std::lround(v * 255.0f));
 			}
-			if (!m_hasAlpha)
+			if (!has_alpha_)
 				d[3] = 255;
 		}
 	}
 	return dst;
 }
 
-ImageBuffer ImageBuffer::convertToRgba16() const
+image_buffer image_buffer::convert_to_rgba16() const
 {
-	if (isEmpty() || m_format == PixelFormat::Rgba16)
+	if (is_empty() || format_ == pixel_format::rgba16)
 		return *this;
-	ImageBuffer dst;
-	dst.allocate(m_width, m_height, PixelFormat::Rgba16, m_hasAlpha);
-	const int srcBpp = bpp();
-	for (int y = 0; y < m_height; ++y)
+	image_buffer dst;
+	dst.allocate(width_, height_, pixel_format::rgba16, has_alpha_);
+	const int src_bpp = bpp();
+	for (int y = 0; y < height_; ++y)
 	{
-		const uint8_t * srcRow = constScanLine(y);
-		auto * dstRow = reinterpret_cast<uint16_t *>(dst.scanLine(y));
-		for (int x = 0; x < m_width; ++x)
+		const uint8_t * src_row = const_scan_line(y);
+		auto * dst_row = reinterpret_cast<uint16_t *>(dst.scan_line(y));
+		for (int x = 0; x < width_; ++x)
 		{
-			const uint8_t * s = srcRow + x * srcBpp;
-			uint16_t * d = dstRow + x * 4;
+			const uint8_t * s = src_row + x * src_bpp;
+			uint16_t * d = dst_row + x * 4;
 			for (int c = 0; c < 4; ++c)
 			{
-				const float v = std::clamp(sampleChannelF32(s, m_format, c), 0.0f, 1.0f);
+				const float v = std::clamp(sample_channel_f32(s, format_, c), 0.0f, 1.0f);
 				d[c] = static_cast<uint16_t>(std::lround(v * 65535.0f));
 			}
-			if (!m_hasAlpha)
+			if (!has_alpha_)
 				d[3] = 65535;
 		}
 	}
 	return dst;
 }
 
-ImageBuffer ImageBuffer::convertToRgba16F() const
+image_buffer image_buffer::convert_to_rgba16f() const
 {
-	if (isEmpty() || m_format == PixelFormat::Rgba16F)
+	if (is_empty() || format_ == pixel_format::rgba16f)
 		return *this;
-	ImageBuffer dst;
-	dst.allocate(m_width, m_height, PixelFormat::Rgba16F, m_hasAlpha);
-	const int srcBpp = bpp();
-	std::vector<_Float16> rowHalf(static_cast<size_t>(m_width) * 4);
-	for (int y = 0; y < m_height; ++y)
+	image_buffer dst;
+	dst.allocate(width_, height_, pixel_format::rgba16f, has_alpha_);
+	const int src_bpp = bpp();
+	std::vector<_Float16> row_half(static_cast<size_t>(width_) * 4);
+	for (int y = 0; y < height_; ++y)
 	{
-		const uint8_t * srcRow = constScanLine(y);
-		for (int x = 0; x < m_width; ++x)
+		const uint8_t * src_row = const_scan_line(y);
+		for (int x = 0; x < width_; ++x)
 		{
-			const uint8_t * s = srcRow + x * srcBpp;
-			_Float16 * d = rowHalf.data() + x * 4;
+			const uint8_t * s = src_row + x * src_bpp;
+			_Float16 * d = row_half.data() + x * 4;
 			for (int c = 0; c < 4; ++c)
 			{
-				d[c] = static_cast<_Float16>(sampleChannelF32(s, m_format, c));
+				d[c] = static_cast<_Float16>(sample_channel_f32(s, format_, c));
 			}
-			if (!m_hasAlpha)
+			if (!has_alpha_)
 				d[3] = static_cast<_Float16>(1.0f);
 		}
-		std::memcpy(dst.scanLine(y), rowHalf.data(), rowHalf.size() * sizeof(_Float16));
+		std::memcpy(dst.scan_line(y), row_half.data(), row_half.size() * sizeof(_Float16));
 	}
 	return dst;
 }
@@ -226,11 +226,11 @@ namespace
 {
 
 /// The description of the ICC profile @p icc, empty if it has none or is invalid.
-std::string describeIccProfile(std::span<const uint8_t> icc)
+std::string describe_icc_profile(std::span<const uint8_t> icc)
 {
 	if (icc.empty())
 		return {};
-	UniqueProfile prof(cmsOpenProfileFromMem(icc.data(), static_cast<cmsUInt32Number>(icc.size())));
+	unique_profile prof(cmsOpenProfileFromMem(icc.data(), static_cast<cmsUInt32Number>(icc.size())));
 	if (!prof)
 		return {};
 
@@ -243,57 +243,57 @@ std::string describeIccProfile(std::span<const uint8_t> icc)
 }
 
 /// The closest of BT.709, Display P3 and BT.2020 to the primaries of the ICC profile @p icc.
-ColorPrimaries detectPrimariesFromIcc(std::span<const uint8_t> icc)
+color_primaries detect_primaries_from_icc(std::span<const uint8_t> icc)
 {
 	if (icc.empty())
-		return ColorPrimaries::Bt709;
-	const std::string desc = describeIccProfile(icc);
+		return color_primaries::bt709;
+	const std::string desc = describe_icc_profile(icc);
 	if (desc.find("2020") != std::string::npos || desc.find("Rec2020") != std::string::npos ||
 	    desc.find("ProPhoto") != std::string::npos || desc.find("Adobe") != std::string::npos)
 	{
-		return ColorPrimaries::Bt2020;
+		return color_primaries::bt2020;
 	}
 	if (desc.find("P3") != std::string::npos || desc.find("p3") != std::string::npos)
 	{
-		return ColorPrimaries::DisplayP3;
+		return color_primaries::display_p3;
 	}
 	if (desc.find("sRGB") != std::string::npos || desc.find("srgb") != std::string::npos ||
 	    desc.find("709") != std::string::npos)
 	{
-		return ColorPrimaries::Bt709;
+		return color_primaries::bt709;
 	}
 	// Check chromaticity by transforming pure primaries into linear BT.709 when description is generic:
-	// - BT.709 / sRGB: minVal ≈ 0.0
-	// - Display P3:    minVal ≈ -0.225 (green primary)
-	// - AdobeRGB:      minVal ≈ -0.398 (green primary)
-	// - BT.2020:       minVal ≈ -0.588 (green primary)
-	UniqueProfile src(cmsOpenProfileFromMem(icc.data(), static_cast<cmsUInt32Number>(icc.size())));
+	// - BT.709 / sRGB: min_val ≈ 0.0
+	// - Display P3:    min_val ≈ -0.225 (green primary)
+	// - AdobeRGB:      min_val ≈ -0.398 (green primary)
+	// - BT.2020:       min_val ≈ -0.588 (green primary)
+	unique_profile src(cmsOpenProfileFromMem(icc.data(), static_cast<cmsUInt32Number>(icc.size())));
 	if (!src)
-		return ColorPrimaries::Bt709;
-	constexpr cmsCIExyY kD65 = {0.3127, 0.3290, 1.0};
-	constexpr cmsCIExyYTRIPLE kBt709 = {{0.640, 0.330, 1.0}, {0.300, 0.600, 1.0}, {0.150, 0.060, 1.0}};
-	cmsToneCurve * linCurve = cmsBuildGamma(nullptr, 1.0);
-	if (!linCurve)
-		return ColorPrimaries::Bt709;
-	cmsToneCurve * curves[3] = {linCurve, linCurve, linCurve};
-	UniqueProfile linBt709(cmsCreateRGBProfile(&kD65, &kBt709, curves));
-	cmsFreeToneCurve(linCurve);
-	if (!linBt709)
-		return ColorPrimaries::Bt709;
-	UniqueTransform xf(cmsCreateTransform(src.get(), TYPE_RGB_FLT, linBt709.get(), TYPE_RGB_FLT,
-	                                      INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_NOOPTIMIZE));
+		return color_primaries::bt709;
+	constexpr cmsCIExyY d65 = {0.3127, 0.3290, 1.0};
+	constexpr cmsCIExyYTRIPLE bt709 = {{0.640, 0.330, 1.0}, {0.300, 0.600, 1.0}, {0.150, 0.060, 1.0}};
+	cmsToneCurve * lin_curve = cmsBuildGamma(nullptr, 1.0);
+	if (!lin_curve)
+		return color_primaries::bt709;
+	cmsToneCurve * curves[3] = {lin_curve, lin_curve, lin_curve};
+	unique_profile lin_bt709(cmsCreateRGBProfile(&d65, &bt709, curves));
+	cmsFreeToneCurve(lin_curve);
+	if (!lin_bt709)
+		return color_primaries::bt709;
+	unique_transform xf(cmsCreateTransform(src.get(), TYPE_RGB_FLT, lin_bt709.get(), TYPE_RGB_FLT,
+	                                       INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_NOOPTIMIZE));
 	if (!xf)
-		return ColorPrimaries::Bt709;
+		return color_primaries::bt709;
 
-	const float testRgb[9] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
-	float outRgb[9]{};
-	cmsDoTransform(xf.get(), testRgb, outRgb, 3);
-	const float minVal = *std::min_element(outRgb, outRgb + 9);
-	if (minVal < -0.30f)
-		return ColorPrimaries::Bt2020;
-	if (minVal < -0.05f)
-		return ColorPrimaries::DisplayP3;
-	return ColorPrimaries::Bt709;
+	const float test_rgb[9] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+	float out_rgb[9]{};
+	cmsDoTransform(xf.get(), test_rgb, out_rgb, 3);
+	const float min_val = *std::min_element(out_rgb, out_rgb + 9);
+	if (min_val < -0.30f)
+		return color_primaries::bt2020;
+	if (min_val < -0.05f)
+		return color_primaries::display_p3;
+	return color_primaries::bt709;
 }
 
 } // namespace
@@ -301,47 +301,47 @@ ColorPrimaries detectPrimariesFromIcc(std::span<const uint8_t> icc)
 namespace
 {
 
-std::string primariesName(ColorPrimaries primaries)
+std::string primaries_name(color_primaries primaries)
 {
 	switch (primaries)
 	{
-	case ColorPrimaries::Bt709:
+	case color_primaries::bt709:
 		return "sRGB";
-	case ColorPrimaries::Bt470M:
+	case color_primaries::bt470m:
 		return "BT.470 System M";
-	case ColorPrimaries::Bt601_625:
+	case color_primaries::bt601_625:
 		return "BT.601 (625 lines)";
-	case ColorPrimaries::Bt601_525:
+	case color_primaries::bt601_525:
 		return "BT.601 (525 lines)";
-	case ColorPrimaries::Bt2020:
+	case color_primaries::bt2020:
 		return "Rec.2020";
-	case ColorPrimaries::Dci:
+	case color_primaries::dci:
 		return "DCI-P3";
-	case ColorPrimaries::DisplayP3:
+	case color_primaries::display_p3:
 		return "Display P3";
-	case ColorPrimaries::Ebu3213:
+	case color_primaries::ebu3213:
 		return "EBU 3213";
 	}
 	return "sRGB";
 }
 
-std::string_view transferSuffix(TransferFunction transfer)
+std::string_view transfer_suffix(transfer_function transfer)
 {
 	switch (transfer)
 	{
-	case TransferFunction::Srgb:
+	case transfer_function::srgb:
 		return "";
-	case TransferFunction::Bt709:
+	case transfer_function::bt709:
 		return " (BT.709)";
-	case TransferFunction::Gamma22:
+	case transfer_function::gamma22:
 		return " (Gamma 2.2)";
-	case TransferFunction::Gamma28:
+	case transfer_function::gamma28:
 		return " (Gamma 2.8)";
-	case TransferFunction::Linear:
+	case transfer_function::linear:
 		return " (Linear)";
-	case TransferFunction::Pq:
+	case transfer_function::pq:
 		return " (PQ)";
-	case TransferFunction::Hlg:
+	case transfer_function::hlg:
 		return " (HLG)";
 	}
 	return "";
@@ -349,22 +349,22 @@ std::string_view transferSuffix(TransferFunction transfer)
 
 } // namespace
 
-ColorPrimaries estimatePrimaries(const ColorInfo & color)
+color_primaries estimate_primaries(const color_info & color)
 {
-	const auto * parametric = std::get_if<ParametricColor>(&color);
-	return parametric ? parametric->primaries : detectPrimariesFromIcc(iccBytes(color));
+	const auto * parametric = std::get_if<parametric_color>(&color);
+	return parametric ? parametric->primaries : detect_primaries_from_icc(icc_bytes(color));
 }
 
-std::string describeColor(const ColorInfo & color)
+std::string describe_color(const color_info & color)
 {
-	if (const auto * icc = std::get_if<IccProfile>(&color))
+	if (const auto * icc = std::get_if<icc_profile>(&color))
 	{
-		if (std::string desc = describeIccProfile(icc->bytes); !desc.empty())
+		if (std::string desc = describe_icc_profile(icc->bytes); !desc.empty())
 			return desc;
-		return primariesName(detectPrimariesFromIcc(icc->bytes));
+		return primaries_name(detect_primaries_from_icc(icc->bytes));
 	}
-	const auto & parametric = std::get<ParametricColor>(color);
-	return primariesName(parametric.primaries) + std::string(transferSuffix(parametric.transfer));
+	const auto & parametric = std::get<parametric_color>(color);
+	return primaries_name(parametric.primaries) + std::string(transfer_suffix(parametric.transfer));
 }
 
 } // namespace clona::core

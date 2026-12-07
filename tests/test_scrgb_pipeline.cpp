@@ -37,30 +37,30 @@ using namespace clona::io;
 using namespace clona::render;
 using namespace clona::test_helpers;
 
-enum class TestColorSpace
+enum class test_color_space
 {
-	Srgb,
-	DisplayP3,
-	Bt2020,
-	AdobeRgb,
-	NoIcc,
+	srgb,
+	display_p3,
+	bt2020,
+	adobe_rgb,
+	no_icc,
 };
 
-enum class TestFileFormat
+enum class test_file_format
 {
-	Jpeg,
-	Png,
-	Jxl,
+	jpeg,
+	png,
+	jxl,
 };
 
-struct ColorPatch
+struct color_patch
 {
 	const char * name;
 	std::array<float, 3> rgb; // Encoded [0..1] in source color space
 };
 
-constexpr int kPatchSize = 16;
-constexpr std::array<ColorPatch, 8> kPatches = {{
+constexpr int patch_size = 16;
+constexpr std::array<color_patch, 8> patches = {{
     {"Black", {0.0f, 0.0f, 0.0f}},
     {"White", {1.0f, 1.0f, 1.0f}},
     {"MidGray", {0.5f, 0.5f, 0.5f}},
@@ -71,45 +71,45 @@ constexpr std::array<ColorPatch, 8> kPatches = {{
     {"Teal", {0.2f, 0.8f, 0.6f}},
 }};
 
-UniqueProfile createTestProfile(TestColorSpace cs)
+unique_profile create_test_profile(test_color_space cs)
 {
-	constexpr cmsCIExyY kD65 = {0.3127, 0.3290, 1.0};
-	constexpr cmsFloat64Number kSrgbParams[5] = {2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045};
-	constexpr cmsFloat64Number kBt2020Params[5] = {
+	constexpr cmsCIExyY d65 = {0.3127, 0.3290, 1.0};
+	constexpr cmsFloat64Number srgb_params[5] = {2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045};
+	constexpr cmsFloat64Number bt2020_params[5] = {
 	    1.0 / 0.45, 1.0 / 1.09929682680944, 0.09929682680944 / 1.09929682680944, 1.0 / 4.5, 0.0812428582986315,
 	};
 
 	switch (cs)
 	{
-	case TestColorSpace::Srgb:
-	case TestColorSpace::NoIcc:
-		return UniqueProfile(cmsCreate_sRGBProfile());
-	case TestColorSpace::DisplayP3:
+	case test_color_space::srgb:
+	case test_color_space::no_icc:
+		return unique_profile(cmsCreate_sRGBProfile());
+	case test_color_space::display_p3:
 	{
-		constexpr cmsCIExyYTRIPLE kP3 = {{0.680, 0.320, 1.0}, {0.265, 0.690, 1.0}, {0.150, 0.060, 1.0}};
-		UniqueToneCurve trc(cmsBuildParametricToneCurve(nullptr, 4, kSrgbParams));
+		constexpr cmsCIExyYTRIPLE p3 = {{0.680, 0.320, 1.0}, {0.265, 0.690, 1.0}, {0.150, 0.060, 1.0}};
+		unique_tone_curve trc(cmsBuildParametricToneCurve(nullptr, 4, srgb_params));
 		cmsToneCurve * curves[3] = {trc.get(), trc.get(), trc.get()};
-		return UniqueProfile(cmsCreateRGBProfile(&kD65, &kP3, curves));
+		return unique_profile(cmsCreateRGBProfile(&d65, &p3, curves));
 	}
-	case TestColorSpace::Bt2020:
+	case test_color_space::bt2020:
 	{
 		constexpr cmsCIExyYTRIPLE k2020 = {{0.708, 0.292, 1.0}, {0.170, 0.797, 1.0}, {0.131, 0.046, 1.0}};
-		UniqueToneCurve trc(cmsBuildParametricToneCurve(nullptr, 4, kBt2020Params));
+		unique_tone_curve trc(cmsBuildParametricToneCurve(nullptr, 4, bt2020_params));
 		cmsToneCurve * curves[3] = {trc.get(), trc.get(), trc.get()};
-		return UniqueProfile(cmsCreateRGBProfile(&kD65, &k2020, curves));
+		return unique_profile(cmsCreateRGBProfile(&d65, &k2020, curves));
 	}
-	case TestColorSpace::AdobeRgb:
+	case test_color_space::adobe_rgb:
 	{
-		constexpr cmsCIExyYTRIPLE kAdobe = {{0.640, 0.330, 1.0}, {0.210, 0.710, 1.0}, {0.150, 0.060, 1.0}};
-		UniqueToneCurve trc(cmsBuildGamma(nullptr, 563.0 / 256.0));
+		constexpr cmsCIExyYTRIPLE adobe = {{0.640, 0.330, 1.0}, {0.210, 0.710, 1.0}, {0.150, 0.060, 1.0}};
+		unique_tone_curve trc(cmsBuildGamma(nullptr, 563.0 / 256.0));
 		cmsToneCurve * curves[3] = {trc.get(), trc.get(), trc.get()};
-		return UniqueProfile(cmsCreateRGBProfile(&kD65, &kAdobe, curves));
+		return unique_profile(cmsCreateRGBProfile(&d65, &adobe, curves));
 	}
 	}
-	return UniqueProfile(cmsCreate_sRGBProfile());
+	return unique_profile(cmsCreate_sRGBProfile());
 }
 
-std::vector<uint8_t> serializeProfile(cmsHPROFILE prof)
+std::vector<uint8_t> serialize_profile(cmsHPROFILE prof)
 {
 	if (!prof)
 		return {};
@@ -123,53 +123,53 @@ std::vector<uint8_t> serializeProfile(cmsHPROFILE prof)
 	return out;
 }
 
-UniqueProfile createLinearScRgbProfile()
+unique_profile create_linear_scrgb_profile()
 {
-	constexpr cmsCIExyY kD65 = {0.3127, 0.3290, 1.0};
-	constexpr cmsCIExyYTRIPLE kBt709 = {{0.640, 0.330, 1.0}, {0.300, 0.600, 1.0}, {0.150, 0.060, 1.0}};
-	UniqueToneCurve lin(cmsBuildGamma(nullptr, 1.0));
+	constexpr cmsCIExyY d65 = {0.3127, 0.3290, 1.0};
+	constexpr cmsCIExyYTRIPLE bt709 = {{0.640, 0.330, 1.0}, {0.300, 0.600, 1.0}, {0.150, 0.060, 1.0}};
+	unique_tone_curve lin(cmsBuildGamma(nullptr, 1.0));
 	cmsToneCurve * curves[3] = {lin.get(), lin.get(), lin.get()};
-	return UniqueProfile(cmsCreateRGBProfile(&kD65, &kBt709, curves));
+	return unique_profile(cmsCreateRGBProfile(&d65, &bt709, curves));
 }
 
 /// Computes ground-truth unbounded linear scRGB (BT.709 primaries, gamma 1.0) for each quantized patch.
-std::array<std::array<float, 3>, kPatches.size()> computeExpectedScRgb(TestColorSpace cs, int bitDepth)
+std::array<std::array<float, 3>, patches.size()> compute_expected_scrgb(test_color_space cs, int bit_depth)
 {
-	UniqueProfile src = createTestProfile(cs);
-	UniqueProfile dst = createLinearScRgbProfile();
-	UniqueTransform xf(cmsCreateTransform(src.get(), TYPE_RGB_FLT, dst.get(), TYPE_RGB_FLT,
-	                                      INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_NOOPTIMIZE));
+	unique_profile src = create_test_profile(cs);
+	unique_profile dst = create_linear_scrgb_profile();
+	unique_transform xf(cmsCreateTransform(src.get(), TYPE_RGB_FLT, dst.get(), TYPE_RGB_FLT,
+	                                       INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_NOOPTIMIZE));
 
-	const float maxCode = static_cast<float>((1u << bitDepth) - 1u);
-	std::array<std::array<float, 3>, kPatches.size()> expected{};
-	for (size_t i = 0; i < kPatches.size(); ++i)
+	const float max_code = static_cast<float>((1u << bit_depth) - 1u);
+	std::array<std::array<float, 3>, patches.size()> expected{};
+	for (size_t i = 0; i < patches.size(); ++i)
 	{
-		float inRgb[3]{};
+		float in_rgb[3]{};
 		for (int c = 0; c < 3; ++c)
 		{
-			const float q = std::round(std::clamp(kPatches[i].rgb[c], 0.0f, 1.0f) * maxCode) / maxCode;
-			inRgb[c] = q;
+			const float q = std::round(std::clamp(patches[i].rgb[c], 0.0f, 1.0f) * max_code) / max_code;
+			in_rgb[c] = q;
 		}
-		cmsDoTransform(xf.get(), inRgb, expected[i].data(), 1);
+		cmsDoTransform(xf.get(), in_rgb, expected[i].data(), 1);
 	}
 	return expected;
 }
 
-bool writeJpegTestPattern(const QString & path, const std::vector<uint8_t> & icc)
+bool write_jpeg_test_pattern(const QString & path, const std::vector<uint8_t> & icc)
 {
-	const int w = static_cast<int>(kPatches.size()) * kPatchSize;
-	const int h = kPatchSize;
+	const int w = static_cast<int>(patches.size()) * patch_size;
+	const int h = patch_size;
 	std::vector<uint8_t> rgb(static_cast<size_t>(w) * h * 3);
 	for (int y = 0; y < h; ++y)
 	{
-		for (size_t p = 0; p < kPatches.size(); ++p)
+		for (size_t p = 0; p < patches.size(); ++p)
 		{
-			const uint8_t r = static_cast<uint8_t>(std::lround(kPatches[p].rgb[0] * 255.0f));
-			const uint8_t g = static_cast<uint8_t>(std::lround(kPatches[p].rgb[1] * 255.0f));
-			const uint8_t b = static_cast<uint8_t>(std::lround(kPatches[p].rgb[2] * 255.0f));
-			for (int x = 0; x < kPatchSize; ++x)
+			const uint8_t r = static_cast<uint8_t>(std::lround(patches[p].rgb[0] * 255.0f));
+			const uint8_t g = static_cast<uint8_t>(std::lround(patches[p].rgb[1] * 255.0f));
+			const uint8_t b = static_cast<uint8_t>(std::lround(patches[p].rgb[2] * 255.0f));
+			for (int x = 0; x < patch_size; ++x)
 			{
-				const size_t idx = (static_cast<size_t>(y) * w + p * kPatchSize + x) * 3;
+				const size_t idx = (static_cast<size_t>(y) * w + p * patch_size + x) * 3;
 				rgb[idx + 0] = r;
 				rgb[idx + 1] = g;
 				rgb[idx + 2] = b;
@@ -217,10 +217,10 @@ bool writeJpegTestPattern(const QString & path, const std::vector<uint8_t> & icc
 	return true;
 }
 
-bool writePngTestPattern(const QString & path, int bitDepth, const std::vector<uint8_t> & icc)
+bool write_png_test_pattern(const QString & path, int bit_depth, const std::vector<uint8_t> & icc)
 {
-	const int w = static_cast<int>(kPatches.size()) * kPatchSize;
-	const int h = kPatchSize;
+	const int w = static_cast<int>(patches.size()) * patch_size;
+	const int h = patch_size;
 
 	FILE * fp = std::fopen(path.toStdString().c_str(), "wb");
 	if (!fp)
@@ -243,7 +243,7 @@ bool writePngTestPattern(const QString & path, int bitDepth, const std::vector<u
 	}
 
 	png_init_io(png, fp);
-	png_set_IHDR(png, info, static_cast<png_uint_32>(w), static_cast<png_uint_32>(h), bitDepth, PNG_COLOR_TYPE_RGB,
+	png_set_IHDR(png, info, static_cast<png_uint_32>(w), static_cast<png_uint_32>(h), bit_depth, PNG_COLOR_TYPE_RGB,
 	             PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
 	if (!icc.empty())
 	{
@@ -252,19 +252,19 @@ bool writePngTestPattern(const QString & path, int bitDepth, const std::vector<u
 	}
 	png_write_info(png, info);
 
-	if (bitDepth == 16)
+	if (bit_depth == 16)
 	{
 		std::vector<uint8_t> row(static_cast<size_t>(w) * 6);
-		for (size_t p = 0; p < kPatches.size(); ++p)
+		for (size_t p = 0; p < patches.size(); ++p)
 		{
 			const uint16_t vals[3] = {
-			    static_cast<uint16_t>(std::lround(kPatches[p].rgb[0] * 65535.0f)),
-			    static_cast<uint16_t>(std::lround(kPatches[p].rgb[1] * 65535.0f)),
-			    static_cast<uint16_t>(std::lround(kPatches[p].rgb[2] * 65535.0f)),
+			    static_cast<uint16_t>(std::lround(patches[p].rgb[0] * 65535.0f)),
+			    static_cast<uint16_t>(std::lround(patches[p].rgb[1] * 65535.0f)),
+			    static_cast<uint16_t>(std::lround(patches[p].rgb[2] * 65535.0f)),
 			};
-			for (int x = 0; x < kPatchSize; ++x)
+			for (int x = 0; x < patch_size; ++x)
 			{
-				const size_t base = (p * kPatchSize + x) * 6;
+				const size_t base = (p * patch_size + x) * 6;
 				for (int c = 0; c < 3; ++c)
 				{
 					row[base + c * 2 + 0] = static_cast<uint8_t>(vals[c] >> 8);
@@ -278,14 +278,14 @@ bool writePngTestPattern(const QString & path, int bitDepth, const std::vector<u
 	else
 	{
 		std::vector<uint8_t> row(static_cast<size_t>(w) * 3);
-		for (size_t p = 0; p < kPatches.size(); ++p)
+		for (size_t p = 0; p < patches.size(); ++p)
 		{
-			const uint8_t r = static_cast<uint8_t>(std::lround(kPatches[p].rgb[0] * 255.0f));
-			const uint8_t g = static_cast<uint8_t>(std::lround(kPatches[p].rgb[1] * 255.0f));
-			const uint8_t b = static_cast<uint8_t>(std::lround(kPatches[p].rgb[2] * 255.0f));
-			for (int x = 0; x < kPatchSize; ++x)
+			const uint8_t r = static_cast<uint8_t>(std::lround(patches[p].rgb[0] * 255.0f));
+			const uint8_t g = static_cast<uint8_t>(std::lround(patches[p].rgb[1] * 255.0f));
+			const uint8_t b = static_cast<uint8_t>(std::lround(patches[p].rgb[2] * 255.0f));
+			for (int x = 0; x < patch_size; ++x)
 			{
-				const size_t base = (p * kPatchSize + x) * 3;
+				const size_t base = (p * patch_size + x) * 3;
 				row[base + 0] = r;
 				row[base + 1] = g;
 				row[base + 2] = b;
@@ -301,10 +301,10 @@ bool writePngTestPattern(const QString & path, int bitDepth, const std::vector<u
 	return true;
 }
 
-bool writeJxlTestPattern(const QString & path, int bitDepth, const std::vector<uint8_t> & icc)
+bool write_jxl_test_pattern(const QString & path, int bit_depth, const std::vector<uint8_t> & icc)
 {
-	const int w = static_cast<int>(kPatches.size()) * kPatchSize;
-	const int h = kPatchSize;
+	const int w = static_cast<int>(patches.size()) * patch_size;
+	const int h = patch_size;
 
 	auto enc = JxlEncoderMake(nullptr);
 	if (!enc)
@@ -314,7 +314,7 @@ bool writeJxlTestPattern(const QString & path, int bitDepth, const std::vector<u
 	JxlEncoderInitBasicInfo(&info);
 	info.xsize = static_cast<uint32_t>(w);
 	info.ysize = static_cast<uint32_t>(h);
-	info.bits_per_sample = static_cast<uint32_t>(bitDepth);
+	info.bits_per_sample = static_cast<uint32_t>(bit_depth);
 	info.num_color_channels = 3;
 	info.num_extra_channels = 0;
 	info.uses_original_profile = JXL_TRUE;
@@ -328,9 +328,9 @@ bool writeJxlTestPattern(const QString & path, int bitDepth, const std::vector<u
 	}
 	else
 	{
-		JxlColorEncoding colorEnc{};
-		JxlColorEncodingSetToSRGB(&colorEnc, JXL_FALSE);
-		if (JxlEncoderSetColorEncoding(enc.get(), &colorEnc) != JXL_ENC_SUCCESS)
+		JxlColorEncoding color_enc{};
+		JxlColorEncodingSetToSRGB(&color_enc, JXL_FALSE);
+		if (JxlEncoderSetColorEncoding(enc.get(), &color_enc) != JXL_ENC_SUCCESS)
 			return false;
 	}
 
@@ -344,20 +344,20 @@ bool writeJxlTestPattern(const QString & path, int bitDepth, const std::vector<u
 	fmt.endianness = JXL_NATIVE_ENDIAN;
 	fmt.align = 0;
 
-	if (bitDepth == 8)
+	if (bit_depth == 8)
 	{
 		fmt.data_type = JXL_TYPE_UINT8;
 		std::vector<uint8_t> pixels(static_cast<size_t>(w) * h * 3);
 		for (int y = 0; y < h; ++y)
 		{
-			for (size_t p = 0; p < kPatches.size(); ++p)
+			for (size_t p = 0; p < patches.size(); ++p)
 			{
-				const uint8_t r = static_cast<uint8_t>(std::lround(kPatches[p].rgb[0] * 255.0f));
-				const uint8_t g = static_cast<uint8_t>(std::lround(kPatches[p].rgb[1] * 255.0f));
-				const uint8_t b = static_cast<uint8_t>(std::lround(kPatches[p].rgb[2] * 255.0f));
-				for (int x = 0; x < kPatchSize; ++x)
+				const uint8_t r = static_cast<uint8_t>(std::lround(patches[p].rgb[0] * 255.0f));
+				const uint8_t g = static_cast<uint8_t>(std::lround(patches[p].rgb[1] * 255.0f));
+				const uint8_t b = static_cast<uint8_t>(std::lround(patches[p].rgb[2] * 255.0f));
+				for (int x = 0; x < patch_size; ++x)
 				{
-					const size_t idx = (static_cast<size_t>(y) * w + p * kPatchSize + x) * 3;
+					const size_t idx = (static_cast<size_t>(y) * w + p * patch_size + x) * 3;
 					pixels[idx + 0] = r;
 					pixels[idx + 1] = g;
 					pixels[idx + 2] = b;
@@ -371,23 +371,23 @@ bool writeJxlTestPattern(const QString & path, int bitDepth, const std::vector<u
 	{
 		// libjxl scales JXL_TYPE_UINT16 input [0..65535] to the codestream's bits_per_sample (10 or 16).
 		fmt.data_type = JXL_TYPE_UINT16;
-		const float maxCode = static_cast<float>((1u << bitDepth) - 1u);
+		const float max_code = static_cast<float>((1u << bit_depth) - 1u);
 		std::vector<uint16_t> pixels(static_cast<size_t>(w) * h * 3);
 		for (int y = 0; y < h; ++y)
 		{
-			for (size_t p = 0; p < kPatches.size(); ++p)
+			for (size_t p = 0; p < patches.size(); ++p)
 			{
-				auto toU16 = [&](float v) -> uint16_t
+				auto to_u16 = [&](float v) -> uint16_t
 				{
-					const float q = std::round(std::clamp(v, 0.0f, 1.0f) * maxCode) / maxCode;
+					const float q = std::round(std::clamp(v, 0.0f, 1.0f) * max_code) / max_code;
 					return static_cast<uint16_t>(std::lround(q * 65535.0f));
 				};
-				const uint16_t r = toU16(kPatches[p].rgb[0]);
-				const uint16_t g = toU16(kPatches[p].rgb[1]);
-				const uint16_t b = toU16(kPatches[p].rgb[2]);
-				for (int x = 0; x < kPatchSize; ++x)
+				const uint16_t r = to_u16(patches[p].rgb[0]);
+				const uint16_t g = to_u16(patches[p].rgb[1]);
+				const uint16_t b = to_u16(patches[p].rgb[2]);
+				for (int x = 0; x < patch_size; ++x)
 				{
-					const size_t idx = (static_cast<size_t>(y) * w + p * kPatchSize + x) * 3;
+					const size_t idx = (static_cast<size_t>(y) * w + p * patch_size + x) * 3;
 					pixels[idx + 0] = r;
 					pixels[idx + 1] = g;
 					pixels[idx + 2] = b;
@@ -402,21 +402,21 @@ bool writeJxlTestPattern(const QString & path, int bitDepth, const std::vector<u
 
 	JxlEncoderCloseInput(enc.get());
 	std::vector<uint8_t> compressed(4096);
-	uint8_t * nextOut = compressed.data();
-	size_t availOut = compressed.size();
+	uint8_t * next_out = compressed.data();
+	size_t avail_out = compressed.size();
 	for (;;)
 	{
-		const JxlEncoderStatus st = JxlEncoderProcessOutput(enc.get(), &nextOut, &availOut);
+		const JxlEncoderStatus st = JxlEncoderProcessOutput(enc.get(), &next_out, &avail_out);
 		if (st == JXL_ENC_NEED_MORE_OUTPUT)
 		{
-			const size_t written = static_cast<size_t>(nextOut - compressed.data());
+			const size_t written = static_cast<size_t>(next_out - compressed.data());
 			compressed.resize(compressed.size() * 2);
-			nextOut = compressed.data() + written;
-			availOut = compressed.size() - written;
+			next_out = compressed.data() + written;
+			avail_out = compressed.size() - written;
 		}
 		else if (st == JXL_ENC_SUCCESS)
 		{
-			compressed.resize(static_cast<size_t>(nextOut - compressed.data()));
+			compressed.resize(static_cast<size_t>(next_out - compressed.data()));
 			break;
 		}
 		else
@@ -425,68 +425,68 @@ bool writeJxlTestPattern(const QString & path, int bitDepth, const std::vector<u
 		}
 	}
 
-	return writeBytesFile(path, compressed);
+	return write_bytes_file(path, compressed);
 }
 
 } // namespace
 
-Q_DECLARE_METATYPE(TestColorSpace)
-Q_DECLARE_METATYPE(TestFileFormat)
+Q_DECLARE_METATYPE(test_color_space)
+Q_DECLARE_METATYPE(test_file_format)
 
-class TestScRgbPipeline : public QObject
+class test_scrgb_pipeline : public QObject
 {
 	Q_OBJECT
 
 private:
-	VulkanRenderer m_renderer;
-	QTemporaryDir m_tmpDir;
+	vulkan_renderer renderer_;
+	QTemporaryDir tmp_dir_;
 
 private slots:
 	void initTestCase()
 	{
-		QVERIFY2(m_tmpDir.isValid(), "Failed to create temporary directory for test patterns");
-		QVERIFY2(m_renderer.initHeadless(), "No Vulkan device available (a software one such as lavapipe suffices)");
+		QVERIFY2(tmp_dir_.isValid(), "Failed to create temporary directory for test patterns");
+		QVERIFY2(renderer_.init_headless(), "No Vulkan device available (a software one such as lavapipe suffices)");
 	}
 
-	void cleanupTestCase() { m_renderer.shutdown(); }
+	void cleanupTestCase() { renderer_.shutdown(); }
 
-	void testColorSpaceToScRgb_data()
+	void test_color_space_to_scrgb_data()
 	{
-		QTest::addColumn<TestFileFormat>("format");
-		QTest::addColumn<int>("bitDepth");
-		QTest::addColumn<TestColorSpace>("colorSpace");
+		QTest::addColumn<test_file_format>("format");
+		QTest::addColumn<int>("bit_depth");
+		QTest::addColumn<test_color_space>("color_space");
 
-		struct FormatSpec
+		struct format_spec
 		{
 			const char * label;
-			TestFileFormat fmt;
+			test_file_format fmt;
 			int bits;
 		};
-		constexpr std::array<FormatSpec, 6> kFormats = {{
-		    {"JPG_8b", TestFileFormat::Jpeg, 8},
-		    {"PNG_8b", TestFileFormat::Png, 8},
-		    {"PNG_16b", TestFileFormat::Png, 16},
-		    {"JXL_8b", TestFileFormat::Jxl, 8},
-		    {"JXL_10b", TestFileFormat::Jxl, 10},
-		    {"JXL_16b", TestFileFormat::Jxl, 16},
+		constexpr std::array<format_spec, 6> formats = {{
+		    {"JPG_8b", test_file_format::jpeg, 8},
+		    {"PNG_8b", test_file_format::png, 8},
+		    {"PNG_16b", test_file_format::png, 16},
+		    {"JXL_8b", test_file_format::jxl, 8},
+		    {"JXL_10b", test_file_format::jxl, 10},
+		    {"JXL_16b", test_file_format::jxl, 16},
 		}};
 
-		struct CsSpec
+		struct cs_spec
 		{
 			const char * label;
-			TestColorSpace cs;
+			test_color_space cs;
 		};
-		constexpr std::array<CsSpec, 5> kColorSpaces = {{
-		    {"sRGB", TestColorSpace::Srgb},
-		    {"DisplayP3", TestColorSpace::DisplayP3},
-		    {"BT2020", TestColorSpace::Bt2020},
-		    {"AdobeRGB", TestColorSpace::AdobeRgb},
-		    {"NoICC", TestColorSpace::NoIcc},
+		constexpr std::array<cs_spec, 5> color_spaces = {{
+		    {"sRGB", test_color_space::srgb},
+		    {"DisplayP3", test_color_space::display_p3},
+		    {"BT2020", test_color_space::bt2020},
+		    {"AdobeRGB", test_color_space::adobe_rgb},
+		    {"NoICC", test_color_space::no_icc},
 		}};
 
-		for (const auto & f : kFormats)
+		for (const auto & f : formats)
 		{
-			for (const auto & c : kColorSpaces)
+			for (const auto & c : color_spaces)
 			{
 				const std::string tag = std::string(f.label) + "_" + c.label;
 				QTest::newRow(tag.c_str()) << f.fmt << f.bits << c.cs;
@@ -494,84 +494,86 @@ private slots:
 		}
 	}
 
-	void testColorSpaceToScRgb()
+	void test_color_space_to_scrgb()
 	{
-		QFETCH(TestFileFormat, format);
-		QFETCH(int, bitDepth);
-		QFETCH(TestColorSpace, colorSpace);
+		QFETCH(test_file_format, format);
+		QFETCH(int, bit_depth);
+		QFETCH(test_color_space, color_space);
 
-		std::vector<uint8_t> iccBytes;
-		if (colorSpace != TestColorSpace::NoIcc)
+		std::vector<uint8_t> icc_bytes;
+		if (color_space != test_color_space::no_icc)
 		{
-			UniqueProfile prof = createTestProfile(colorSpace);
+			unique_profile prof = create_test_profile(color_space);
 			QVERIFY(prof != nullptr);
-			iccBytes = serializeProfile(prof.get());
-			QVERIFY(!iccBytes.empty());
+			icc_bytes = serialize_profile(prof.get());
+			QVERIFY(!icc_bytes.empty());
 		}
 
-		const char * ext = (format == TestFileFormat::Jpeg) ? "jpg" : (format == TestFileFormat::Png) ? "png" : "jxl";
-		const QString filePath = m_tmpDir.filePath(QStringLiteral("%1.%2").arg(QTest::currentDataTag(), ext));
+		const char * ext = (format == test_file_format::jpeg)  ? "jpg"
+		                   : (format == test_file_format::png) ? "png"
+		                                                       : "jxl";
+		const QString file_path = tmp_dir_.filePath(QStringLiteral("%1.%2").arg(QTest::currentDataTag(), ext));
 
 		bool wrote = false;
 		switch (format)
 		{
-		case TestFileFormat::Jpeg:
-			wrote = writeJpegTestPattern(filePath, iccBytes);
+		case test_file_format::jpeg:
+			wrote = write_jpeg_test_pattern(file_path, icc_bytes);
 			break;
-		case TestFileFormat::Png:
-			wrote = writePngTestPattern(filePath, bitDepth, iccBytes);
+		case test_file_format::png:
+			wrote = write_png_test_pattern(file_path, bit_depth, icc_bytes);
 			break;
-		case TestFileFormat::Jxl:
-			wrote = writeJxlTestPattern(filePath, bitDepth, iccBytes);
+		case test_file_format::jxl:
+			wrote = write_jxl_test_pattern(file_path, bit_depth, icc_bytes);
 			break;
 		}
 		QVERIFY2(wrote, "Failed to encode synthetic test pattern");
 
 		// 1. Decode via Clona's production codecs.
-		auto decoded = decodeFile(fsPath(filePath));
+		auto decoded = decode_file(fs_path(file_path));
 		QVERIFY2(decoded.has_value(), decoded.has_value() ? "" : decoded.error().c_str());
 
-		const ImageDocument & doc = *decoded;
-		QCOMPARE(doc.primary.width(), static_cast<int>(kPatches.size()) * kPatchSize);
-		QCOMPARE(doc.primary.height(), kPatchSize);
-		const PixelFormat expectedFmt = (bitDepth > 8) ? PixelFormat::Rgba16 : PixelFormat::Rgba8;
-		QCOMPARE(doc.primary.format(), expectedFmt);
+		const image_document & doc = *decoded;
+		QCOMPARE(doc.primary.width(), static_cast<int>(patches.size()) * patch_size);
+		QCOMPARE(doc.primary.height(), patch_size);
+		const pixel_format expected_fmt = (bit_depth > 8) ? pixel_format::rgba16 : pixel_format::rgba8;
+		QCOMPARE(doc.primary.format(), expected_fmt);
 
-		if (colorSpace == TestColorSpace::NoIcc && format != TestFileFormat::Jxl)
+		if (color_space == test_color_space::no_icc && format != test_file_format::jxl)
 		{
-			QCOMPARE(doc.color, ColorInfo{ParametricColor{}});
+			QCOMPARE(doc.color, color_info{parametric_color{}});
 		}
-		else if (colorSpace != TestColorSpace::NoIcc)
+		else if (color_space != test_color_space::no_icc)
 		{
-			QVERIFY(std::holds_alternative<IccProfile>(doc.color));
+			QVERIFY(std::holds_alternative<icc_profile>(doc.color));
 		}
 
 		// 2. Upload to Vulkan and render 1:1 into FP16 linear scRGB via the production pipeline.
-		GpuTexture gpuTex;
-		QVERIFY2(m_renderer.uploadTexture(doc.primary, gpuTex), "VulkanRenderer::uploadTexture failed");
+		gpu_texture gpu_tex;
+		QVERIFY2(renderer_.upload_texture(doc.primary, gpu_tex), "vulkan_renderer::upload_texture failed");
 
-		const TileDraw tile = tileWithColor(gpuTex, doc.color);
+		const tile_draw tile = tile_with_color(gpu_tex, doc.color);
 
-		ImageBuffer scRgbFp16;
-		const bool ok = renderTile(m_renderer, tile, scRgbFp16);
-		m_renderer.destroyTexture(gpuTex);
-		QVERIFY2(ok, "VulkanRenderer::renderOffscreen failed");
-		QCOMPARE(scRgbFp16.format(), PixelFormat::Rgba16F);
-		QCOMPARE(scRgbFp16.width(), doc.primary.width());
-		QCOMPARE(scRgbFp16.height(), doc.primary.height());
+		image_buffer scrgb_fp16;
+		const bool ok = render_tile(renderer_, tile, scrgb_fp16);
+		renderer_.destroy_texture(gpu_tex);
+		QVERIFY2(ok, "vulkan_renderer::render_offscreen failed");
+		QCOMPARE(scrgb_fp16.format(), pixel_format::rgba16f);
+		QCOMPARE(scrgb_fp16.width(), doc.primary.width());
+		QCOMPARE(scrgb_fp16.height(), doc.primary.height());
 
 		// 3. Compare every patch center against ground-truth linear scRGB (unbounded).
 		// Tolerance accounts for libplacebo's 65^3 GPU ICC 3D-LUT interpolation + FP16 quantization
 		// (and slight YCbCr quantization for 8-bit JPEG).
-		const auto expected = computeExpectedScRgb(colorSpace, bitDepth);
-		const float tol = (format == TestFileFormat::Jpeg) ? 0.025f : 0.008f;
+		const auto expected = compute_expected_scrgb(color_space, bit_depth);
+		const float tol = (format == test_file_format::jpeg) ? 0.025f : 0.008f;
 
 		QStringList failures;
-		for (size_t p = 0; p < kPatches.size(); ++p)
+		for (size_t p = 0; p < patches.size(); ++p)
 		{
-			const int cx = static_cast<int>(p) * kPatchSize + (kPatchSize / 2);
-			const int cy = kPatchSize / 2;
-			const auto actual = readFp16Pixel(scRgbFp16, cx, cy);
+			const int cx = static_cast<int>(p) * patch_size + (patch_size / 2);
+			const int cy = patch_size / 2;
+			const auto actual = read_fp16_pixel(scrgb_fp16, cx, cy);
 
 			for (int c = 0; c < 3; ++c)
 			{
@@ -579,7 +581,7 @@ private slots:
 				if (diff > tol)
 				{
 					failures.append(QStringLiteral("Patch %1 ch=%2: actual=%3 expected=%4 (diff=%5 > tol=%6)")
-					                    .arg(kPatches[p].name)
+					                    .arg(patches[p].name)
 					                    .arg(c)
 					                    .arg(actual[c], 0, 'f', 5)
 					                    .arg(expected[p][c], 0, 'f', 5)
@@ -596,26 +598,27 @@ private slots:
 		}
 
 		// 4. Explicitly verify unbounded wide-gamut scRGB (no clipping to [0, 1] for P3 / BT.2020 / AdobeRGB).
-		const auto redPx = readFp16Pixel(scRgbFp16, 4 * kPatchSize + kPatchSize / 2, kPatchSize / 2);
-		const auto greenPx = readFp16Pixel(scRgbFp16, 5 * kPatchSize + kPatchSize / 2, kPatchSize / 2);
-		if (colorSpace == TestColorSpace::DisplayP3)
+		const auto red_px = read_fp16_pixel(scrgb_fp16, 4 * patch_size + patch_size / 2, patch_size / 2);
+		const auto green_px = read_fp16_pixel(scrgb_fp16, 5 * patch_size + patch_size / 2, patch_size / 2);
+		if (color_space == test_color_space::display_p3)
 		{
-			QVERIFY2(redPx[0] > 1.15f && redPx[1] < -0.02f, "Display P3 red was clipped instead of unbounded scRGB");
-			QVERIFY2(greenPx[0] < -0.10f && greenPx[1] > 1.02f,
+			QVERIFY2(red_px[0] > 1.15f && red_px[1] < -0.02f, "Display P3 red was clipped instead of unbounded scRGB");
+			QVERIFY2(green_px[0] < -0.10f && green_px[1] > 1.02f,
 			         "Display P3 green was clipped instead of unbounded scRGB");
 		}
-		else if (colorSpace == TestColorSpace::Bt2020)
+		else if (color_space == test_color_space::bt2020)
 		{
-			QVERIFY2(redPx[0] > 1.55f && redPx[1] < -0.10f, "BT.2020 red was clipped instead of unbounded scRGB");
-			QVERIFY2(greenPx[0] < -0.50f && greenPx[1] > 1.10f, "BT.2020 green was clipped instead of unbounded scRGB");
+			QVERIFY2(red_px[0] > 1.55f && red_px[1] < -0.10f, "BT.2020 red was clipped instead of unbounded scRGB");
+			QVERIFY2(green_px[0] < -0.50f && green_px[1] > 1.10f,
+			         "BT.2020 green was clipped instead of unbounded scRGB");
 		}
-		else if (colorSpace == TestColorSpace::AdobeRgb)
+		else if (color_space == test_color_space::adobe_rgb)
 		{
-			QVERIFY2(redPx[0] > 1.30f && greenPx[0] < -0.35f,
+			QVERIFY2(red_px[0] > 1.30f && green_px[0] < -0.35f,
 			         "AdobeRGB primaries were clipped instead of unbounded scRGB");
 		}
 	}
 };
 
-QTEST_GUILESS_MAIN(TestScRgbPipeline)
+QTEST_GUILESS_MAIN(test_scrgb_pipeline)
 #include "test_scrgb_pipeline.moc"

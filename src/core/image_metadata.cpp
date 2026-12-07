@@ -44,9 +44,9 @@ std::optional<double> number(const Exiv2::ExifData & exif, const char * key)
 	return static_cast<double>(datum->toInt64());
 }
 
-ExifInfo parse(const Exiv2::ExifData & exif)
+exif_info parse(const Exiv2::ExifData & exif)
 {
-	ExifInfo info;
+	exif_info info;
 	info.make = text(exif, "Exif.Image.Make");
 	info.model = text(exif, "Exif.Image.Model");
 	info.software = text(exif, "Exif.Image.Software");
@@ -61,45 +61,45 @@ ExifInfo parse(const Exiv2::ExifData & exif)
 		info.captured = text(exif, "Exif.Image.DateTime");
 
 	if (const std::optional<double> seconds = number(exif, "Exif.Photo.ExposureTime"); seconds && *seconds > 0.0)
-		info.exposureTime = *seconds;
+		info.exposure_time = *seconds;
 	else if (const std::optional<double> apex = number(exif, "Exif.Photo.ShutterSpeedValue"))
-		info.exposureTime = std::exp2(-*apex);
+		info.exposure_time = std::exp2(-*apex);
 
 	if (const std::optional<double> f = number(exif, "Exif.Photo.FNumber"); f && *f > 0.0)
-		info.fNumber = static_cast<float>(*f);
+		info.f_number = static_cast<float>(*f);
 	else if (const std::optional<double> apex = number(exif, "Exif.Photo.ApertureValue"))
-		info.fNumber = static_cast<float>(std::exp2(*apex / 2.0));
+		info.f_number = static_cast<float>(std::exp2(*apex / 2.0));
 
 	if (const std::optional<double> mm = number(exif, "Exif.Photo.FocalLength"); mm && *mm > 0.0)
-		info.focalLength = static_cast<float>(*mm);
+		info.focal_length = static_cast<float>(*mm);
 	if (const std::optional<double> mm = number(exif, "Exif.Photo.FocalLengthIn35mmFilm"); mm && *mm > 0.0)
-		info.focalLength35mm = static_cast<int>(*mm);
+		info.focal_length_35mm = static_cast<int>(*mm);
 	if (const std::optional<double> iso = number(exif, "Exif.Photo.ISOSpeedRatings"); iso && *iso > 0.0)
 		info.iso = static_cast<uint32_t>(*iso);
 	if (const std::optional<double> ev = number(exif, "Exif.Photo.ExposureBiasValue"))
-		info.exposureBias = static_cast<float>(*ev);
+		info.exposure_bias = static_cast<float>(*ev);
 	if (const Exiv2::Exifdatum * datum = find(exif, "Exif.Image.Orientation"))
-		info.orientation = orientationFromExif(static_cast<int>(datum->toInt64()));
+		info.orientation = orientation_from_exif(static_cast<int>(datum->toInt64()));
 	return info;
 }
 
 } // namespace
 
-ImageMetadata::ImageMetadata(std::vector<uint8_t> exif, std::string xmp, std::vector<uint8_t> iptc)
-    : m_exifBytes(std::move(exif)), m_xmp(std::move(xmp)), m_iptc(std::move(iptc))
+image_metadata::image_metadata(std::vector<uint8_t> exif, std::string xmp, std::vector<uint8_t> iptc)
+    : exif_bytes_(std::move(exif)), xmp_(std::move(xmp)), iptc_(std::move(iptc))
 {
-	if (m_exifBytes.empty())
+	if (exif_bytes_.empty())
 		return;
 	try
 	{
 		Exiv2::ExifData data;
-		if (Exiv2::ExifParser::decode(data, m_exifBytes.data(), m_exifBytes.size()) == Exiv2::invalidByteOrder)
-			throw MetadataError("The EXIF data have no TIFF header.");
-		m_exif = parse(data);
+		if (Exiv2::ExifParser::decode(data, exif_bytes_.data(), exif_bytes_.size()) == Exiv2::invalidByteOrder)
+			throw metadata_error("The EXIF data have no TIFF header.");
+		exif_ = parse(data);
 	}
 	catch (const Exiv2::Error & e)
 	{
-		throw MetadataError(std::format("Exiv2 cannot parse the EXIF data: {}", e.what()));
+		throw metadata_error(std::format("Exiv2 cannot parse the EXIF data: {}", e.what()));
 	}
 }
 

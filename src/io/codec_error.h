@@ -13,114 +13,114 @@ namespace clona::io
 {
 
 /// A file could not be read or written.
-class FileError : public core::ClonaError
+class file_error : public core::clona_error
 {
 public:
 	/// @p action says what failed, e.g. "Cannot read".
-	FileError(std::string_view action, const std::filesystem::path & path, std::error_code code)
-	    : ClonaError(std::format("{} {}: {}", action, path.string(), code.message())), m_path(path), m_code(code)
+	file_error(std::string_view action, const std::filesystem::path & path, std::error_code code)
+	    : clona_error(std::format("{} {}: {}", action, path.string(), code.message())), path_(path), code_(code)
 	{
 	}
 
-	[[nodiscard]] const std::filesystem::path & path() const noexcept { return m_path; }
-	[[nodiscard]] std::error_code code() const noexcept { return m_code; }
+	[[nodiscard]] const std::filesystem::path & path() const noexcept { return path_; }
+	[[nodiscard]] std::error_code code() const noexcept { return code_; }
 
 private:
-	std::filesystem::path m_path;
-	std::error_code m_code;
+	std::filesystem::path path_;
+	std::error_code code_;
 };
 
 /// An image could not be decoded, e.g. because its format is unknown. The decoder of each format throws its own
 /// subclass.
-class DecoderError : public core::ClonaError
+class decode_error : public core::clona_error
 {
 public:
-	explicit DecoderError(std::string message) : ClonaError(std::move(message)) {}
+	explicit decode_error(std::string message) : clona_error(std::move(message)) {}
 };
 
 /// An image could not be encoded.
-class EncoderError : public core::ClonaError
+class encode_error : public core::clona_error
 {
 public:
-	explicit EncoderError(std::string message) : ClonaError(std::move(message)) {}
+	explicit encode_error(std::string message) : clona_error(std::move(message)) {}
 };
 
 /// libjpeg failed to decode a JPEG image.
-class JpegError : public DecoderError
+class jpeg_decode_error : public decode_error
 {
 public:
 	/// @p code is the libjpeg message code (J_MESSAGE_CODE).
-	JpegError(std::string message, int code) : DecoderError(std::move(message)), m_code(code) {}
+	jpeg_decode_error(std::string message, int code) : decode_error(std::move(message)), code_(code) {}
 
-	[[nodiscard]] int code() const noexcept { return m_code; }
+	[[nodiscard]] int code() const noexcept { return code_; }
 
 private:
-	int m_code;
+	int code_;
 };
 
 /// libjxl failed to decode a JPEG XL image.
-class JxlError : public DecoderError
+class jxl_decode_error : public decode_error
 {
 public:
-	using DecoderError::DecoderError;
+	using decode_error::decode_error;
 };
 
 /// libavif failed to decode an AVIF image.
-class AvifError : public DecoderError
+class avif_decode_error : public decode_error
 {
 public:
 	/// @p result is the avifResult, AVIF_RESULT_OK (0) when the image itself is unusable.
-	AvifError(std::string message, int result) : DecoderError(std::move(message)), m_result(result) {}
+	avif_decode_error(std::string message, int result) : decode_error(std::move(message)), result_(result) {}
 
-	[[nodiscard]] int result() const noexcept { return m_result; }
+	[[nodiscard]] int result() const noexcept { return result_; }
 
 private:
-	int m_result;
+	int result_;
 };
 
 /// libheif failed to decode a HEIF image.
-class HeifError : public DecoderError
+class heif_decode_error : public decode_error
 {
 public:
 	/// @p code and @p subcode are the heif_error_code and heif_suberror_code, 0 when the image itself is unusable.
-	HeifError(std::string message, int code, int subcode)
-	    : DecoderError(std::move(message)), m_code(code), m_subcode(subcode)
+	heif_decode_error(std::string message, int code, int subcode)
+	    : decode_error(std::move(message)), code_(code), subcode_(subcode)
 	{
 	}
 
-	[[nodiscard]] int code() const noexcept { return m_code; }
-	[[nodiscard]] int subcode() const noexcept { return m_subcode; }
+	[[nodiscard]] int code() const noexcept { return code_; }
+	[[nodiscard]] int subcode() const noexcept { return subcode_; }
 
 private:
-	int m_code;
-	int m_subcode;
+	int code_;
+	int subcode_;
 };
 
 /// libpng failed to decode a PNG image.
-class PngError : public DecoderError
+class png_decode_error : public decode_error
 {
 public:
-	using DecoderError::DecoderError;
+	using decode_error::decode_error;
 };
 
 /// libwebp failed to decode a WebP image.
-class WebpError : public DecoderError
+class webp_decode_error : public decode_error
 {
 public:
 	/// @p status is the VP8StatusCode, VP8_STATUS_OK (0) when the image itself is unusable.
-	WebpError(std::string message, int status) : DecoderError(std::move(message)), m_status(status) {}
+	webp_decode_error(std::string message, int status) : decode_error(std::move(message)), status_(status) {}
 
-	[[nodiscard]] int status() const noexcept { return m_status; }
+	[[nodiscard]] int status() const noexcept { return status_; }
 
 private:
-	int m_status;
+	int status_;
 };
 
 /// Qt SVG failed to load an SVG image.
-class SvgError : public DecoderError
+class svg_decode_error : public decode_error
 {
 public:
-	using DecoderError::DecoderError;
+	using decode_error::decode_error;
 };
 
 } // namespace clona::io

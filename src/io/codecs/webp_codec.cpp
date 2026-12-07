@@ -17,28 +17,28 @@ using namespace core;
 namespace
 {
 
-class WebpCodec final : public FormatCodec
+class webp_codec_impl final : public format_codec
 {
 public:
-	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
-	                     const ImageMetadata & metadata, const std::optional<ImageRegion> & /*region*/,
-	                     std::stop_token /*stop*/) const override
+	image_document decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
+	                      const image_metadata & metadata, const std::optional<image_region> & /*region*/,
+	                      std::stop_token /*stop*/) const override
 	{
 		WebPData wdata{bytes.data(), bytes.size()};
 		std::unique_ptr<WebPDemuxer, decltype(&WebPDemuxDelete)> demux(WebPDemux(&wdata), WebPDemuxDelete);
 		if (!demux)
-			throw WebpError("libwebp cannot read the container.", VP8_STATUS_BITSTREAM_ERROR);
+			throw webp_decode_error("libwebp cannot read the container.", VP8_STATUS_BITSTREAM_ERROR);
 
 		const int w = static_cast<int>(WebPDemuxGetI(demux.get(), WEBP_FF_CANVAS_WIDTH));
 		const int h = static_cast<int>(WebPDemuxGetI(demux.get(), WEBP_FF_CANVAS_HEIGHT));
 		const uint32_t flags = WebPDemuxGetI(demux.get(), WEBP_FF_FORMAT_FLAGS);
 
-		ImageDocument doc;
-		doc.primary.allocate(w, h, PixelFormat::Rgba8, (flags & ALPHA_FLAG) != 0);
-		if (!WebPDecodeRGBAInto(bytes.data(), bytes.size(), doc.primary.rawData(), doc.primary.sizeInBytes(),
-		                        static_cast<int>(doc.primary.strideBytes())))
+		image_document doc;
+		doc.primary.allocate(w, h, pixel_format::rgba8, (flags & ALPHA_FLAG) != 0);
+		if (!WebPDecodeRGBAInto(bytes.data(), bytes.size(), doc.primary.raw_data(), doc.primary.size_in_bytes(),
+		                        static_cast<int>(doc.primary.stride_bytes())))
 		{
-			throw WebpError("libwebp cannot decode the image.", VP8_STATUS_BITSTREAM_ERROR);
+			throw webp_decode_error("libwebp cannot decode the image.", VP8_STATUS_BITSTREAM_ERROR);
 		}
 
 		WebPChunkIterator chunk{};
@@ -46,66 +46,66 @@ public:
 		{
 			if (chunk.chunk.bytes && chunk.chunk.size > 0)
 			{
-				doc.color = IccProfile{std::vector<uint8_t>(chunk.chunk.bytes, chunk.chunk.bytes + chunk.chunk.size)};
+				doc.color = icc_profile{std::vector<uint8_t>(chunk.chunk.bytes, chunk.chunk.bytes + chunk.chunk.size)};
 			}
 			WebPDemuxReleaseChunkIterator(&chunk);
 		}
-		doc.geometry.orientation = metadata.exif().orientation.value_or(Orientation::Normal);
+		doc.geometry.orientation = metadata.exif().orientation.value_or(orientation::normal);
 		return doc;
 	}
 
-	void encode(const std::filesystem::path & dstPath, const ImageDocument & doc, const ExportSettings & settings,
-	            const PreparedMetadata & meta) const override
+	void encode(const std::filesystem::path & dst_path, const image_document & doc, const export_settings & settings,
+	            const prepared_metadata & meta) const override
 	{
-		const ImageBuffer src = doc.primary.convertToRgba8();
-		uint8_t * webpOut = nullptr;
-		size_t webpSize = 0;
+		const image_buffer src = doc.primary.convert_to_rgba8();
+		uint8_t * webp_out = nullptr;
+		size_t webp_size = 0;
 
-		if (settings.webpLossless)
+		if (settings.webp_lossless)
 		{
-			webpSize = WebPEncodeLosslessRGBA(src.rawData(), src.width(), src.height(),
-			                                  static_cast<int>(src.strideBytes()), &webpOut);
+			webp_size = WebPEncodeLosslessRGBA(src.raw_data(), src.width(), src.height(),
+			                                   static_cast<int>(src.stride_bytes()), &webp_out);
 		}
 		else
 		{
-			const float q = static_cast<float>(std::clamp(settings.webpQuality, 1, 100));
-			webpSize = WebPEncodeRGBA(src.rawData(), src.width(), src.height(), static_cast<int>(src.strideBytes()), q,
-			                          &webpOut);
+			const float q = static_cast<float>(std::clamp(settings.webp_quality, 1, 100));
+			webp_size = WebPEncodeRGBA(src.raw_data(), src.width(), src.height(), static_cast<int>(src.stride_bytes()),
+			                           q, &webp_out);
 		}
-		if (!webpOut || webpSize == 0)
-			throw EncoderError("WebPEncode failed.");
+		if (!webp_out || webp_size == 0)
+			throw encode_error("WebPEncode failed.");
 
-		std::vector<uint8_t> finalBytes(webpOut, webpOut + webpSize);
-		WebPFree(webpOut);
+		std::vector<uint8_t> final_bytes(webp_out, webp_out + webp_size);
+		WebPFree(webp_out);
 
-		if (const std::span<const uint8_t> icc = iccBytes(doc.color); !settings.stripIcc && !icc.empty())
+		if (const std::span<const uint8_t> icc = icc_bytes(doc.color); !settings.strip_icc && !icc.empty())
 		{
-			WebPData imgData{finalBytes.data(), finalBytes.size()};
-			std::unique_ptr<WebPMux, decltype(&WebPMuxDelete)> mux(WebPMuxCreate(&imgData, 1), WebPMuxDelete);
+			WebPData img_data{final_bytes.data(), final_bytes.size()};
+			std::unique_ptr<WebPMux, decltype(&WebPMuxDelete)> mux(WebPMuxCreate(&img_data, 1), WebPMuxDelete);
 			if (mux)
 			{
-				WebPData iccData{icc.data(), icc.size()};
-				WebPMuxSetChunk(mux.get(), "ICCP", &iccData, 1);
+				WebPData icc_data{icc.data(), icc.size()};
+				WebPMuxSetChunk(mux.get(), "ICCP", &icc_data, 1);
 				WebPData assembled{};
 				if (WebPMuxAssemble(mux.get(), &assembled) == WEBP_MUX_OK)
 				{
-					finalBytes.assign(assembled.bytes, assembled.bytes + assembled.size);
+					final_bytes.assign(assembled.bytes, assembled.bytes + assembled.size);
 					WebPDataClear(&assembled);
 				}
 			}
 		}
 
-		writeWholeFile(dstPath, finalBytes);
-		writeExiv2MetadataToFile(dstPath, meta);
+		write_whole_file(dst_path, final_bytes);
+		write_exiv2_metadata_to_file(dst_path, meta);
 	}
 };
 
 } // namespace
 
-const FormatCodec & webpCodec()
+const format_codec & webp_codec()
 {
-	static const WebpCodec kInstance;
-	return kInstance;
+	static const webp_codec_impl instance;
+	return instance;
 }
 
 } // namespace clona::io::codecs

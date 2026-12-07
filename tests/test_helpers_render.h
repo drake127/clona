@@ -11,57 +11,57 @@
 namespace clona::test_helpers
 {
 
-struct ScopedGpuTex
+struct scoped_gpu_tex
 {
-	render::VulkanRenderer & r;
-	render::GpuTexture tex;
-	~ScopedGpuTex() { r.destroyTexture(tex); }
+	render::vulkan_renderer & r;
+	render::gpu_texture tex;
+	~scoped_gpu_tex() { r.destroy_texture(tex); }
 };
 
 /// The tile of @p texture with @p color, described as ImageCache and PhotoItem do it.
-inline render::TileDraw tileWithColor(const render::GpuTexture & texture, const core::ColorInfo & color)
+inline render::tile_draw tile_with_color(const render::gpu_texture & texture, const core::color_info & color)
 {
-	render::TileDraw tile{};
+	render::tile_draw tile{};
 	tile.texture = &texture;
 	tile.color = &color;
-	tile.iccSignature = render::VulkanRenderer::computeIccSignature(core::iccBytes(color));
-	tile.gainMapPrimaries = core::estimatePrimaries(color);
+	tile.icc_signature = render::vulkan_renderer::compute_icc_signature(core::icc_bytes(color));
+	tile.gain_map_primaries = core::estimate_primaries(color);
 	return tile;
 }
 
 /// A display whose peak is @p headroom times its reference white of 203 nits.
-inline render::DisplayLuminance displayWithHeadroom(float headroom)
+inline render::display_luminance display_with_headroom(float headroom)
 {
-	return {.minNits = 0.0f, .maxNits = render::kSdrWhiteNits * headroom, .referenceNits = render::kSdrWhiteNits};
+	return {.min_nits = 0.0f, .max_nits = render::sdr_white_nits * headroom, .reference_nits = render::sdr_white_nits};
 }
 
-/// Renders @p tile over the whole offscreen frame as Canvas places it, see VulkanRenderer::renderOffscreen(). The
-/// frame is @p dstW x @p dstH, or the size of the tile's crop (turned by its rotation) when they are 0.
-inline bool renderTile(render::VulkanRenderer & renderer, const render::TileDraw & tile, core::ImageBuffer & out,
-                       const std::optional<render::DisplayLuminance> & display = std::nullopt,
-                       bool encodeOutput = false, bool gamutOverlay = false, int dstW = 0, int dstH = 0,
-                       render::Downscaler downscaler = render::Downscaler::Hermite)
+/// Renders @p tile over the whole offscreen frame as Canvas places it, see vulkan_renderer::render_offscreen(). The
+/// frame is @p dst_w x @p dst_h, or the size of the tile's crop (turned by its rotation) when they are 0.
+inline bool render_tile(render::vulkan_renderer & renderer, const render::tile_draw & tile, core::image_buffer & out,
+                        const std::optional<render::display_luminance> & display = std::nullopt,
+                        bool encode_output = false, bool gamut_overlay = false, int dst_w = 0, int dst_h = 0,
+                        render::downscaler downscaler = render::downscaler::hermite)
 {
 	if (!tile.texture || !*tile.texture)
 		return false;
-	const bool hasCrop = tile.srcX0 != tile.srcX1 || tile.srcY0 != tile.srcY1;
-	render::TileDraw placed = tile;
-	if (!hasCrop)
+	const bool has_crop = tile.src_x0 != tile.src_x1 || tile.src_y0 != tile.src_y1;
+	render::tile_draw placed = tile;
+	if (!has_crop)
 	{
-		placed.srcX1 = static_cast<float>(tile.texture->width);
-		placed.srcY1 = static_cast<float>(tile.texture->height);
+		placed.src_x1 = static_cast<float>(tile.texture->width);
+		placed.src_y1 = static_cast<float>(tile.texture->height);
 	}
-	const int cropW = static_cast<int>(std::lround(std::abs(placed.srcX1 - placed.srcX0)));
-	const int cropH = static_cast<int>(std::lround(std::abs(placed.srcY1 - placed.srcY0)));
-	const bool swapped = (tile.clockwiseTurns % 2) != 0;
-	const int w = (dstW > 0) ? dstW : (swapped ? cropH : cropW);
-	const int h = (dstH > 0) ? dstH : (swapped ? cropW : cropH);
-	placed.dstX0 = 0.0f;
-	placed.dstY0 = 0.0f;
-	placed.dstX1 = static_cast<float>(w);
-	placed.dstY1 = static_cast<float>(h);
-	return renderer.renderOffscreen(std::span<const render::TileDraw>(&placed, 1), w, h, out, display, encodeOutput,
-	                                downscaler, gamutOverlay);
+	const int crop_w = static_cast<int>(std::lround(std::abs(placed.src_x1 - placed.src_x0)));
+	const int crop_h = static_cast<int>(std::lround(std::abs(placed.src_y1 - placed.src_y0)));
+	const bool swapped = (tile.clockwise_turns % 2) != 0;
+	const int w = (dst_w > 0) ? dst_w : (swapped ? crop_h : crop_w);
+	const int h = (dst_h > 0) ? dst_h : (swapped ? crop_w : crop_h);
+	placed.dst_x0 = 0.0f;
+	placed.dst_y0 = 0.0f;
+	placed.dst_x1 = static_cast<float>(w);
+	placed.dst_y1 = static_cast<float>(h);
+	return renderer.render_offscreen(std::span<const render::tile_draw>(&placed, 1), w, h, out, display, encode_output,
+	                                 downscaler, gamut_overlay);
 }
 
 } // namespace clona::test_helpers

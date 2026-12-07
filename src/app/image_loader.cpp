@@ -30,7 +30,7 @@ namespace
 QSet<QString> supportedExtensions()
 {
 	QSet<QString> exts;
-	for (const ImageFormat & format : imageFormats)
+	for (const image_format & format : image_formats)
 	{
 		for (std::string_view ext : format.extensions)
 		{
@@ -41,18 +41,18 @@ QSet<QString> supportedExtensions()
 }
 
 /// Prepares the decoded @p doc of @p path for the GPU color pipeline and logs what it ignores or guesses.
-DecodedImage prepareForGpu(const QString & path, int maxDimension, const ImageDocument & doc)
+DecodedImage prepareForGpu(const QString & path, int maxDimension, const image_document & doc)
 {
 	ExifSummary summary = summarizeImage(path, doc);
 	// The gain map stays with full-resolution views, where the GPU shader toggles HDR in <1 ms without decoding
 	// again; previews show the SDR rendition.
-	std::optional<GainMapData> gainMap = (maxDimension > 0) ? std::nullopt : doc.gainMap;
+	std::optional<gain_map_data> gainMap = (maxDimension > 0) ? std::nullopt : doc.gain_map;
 	for (const std::string & feature : doc.ignored)
 	{
 		std::println(stderr, "clona: {}: ignoring {}", path.toStdString(), feature);
 	}
 	std::vector<std::string> guesses = doc.guesses;
-	if (gainMap && std::holds_alternative<IccProfile>(doc.color))
+	if (gainMap && std::holds_alternative<icc_profile>(doc.color))
 	{
 		guesses.push_back("color space of the gain map (primaries estimated from the ICC profile)");
 	}
@@ -61,9 +61,9 @@ DecodedImage prepareForGpu(const QString & path, int maxDimension, const ImageDo
 		std::println(stderr, "clona: error: {}: guessing the {}", path.toStdString(), guess);
 	}
 	// Derived here on the worker thread: lcms2 parses the ICC profile for its description and primaries.
-	const ColorPrimaries gainMapPrimaries = gainMap ? estimatePrimaries(doc.color) : ColorPrimaries::Bt709;
-	const uint64_t iccSignature = VulkanRenderer::computeIccSignature(iccBytes(doc.color));
-	QString csName = QString::fromStdString(describeColor(doc.color));
+	const color_primaries gainMapPrimaries = gainMap ? estimate_primaries(doc.color) : color_primaries::bt709;
+	const uint64_t iccSignature = vulkan_renderer::compute_icc_signature(icc_bytes(doc.color));
+	QString csName = QString::fromStdString(describe_color(doc.color));
 	return DecodedImage{doc.primary,       std::move(gainMap), doc.color,    iccSignature,
 	                    std::move(csName), gainMapPrimaries,   doc.geometry, std::move(summary)};
 }
@@ -98,7 +98,7 @@ struct ImageCache::Impl
 	struct InFlight
 	{
 		std::vector<Callback> callbacks;
-		Task task;
+		core::task task;
 	};
 
 	explicit Impl(size_t maxBytes)
@@ -107,7 +107,7 @@ struct ImageCache::Impl
 	}
 
 	/// Caches the result of decoding @p key and passes it to the callbacks waiting for it. Runs on a worker.
-	void finish(const CacheKey & key, Result<std::shared_ptr<const ImageDocument>> decoded)
+	void finish(const CacheKey & key, result<std::shared_ptr<const image_document>> decoded)
 	{
 		// Decoding allocates buffers sized by untrusted input; an OOM fails this image only.
 		std::expected<DecodedImage, std::string> result = std::unexpected(std::string{});
@@ -117,7 +117,7 @@ struct ImageCache::Impl
 				std::rethrow_exception(decoded.error());
 			result = prepareForGpu(key.path, key.maxDim, **decoded);
 		}
-		catch (const ClonaError & e)
+		catch (const clona_error & e)
 		{
 			result = std::unexpected(std::string(e.what()));
 		}
@@ -146,9 +146,9 @@ struct ImageCache::Impl
 
 	void insertLocked(const CacheKey & key, const DecodedImage & img)
 	{
-		size_t bytes = img.image.sizeInBytes();
+		size_t bytes = img.image.size_in_bytes();
 		if (img.gainMap)
-			bytes += img.gainMap->image.sizeInBytes();
+			bytes += img.gainMap->image.size_in_bytes();
 		if (bytes > maxMemoryBytes)
 			return;
 
@@ -176,7 +176,7 @@ struct ImageCache::Impl
 	std::unordered_map<CacheKey, std::list<CacheEntry>::iterator, CacheKeyHash> index;
 	/// Its tasks must not be destroyed under @c mutex, which their callbacks take.
 	std::unordered_map<CacheKey, InFlight, CacheKeyHash> inFlight;
-	ThreadPool pool; ///< Last, so that its workers stop before the cache they fill goes away.
+	thread_pool pool; ///< Last, so that its workers stop before the cache they fill goes away.
 };
 
 ImageCache::ImageCache(size_t maxMemoryBytes) : m_impl(std::make_unique<Impl>(maxMemoryBytes)) {}
@@ -218,11 +218,11 @@ void ImageCache::requestAsync(const QString & path, int maxDimension, int priori
 			if (onReady)
 				entry.callbacks.push_back(std::move(onReady));
 			Impl * impl = m_impl.get();
-			const std::optional<ImageRegion> region =
-			    maxDimension > 0 ? std::optional(ImageRegion{Size{maxDimension, maxDimension}}) : std::nullopt;
+			const std::optional<image_region> region =
+			    maxDimension > 0 ? std::optional(image_region{image_size{maxDimension, maxDimension}}) : std::nullopt;
 			entry.task = io::decode(
 			    m_impl->pool, QFile::encodeName(path).toStdString(), region,
-			    [impl, key](Result<std::shared_ptr<const ImageDocument>> decoded)
+			    [impl, key](result<std::shared_ptr<const image_document>> decoded)
 			    { impl->finish(key, std::move(decoded)); }, priority);
 			return;
 		}
@@ -345,7 +345,7 @@ QString imageFileDialogFilter()
 {
 	QStringList all;
 	QStringList perFormat;
-	for (const ImageFormat & format : imageFormats)
+	for (const image_format & format : image_formats)
 	{
 		QStringList patterns;
 		for (std::string_view ext : format.extensions)

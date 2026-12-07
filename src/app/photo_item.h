@@ -18,26 +18,26 @@ namespace clona
 
 /// Self-contained photo entity decoupled from where or how it is arranged on screen.
 /// Owns its decoded metadata, ICC profile, and GPU texture handle, and computes its own
-/// aspect-correct subpixel TileDraw inside any CellRect provided by ViewLayout.
+/// aspect-correct subpixel render::tile_draw inside any CellRect provided by ViewLayout.
 struct PhotoItem
 {
 	QString filePath;
 	int maxDimBucket = 0; ///< 0 = full resolution, >0 = preview resolution bucket.
-	core::ColorInfo color;
+	core::color_info color;
 	uint64_t iccSignature = 0;
-	core::ColorPrimaries gainMapPrimaries = core::ColorPrimaries::Bt709;
+	core::color_primaries gainMapPrimaries = core::color_primaries::bt709;
 	int imgWidth = 0;  ///< Width as displayed (after crop and orientation).
 	int imgHeight = 0; ///< Height as displayed (after crop and orientation).
 	int storedWidth = 0;
 	int storedHeight = 0;
-	core::ImageGeometry geometry;
-	core::ImageBuffer pendingImage;   ///< Cleared immediately once uploaded to Vulkan VRAM.
-	core::ImageBuffer pendingGainMap; ///< Optional tiny 8-bit Gain Map uploaded to VRAM.
-	std::optional<core::GainMapParams> gainMapParams;
+	core::image_geometry geometry;
+	core::image_buffer pendingImage;   ///< Cleared immediately once uploaded to Vulkan VRAM.
+	core::image_buffer pendingGainMap; ///< Optional tiny 8-bit Gain Map uploaded to VRAM.
+	std::optional<core::gain_map_params> gainMapParams;
 	QString sourceCS;
 	ExifSummary summary;
-	render::GpuTexture gpuTex;
-	render::GpuTexture gainMapTex;
+	render::gpu_texture gpuTex;
+	render::gpu_texture gainMapTex;
 	bool loading = false;
 	bool texDirty = false;
 	bool gainMapTexDirty = false;
@@ -51,10 +51,10 @@ struct PhotoItem
 		storedWidth = decoded.image.width();
 		storedHeight = decoded.image.height();
 		geometry = decoded.geometry;
-		imgWidth = geometry.displayWidth(storedWidth, storedHeight);
-		imgHeight = geometry.displayHeight(storedWidth, storedHeight);
+		imgWidth = geometry.display_width(storedWidth, storedHeight);
+		imgHeight = geometry.display_height(storedWidth, storedHeight);
 		pendingImage = decoded.image;
-		if (decoded.gainMap && !decoded.gainMap->image.isEmpty())
+		if (decoded.gainMap && !decoded.gainMap->image.is_empty())
 		{
 			pendingGainMap = decoded.gainMap->image;
 			gainMapParams = decoded.gainMap->params;
@@ -89,12 +89,12 @@ struct PhotoItem
 		return (oneToOne ? 1.0f : fit) * zoom;
 	}
 
-	/// Produces a clipped, subpixel-accurate TileDraw for VulkanRenderer inside @p rect,
+	/// Produces a clipped, subpixel-accurate render::tile_draw for render::vulkan_renderer inside @p rect,
 	/// clamped to the physical framebuffer bounds [0, fbWidth] x [0, fbHeight].
-	[[nodiscard]] std::optional<render::TileDraw> buildTileDraw(const CellRect & rect, int fbWidth, int fbHeight,
-	                                                            bool oneToOne, float zoom, QVector2D pan,
-	                                                            bool nearestUpscale, float paddingPx = 0.0f,
-	                                                            bool applyGainMap = false) const noexcept
+	[[nodiscard]] std::optional<render::tile_draw> buildTileDraw(const CellRect & rect, int fbWidth, int fbHeight,
+	                                                             bool oneToOne, float zoom, QVector2D pan,
+	                                                             bool nearestUpscale, float paddingPx = 0.0f,
+	                                                             bool applyGainMap = false) const noexcept
 	{
 		if (!gpuTex || imgWidth <= 0 || imgHeight <= 0)
 			return std::nullopt;
@@ -132,26 +132,27 @@ struct PhotoItem
 			return std::nullopt;
 
 		const bool useGm = applyGainMap && gainMapParams.has_value() && static_cast<bool>(gainMapTex);
-		const core::RectF visible{((clipX0 - dx0) / drawW) * w, ((clipY0 - dy0) / drawH) * h,
-		                          ((clipX1 - dx0) / drawW) * w, ((clipY1 - dy0) / drawH) * h};
-		const core::StoredSampling stored = core::mapDisplayRectToStored(geometry, storedWidth, storedHeight, visible);
-		return render::TileDraw{
+		const core::rect_f visible{((clipX0 - dx0) / drawW) * w, ((clipY0 - dy0) / drawH) * h,
+		                           ((clipX1 - dx0) / drawW) * w, ((clipY1 - dy0) / drawH) * h};
+		const core::stored_sampling stored =
+		    core::map_display_rect_to_stored(geometry, storedWidth, storedHeight, visible);
+		return render::tile_draw{
 		    .texture = &gpuTex,
-		    .gainMapTex = useGm ? &gainMapTex : nullptr,
-		    .gainMapParams = useGm ? &*gainMapParams : nullptr,
+		    .gain_map_tex = useGm ? &gainMapTex : nullptr,
+		    .gain_map_params = useGm ? &*gainMapParams : nullptr,
 		    .color = &color,
-		    .iccSignature = iccSignature,
-		    .gainMapPrimaries = gainMapPrimaries,
-		    .srcX0 = stored.crop.x0,
-		    .srcY0 = stored.crop.y0,
-		    .srcX1 = stored.crop.x1,
-		    .srcY1 = stored.crop.y1,
-		    .clockwiseTurns = stored.clockwiseTurns,
-		    .dstX0 = clipX0,
-		    .dstY0 = clipY0,
-		    .dstX1 = clipX1,
-		    .dstY1 = clipY1,
-		    .nearestUpscale = nearestUpscale,
+		    .icc_signature = iccSignature,
+		    .gain_map_primaries = gainMapPrimaries,
+		    .src_x0 = stored.crop.x0,
+		    .src_y0 = stored.crop.y0,
+		    .src_x1 = stored.crop.x1,
+		    .src_y1 = stored.crop.y1,
+		    .clockwise_turns = stored.clockwise_turns,
+		    .dst_x0 = clipX0,
+		    .dst_y0 = clipY0,
+		    .dst_x1 = clipX1,
+		    .dst_y1 = clipY1,
+		    .nearest_upscale = nearestUpscale,
 		};
 	}
 };

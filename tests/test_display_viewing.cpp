@@ -38,15 +38,15 @@ using namespace clona::test_helpers;
 
 /// Inverse of EXIF orientation: transforms canonical (displayed) pixels into raw stored pixels
 /// so that applying EXIF orientation @p orient recovers the canonical image.
-ImageBuffer inverseExifOrientation(const ImageBuffer & canonical, int orient)
+image_buffer inverse_exif_orientation(const image_buffer & canonical, int orient)
 {
 	// In the dihedral group D4, orientation 6 (90 CW) and 8 (270 CW) are inverses of each other;
 	// all other 6 orientations (1, 2, 3, 4, 5, 7) are self-inverse (involutions).
 	const int inv = (orient == 6) ? 8 : (orient == 8) ? 6 : orient;
-	return orientOnCpu(canonical, *orientationFromExif(inv));
+	return orient_on_cpu(canonical, *orientation_from_exif(inv));
 }
 
-bool writeJpegWithExifOrient(const QString & path, const ImageBuffer & rgba, uint16_t orient)
+bool write_jpeg_with_exif_orient(const QString & path, const image_buffer & rgba, uint16_t orient)
 {
 	FILE * fp = std::fopen(path.toStdString().c_str(), "wb");
 	if (!fp)
@@ -72,12 +72,12 @@ bool writeJpegWithExifOrient(const QString & path, const ImageBuffer & rgba, uin
 	cinfo.comp_info[2].v_samp_factor = 1;
 
 	jpeg_start_compress(&cinfo, TRUE);
-	const std::vector<uint8_t> exifApp1 = buildExifOrientationApp1(orient);
-	jpeg_write_marker(&cinfo, JPEG_APP0 + 1, exifApp1.data(), static_cast<unsigned int>(exifApp1.size()));
+	const std::vector<uint8_t> exif_app1 = build_exif_orientation_app1(orient);
+	jpeg_write_marker(&cinfo, JPEG_APP0 + 1, exif_app1.data(), static_cast<unsigned int>(exif_app1.size()));
 
 	for (int y = 0; y < rgba.height(); ++y)
 	{
-		JSAMPROW row = const_cast<JSAMPROW>(rgba.constScanLine(y));
+		JSAMPROW row = const_cast<JSAMPROW>(rgba.const_scan_line(y));
 		jpeg_write_scanlines(&cinfo, &row, 1);
 	}
 	jpeg_finish_compress(&cinfo);
@@ -87,41 +87,41 @@ bool writeJpegWithExifOrient(const QString & path, const ImageBuffer & rgba, uin
 }
 
 /// The class of the decoder error @p call throws, "none" if it throws nothing.
-template <typename F> QString thrownDecoderError(F && call)
+template <typename F> QString thrown_decoder_error(F && call)
 {
 	try
 	{
 		call();
 	}
-	catch (const JpegError &)
+	catch (const jpeg_decode_error &)
 	{
 		return QStringLiteral("JpegError");
 	}
-	catch (const JxlError &)
+	catch (const jxl_decode_error &)
 	{
 		return QStringLiteral("JxlError");
 	}
-	catch (const AvifError &)
+	catch (const avif_decode_error &)
 	{
 		return QStringLiteral("AvifError");
 	}
-	catch (const HeifError &)
+	catch (const heif_decode_error &)
 	{
 		return QStringLiteral("HeifError");
 	}
-	catch (const PngError &)
+	catch (const png_decode_error &)
 	{
 		return QStringLiteral("PngError");
 	}
-	catch (const WebpError &)
+	catch (const webp_decode_error &)
 	{
 		return QStringLiteral("WebpError");
 	}
-	catch (const SvgError &)
+	catch (const svg_decode_error &)
 	{
 		return QStringLiteral("SvgError");
 	}
-	catch (const DecoderError &)
+	catch (const decode_error &)
 	{
 		return QStringLiteral("DecoderError");
 	}
@@ -130,55 +130,55 @@ template <typename F> QString thrownDecoderError(F && call)
 
 } // namespace
 
-class TestDisplayViewing : public QObject
+class test_display_viewing : public QObject
 {
 	Q_OBJECT
 
 private:
-	VulkanRenderer m_renderer;
-	QTemporaryDir m_tmpDir;
+	vulkan_renderer renderer_;
+	QTemporaryDir tmp_dir_;
 
 	/// Renders stored pixels (and an optional gain map in the same stored coordinates) presented with
 	/// @p geometry, 1:1 with nearest upscaling, into a linear scRGB buffer.
-	bool renderStored(const ImageBuffer & base, const ImageBuffer * gain, const GainMapParams * gainParams,
-	                  const ImageGeometry & geometry, ImageBuffer & out)
+	bool render_stored(const image_buffer & base, const image_buffer * gain, const gain_map_params * gain_params,
+	                   const image_geometry & geometry, image_buffer & out)
 	{
-		ScopedGpuTex baseTex{m_renderer, {}};
-		ScopedGpuTex gainTex{m_renderer, {}};
-		if (!m_renderer.uploadTexture(base, baseTex.tex))
+		scoped_gpu_tex base_tex{renderer_, {}};
+		scoped_gpu_tex gain_tex{renderer_, {}};
+		if (!renderer_.upload_texture(base, base_tex.tex))
 			return false;
-		if (gain && !m_renderer.uploadTexture(*gain, gainTex.tex))
+		if (gain && !renderer_.upload_texture(*gain, gain_tex.tex))
 			return false;
 
-		const RectF whole{0.0f, 0.0f, static_cast<float>(geometry.displayWidth(base.width(), base.height())),
-		                  static_cast<float>(geometry.displayHeight(base.width(), base.height()))};
-		const StoredSampling stored = mapDisplayRectToStored(geometry, base.width(), base.height(), whole);
-		TileDraw tile{};
-		tile.texture = &baseTex.tex;
+		const rect_f whole{0.0f, 0.0f, static_cast<float>(geometry.display_width(base.width(), base.height())),
+		                   static_cast<float>(geometry.display_height(base.width(), base.height()))};
+		const stored_sampling stored = map_display_rect_to_stored(geometry, base.width(), base.height(), whole);
+		tile_draw tile{};
+		tile.texture = &base_tex.tex;
 		if (gain)
 		{
-			tile.gainMapTex = &gainTex.tex;
-			tile.gainMapParams = gainParams;
+			tile.gain_map_tex = &gain_tex.tex;
+			tile.gain_map_params = gain_params;
 		}
-		tile.srcX0 = stored.crop.x0;
-		tile.srcY0 = stored.crop.y0;
-		tile.srcX1 = stored.crop.x1;
-		tile.srcY1 = stored.crop.y1;
-		tile.clockwiseTurns = stored.clockwiseTurns;
-		tile.nearestUpscale = true;
-		return renderTile(m_renderer, tile, out, displayWithHeadroom(4.0f));
+		tile.src_x0 = stored.crop.x0;
+		tile.src_y0 = stored.crop.y0;
+		tile.src_x1 = stored.crop.x1;
+		tile.src_y1 = stored.crop.y1;
+		tile.clockwise_turns = stored.clockwise_turns;
+		tile.nearest_upscale = true;
+		return render_tile(renderer_, tile, out, display_with_headroom(4.0f));
 	}
 
 private slots:
 	void initTestCase()
 	{
-		QVERIFY2(m_tmpDir.isValid(), "Failed to create temporary directory");
-		QVERIFY2(m_renderer.initHeadless(), "No Vulkan device available (a software one such as lavapipe suffices)");
+		QVERIFY2(tmp_dir_.isValid(), "Failed to create temporary directory");
+		QVERIFY2(renderer_.init_headless(), "No Vulkan device available (a software one such as lavapipe suffices)");
 	}
 
-	void cleanupTestCase() { m_renderer.shutdown(); }
+	void cleanupTestCase() { renderer_.shutdown(); }
 
-	void testExifOrientations_data()
+	void test_exif_orientations_data()
 	{
 		QTest::addColumn<int>("orientation");
 		for (int o = 1; o <= 8; ++o)
@@ -188,36 +188,36 @@ private slots:
 		}
 	}
 
-	void testExifOrientations()
+	void test_exif_orientations()
 	{
 		QFETCH(int, orientation);
 
 		// Canonical asymmetric 32x16 image with 4 distinct quadrant colors.
-		constexpr int kW = 32;
-		constexpr int kH = 16;
-		const ImageBuffer canonical = makeQuadrantRgba8(kW, kH);
+		constexpr int test_width = 32;
+		constexpr int test_height = 16;
+		const image_buffer canonical = make_quadrant_rgba8(test_width, test_height);
 
-		const ImageBuffer stored = inverseExifOrientation(canonical, orientation);
-		const QString path = m_tmpDir.filePath(QStringLiteral("orient_%1.jpg").arg(orientation));
-		QVERIFY(writeJpegWithExifOrient(path, stored, static_cast<uint16_t>(orientation)));
+		const image_buffer stored = inverse_exif_orientation(canonical, orientation);
+		const QString path = tmp_dir_.filePath(QStringLiteral("orient_%1.jpg").arg(orientation));
+		QVERIFY(write_jpeg_with_exif_orient(path, stored, static_cast<uint16_t>(orientation)));
 
 		// 1. Decode returns the stored pixels untouched and the orientation as geometry.
-		const auto docRes = decodeFile(fsPath(path));
-		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
-		QCOMPARE(docRes->primary.width(), stored.width());
-		QCOMPARE(docRes->primary.height(), stored.height());
-		QCOMPARE(static_cast<int>(docRes->geometry.orientation), orientation);
-		QCOMPARE(docRes->geometry.displayWidth(stored.width(), stored.height()), kW);
-		QCOMPARE(docRes->geometry.displayHeight(stored.width(), stored.height()), kH);
+		const auto doc_res = decode_file(fs_path(path));
+		QVERIFY2(doc_res.has_value(), doc_res.has_value() ? "" : doc_res.error().c_str());
+		QCOMPARE(doc_res->primary.width(), stored.width());
+		QCOMPARE(doc_res->primary.height(), stored.height());
+		QCOMPARE(static_cast<int>(doc_res->geometry.orientation), orientation);
+		QCOMPARE(doc_res->geometry.display_width(stored.width(), stored.height()), test_width);
+		QCOMPARE(doc_res->geometry.display_height(stored.width(), stored.height()), test_height);
 
 		// 2. Presented on the GPU, the image shows the canonical 4-quadrant layout.
-		ImageBuffer shown;
-		QVERIFY(renderStored(docRes->primary, nullptr, nullptr, docRes->geometry, shown));
-		QCOMPARE(shown.width(), kW);
-		QCOMPARE(shown.height(), kH);
-		auto checkQuadrant = [&](int x, int y, float er, float eg, float eb, const char * label)
+		image_buffer shown;
+		QVERIFY(render_stored(doc_res->primary, nullptr, nullptr, doc_res->geometry, shown));
+		QCOMPARE(shown.width(), test_width);
+		QCOMPARE(shown.height(), test_height);
+		auto check_quadrant = [&](int x, int y, float er, float eg, float eb, const char * label)
 		{
-			const auto px = readFp16Pixel(shown, x, y);
+			const auto px = read_fp16_pixel(shown, x, y);
 			if (std::abs(px[0] - er) > 0.1f || std::abs(px[1] - eg) > 0.1f || std::abs(px[2] - eb) > 0.1f)
 			{
 				QFAIL(qPrintable(QStringLiteral("Orient %1 %2 mismatch: got (%3,%4,%5) expected (%6,%7,%8)")
@@ -231,16 +231,16 @@ private slots:
 				                     .arg(eb)));
 			}
 		};
-		checkQuadrant(kW / 4, kH / 4, 1.0f, 0.0f, 0.0f, "TopLeft");
-		checkQuadrant(3 * kW / 4, kH / 4, 0.0f, 1.0f, 0.0f, "TopRight");
-		checkQuadrant(kW / 4, 3 * kH / 4, 0.0f, 0.0f, 1.0f, "BottomLeft");
-		checkQuadrant(3 * kW / 4, 3 * kH / 4, 1.0f, 1.0f, 1.0f, "BottomRight");
+		check_quadrant(test_width / 4, test_height / 4, 1.0f, 0.0f, 0.0f, "TopLeft");
+		check_quadrant(3 * test_width / 4, test_height / 4, 0.0f, 1.0f, 0.0f, "TopRight");
+		check_quadrant(test_width / 4, 3 * test_height / 4, 0.0f, 0.0f, 1.0f, "BottomLeft");
+		check_quadrant(3 * test_width / 4, 3 * test_height / 4, 1.0f, 1.0f, 1.0f, "BottomRight");
 	}
 
-	void testGeometryOnGpu_data()
+	void test_geometry_on_gpu_data()
 	{
 		QTest::addColumn<int>("orientation");
-		QTest::addColumn<bool>("withGainMap");
+		QTest::addColumn<bool>("with_gain_map");
 		for (int o = 1; o <= 8; ++o)
 		{
 			QTest::newRow(qPrintable(QStringLiteral("orient_%1").arg(o))) << o << false;
@@ -250,26 +250,26 @@ private slots:
 
 	/// Stored pixels with a geometry must render exactly like the same pixels oriented on the CPU and
 	/// rendered without one, including a half-resolution gain map sampled by the reconstruction shader.
-	void testGeometryOnGpu()
+	void test_geometry_on_gpu()
 	{
 		QFETCH(int, orientation);
-		QFETCH(bool, withGainMap);
+		QFETCH(bool, with_gain_map);
 
-		const ImageBuffer canonical = makeQuadrantRgba8(32, 16);
-		const ImageBuffer canonicalGain = makeQuadrantGray8(16, 8);
-		GainMapParams gp;
-		gp.gainMapMax = {2.0f, 2.0f, 2.0f};
-		gp.hdrCapacityMax = 2.0f;
+		const image_buffer canonical = make_quadrant_rgba8(32, 16);
+		const image_buffer canonical_gain = make_quadrant_gray8(16, 8);
+		gain_map_params gp;
+		gp.gain_map_max = {2.0f, 2.0f, 2.0f};
+		gp.hdr_capacity_max = 2.0f;
 
-		const ImageBuffer storedGain = inverseExifOrientation(canonicalGain, orientation);
-		const ImageBuffer * expectedGain = withGainMap ? &canonicalGain : nullptr;
-		const ImageBuffer * actualGain = withGainMap ? &storedGain : nullptr;
+		const image_buffer stored_gain = inverse_exif_orientation(canonical_gain, orientation);
+		const image_buffer * expected_gain = with_gain_map ? &canonical_gain : nullptr;
+		const image_buffer * actual_gain = with_gain_map ? &stored_gain : nullptr;
 
-		ImageBuffer expected;
-		QVERIFY(renderStored(canonical, expectedGain, &gp, ImageGeometry{}, expected));
-		ImageBuffer actual;
-		const ImageGeometry geometry{*orientationFromExif(orientation), std::nullopt};
-		QVERIFY(renderStored(inverseExifOrientation(canonical, orientation), actualGain, &gp, geometry, actual));
+		image_buffer expected;
+		QVERIFY(render_stored(canonical, expected_gain, &gp, image_geometry{}, expected));
+		image_buffer actual;
+		const image_geometry geometry{*orientation_from_exif(orientation), std::nullopt};
+		QVERIFY(render_stored(inverse_exif_orientation(canonical, orientation), actual_gain, &gp, geometry, actual));
 
 		QCOMPARE(actual.width(), expected.width());
 		QCOMPARE(actual.height(), expected.height());
@@ -277,8 +277,8 @@ private slots:
 		{
 			for (int x = 0; x < expected.width(); ++x)
 			{
-				const auto e = readFp16Pixel(expected, x, y);
-				const auto a = readFp16Pixel(actual, x, y);
+				const auto e = read_fp16_pixel(expected, x, y);
+				const auto a = read_fp16_pixel(actual, x, y);
 				for (int c = 0; c < 3; ++c)
 				{
 					if (std::abs(a[c] - e[c]) > 0.01f)
@@ -295,7 +295,7 @@ private slots:
 		}
 	}
 
-	void testGamutAndHdrOverlay()
+	void test_gamut_and_hdr_overlay()
 	{
 		// 4 linear FP16 scRGB patches (64x16):
 		// 0: In-gamut sRGB mid-green (0.1, 0.6, 0.1)     -> dimmed neutral gray
@@ -303,69 +303,69 @@ private slots:
 		// 2: Out-of-sRGB Display P3 red (1.22, -0.04, -0.02) -> Wait: >1.003 triggers amber;
 		//    use out-of-sRGB P3 green (-0.15, 0.70, -0.05)   -> magenta!
 		// 3: HDR peak (2.5, 2.5, 2.5)                    -> amber (1.0, 0.65, 0.0)
-		constexpr int kPS = 16;
-		constexpr int kW = kPS * 4;
-		constexpr int kH = kPS;
-		constexpr std::array<std::array<float, 4>, 4> kLinPatches = {{
+		constexpr int patch_px = 16;
+		constexpr int test_width = patch_px * 4;
+		constexpr int test_height = patch_px;
+		constexpr std::array<std::array<float, 4>, 4> lin_patches = {{
 		    {0.10f, 0.60f, 0.10f, 1.0f},
 		    {1.00f, 1.00f, 1.00f, 1.0f},
 		    {-0.15f, 0.70f, -0.05f, 1.0f},
 		    {2.50f, 2.50f, 2.50f, 1.0f},
 		}};
 
-		ImageBuffer src;
-		src.allocate(kW, kH, PixelFormat::Rgba16F, false);
-		std::vector<float> rowFlt(static_cast<size_t>(kW) * 4);
+		image_buffer src;
+		src.allocate(test_width, test_height, pixel_format::rgba16f, false);
+		std::vector<float> row_flt(static_cast<size_t>(test_width) * 4);
 		for (int p = 0; p < 4; ++p)
 		{
-			for (int x = 0; x < kPS; ++x)
+			for (int x = 0; x < patch_px; ++x)
 			{
-				std::memcpy(rowFlt.data() + (p * kPS + x) * 4, kLinPatches[p].data(), sizeof(float) * 4);
+				std::memcpy(row_flt.data() + (p * patch_px + x) * 4, lin_patches[p].data(), sizeof(float) * 4);
 			}
 		}
-		for (int y = 0; y < kH; ++y)
+		for (int y = 0; y < test_height; ++y)
 		{
-			qFloatToFloat16(reinterpret_cast<qfloat16 *>(src.scanLine(y)), rowFlt.data(),
-			                static_cast<qsizetype>(rowFlt.size()));
+			qFloatToFloat16(reinterpret_cast<qfloat16 *>(src.scan_line(y)), row_flt.data(),
+			                static_cast<qsizetype>(row_flt.size()));
 		}
 
-		GpuTexture tex;
-		QVERIFY(m_renderer.uploadTexture(src, tex));
-		const ColorInfo linearSrgb = ParametricColor{
-		    ColorPrimaries::Bt709, TransferFunction::Linear, {.masteringMaxNits = 3.0f * kSdrWhiteNits}};
-		const TileDraw tile = tileWithColor(tex, linearSrgb);
+		gpu_texture tex;
+		QVERIFY(renderer_.upload_texture(src, tex));
+		const color_info linear_srgb = parametric_color{
+		    color_primaries::bt709, transfer_function::linear, {.mastering_max_nits = 3.0f * sdr_white_nits}};
+		const tile_draw tile = tile_with_color(tex, linear_srgb);
 
-		ImageBuffer out;
-		QVERIFY(renderTile(m_renderer, tile, out, displayWithHeadroom(4.0f), false, true));
-		m_renderer.destroyTexture(tex);
+		image_buffer out;
+		QVERIFY(render_tile(renderer_, tile, out, display_with_headroom(4.0f), false, true));
+		renderer_.destroy_texture(tex);
 
 		// Patch 0 (in-gamut sRGB): neutral dimmed gray (R == G == B < 0.3)
-		const auto p0 = readFp16Pixel(out, 0 * kPS + kPS / 2, kPS / 2);
+		const auto p0 = read_fp16_pixel(out, 0 * patch_px + patch_px / 2, patch_px / 2);
 		QVERIFY2(std::abs(p0[0] - p0[1]) < 0.005f && std::abs(p0[1] - p0[2]) < 0.005f,
 		         "In-gamut sRGB pixel was not dimmed to neutral gray");
 		QVERIFY2(p0[0] > 0.05f && p0[0] < 0.25f, "In-gamut sRGB dimmed luma out of expected range");
 
 		// Patch 1 (pure sRGB white 1.0): must stay dimmed neutral gray (0.25), NOT false HDR amber!
-		const auto p1 = readFp16Pixel(out, 1 * kPS + kPS / 2, kPS / 2);
+		const auto p1 = read_fp16_pixel(out, 1 * patch_px + patch_px / 2, patch_px / 2);
 		QVERIFY2(std::abs(p1[0] - 0.25f) < 0.01f && std::abs(p1[1] - 0.25f) < 0.01f && std::abs(p1[2] - 0.25f) < 0.01f,
 		         "Pure sRGB white triggered false HDR/gamut highlight in Gamut Overlay");
 
 		// Patch 2 (out-of-sRGB wide gamut): magenta highlight (high R & B, low G)
-		const auto p2 = readFp16Pixel(out, 2 * kPS + kPS / 2, kPS / 2);
+		const auto p2 = read_fp16_pixel(out, 2 * patch_px + patch_px / 2, patch_px / 2);
 		QVERIFY2(p2[0] > 0.80f && p2[2] > 0.55f && p2[1] < 0.20f,
 		         "Out-of-sRGB wide-gamut pixel was not highlighted magenta");
 
 		// Patch 3 (HDR > 1.0): amber highlight (1.0, 0.65, 0.0)
-		const auto p3 = readFp16Pixel(out, 3 * kPS + kPS / 2, kPS / 2);
+		const auto p3 = read_fp16_pixel(out, 3 * patch_px + patch_px / 2, patch_px / 2);
 		QVERIFY2(std::abs(p3[0] - 1.0f) < 0.02f && std::abs(p3[1] - 0.65f) < 0.02f && p3[2] < 0.02f,
 		         "HDR peak > 1.0 was not highlighted amber");
 	}
 
-	void testWebpAndAvifDisplayToScRgb_data()
+	void test_webp_and_avif_display_to_scrgb_data()
 	{
 		QTest::addColumn<QString>("format");
-		QTest::addColumn<int>("bitDepth");
-		QTest::addColumn<bool>("displayP3");
+		QTest::addColumn<int>("bit_depth");
+		QTest::addColumn<bool>("display_p3");
 
 		QTest::newRow("WebP_8b_sRGB") << QStringLiteral("webp") << 8 << false;
 		QTest::newRow("WebP_8b_DisplayP3") << QStringLiteral("webp") << 8 << true;
@@ -373,77 +373,79 @@ private slots:
 		QTest::newRow("AVIF_10b_DisplayP3") << QStringLiteral("avif") << 10 << true;
 	}
 
-	void testWebpAndAvifDisplayToScRgb()
+	void test_webp_and_avif_display_to_scrgb()
 	{
 		QSKIP("Disabled");
 		QFETCH(QString, format);
-		QFETCH(int, bitDepth);
-		QFETCH(bool, displayP3);
+		QFETCH(int, bit_depth);
+		QFETCH(bool, display_p3);
 
 		// Solid pure red (1, 0, 0) with semi-transparent alpha (0.5) on WebP, opaque on AVIF.
-		constexpr int kW = 16;
-		constexpr int kH = 16;
-		const std::vector<uint8_t> p3Icc = displayP3 ? createDisplayP3Icc() : std::vector<uint8_t>{};
-		const QString path = m_tmpDir.filePath(QStringLiteral("%1.%2").arg(QTest::currentDataTag(), format));
+		constexpr int test_width = 16;
+		constexpr int test_height = 16;
+		const std::vector<uint8_t> p3_icc = display_p3 ? create_display_p3_icc() : std::vector<uint8_t>{};
+		const QString path = tmp_dir_.filePath(QStringLiteral("%1.%2").arg(QTest::currentDataTag(), format));
 
 		if (format == QStringLiteral("webp"))
 		{
-			std::vector<uint8_t> rgba(static_cast<size_t>(kW) * kH * 4);
-			for (int y = 0; y < kH; ++y)
+			std::vector<uint8_t> rgba(static_cast<size_t>(test_width) * test_height * 4);
+			for (int y = 0; y < test_height; ++y)
 			{
-				for (int x = 0; x < kW; ++x)
+				for (int x = 0; x < test_width; ++x)
 				{
-					const size_t idx = (static_cast<size_t>(y) * kW + x) * 4;
+					const size_t idx = (static_cast<size_t>(y) * test_width + x) * 4;
 					rgba[idx + 0] = 255;
 					rgba[idx + 1] = 0;
 					rgba[idx + 2] = 0;
 					// Left half opaque (255) for exact colorimetry check; right half semi-transparent (128).
-					rgba[idx + 3] = (x < kW / 2) ? 255 : 128;
+					rgba[idx + 3] = (x < test_width / 2) ? 255 : 128;
 				}
 			}
-			uint8_t * webpOut = nullptr;
-			const size_t webpSz = WebPEncodeLosslessRGBA(rgba.data(), kW, kH, kW * 4, &webpOut);
-			QVERIFY(webpOut != nullptr && webpSz > 0);
-			std::vector<uint8_t> finalBytes(webpOut, webpOut + webpSz);
-			WebPFree(webpOut);
+			uint8_t * webp_out = nullptr;
+			const size_t webp_sz =
+			    WebPEncodeLosslessRGBA(rgba.data(), test_width, test_height, test_width * 4, &webp_out);
+			QVERIFY(webp_out != nullptr && webp_sz > 0);
+			std::vector<uint8_t> final_bytes(webp_out, webp_out + webp_sz);
+			WebPFree(webp_out);
 
-			if (!p3Icc.empty())
+			if (!p3_icc.empty())
 			{
-				WebPData imgData{finalBytes.data(), finalBytes.size()};
-				std::unique_ptr<WebPMux, decltype(&WebPMuxDelete)> mux(WebPMuxCreate(&imgData, 1), WebPMuxDelete);
+				WebPData img_data{final_bytes.data(), final_bytes.size()};
+				std::unique_ptr<WebPMux, decltype(&WebPMuxDelete)> mux(WebPMuxCreate(&img_data, 1), WebPMuxDelete);
 				QVERIFY(mux != nullptr);
-				WebPData iccData{p3Icc.data(), p3Icc.size()};
-				QCOMPARE(WebPMuxSetChunk(mux.get(), "ICCP", &iccData, 1), WEBP_MUX_OK);
+				WebPData icc_data{p3_icc.data(), p3_icc.size()};
+				QCOMPARE(WebPMuxSetChunk(mux.get(), "ICCP", &icc_data, 1), WEBP_MUX_OK);
 				WebPData assembled{};
 				QCOMPARE(WebPMuxAssemble(mux.get(), &assembled), WEBP_MUX_OK);
-				finalBytes.assign(assembled.bytes, assembled.bytes + assembled.size);
+				final_bytes.assign(assembled.bytes, assembled.bytes + assembled.size);
 				WebPDataClear(&assembled);
 			}
-			QVERIFY(writeBytesFile(path, finalBytes));
+			QVERIFY(write_bytes_file(path, final_bytes));
 		}
 		else
 		{
 			std::unique_ptr<avifImage, decltype(&avifImageDestroy)> img(
-			    avifImageCreate(kW, kH, static_cast<uint32_t>(bitDepth), AVIF_PIXEL_FORMAT_YUV444), avifImageDestroy);
+			    avifImageCreate(test_width, test_height, static_cast<uint32_t>(bit_depth), AVIF_PIXEL_FORMAT_YUV444),
+			    avifImageDestroy);
 			QVERIFY(img != nullptr);
-			img->colorPrimaries = displayP3 ? AVIF_COLOR_PRIMARIES_SMPTE432 : AVIF_COLOR_PRIMARIES_BT709;
+			img->colorPrimaries = display_p3 ? AVIF_COLOR_PRIMARIES_SMPTE432 : AVIF_COLOR_PRIMARIES_BT709;
 			img->transferCharacteristics = AVIF_TRANSFER_CHARACTERISTICS_SRGB;
 			img->matrixCoefficients = AVIF_MATRIX_COEFFICIENTS_IDENTITY;
 			img->yuvRange = AVIF_RANGE_FULL;
-			if (!p3Icc.empty())
-				QCOMPARE(avifImageSetProfileICC(img.get(), p3Icc.data(), p3Icc.size()), AVIF_RESULT_OK);
+			if (!p3_icc.empty())
+				QCOMPARE(avifImageSetProfileICC(img.get(), p3_icc.data(), p3_icc.size()), AVIF_RESULT_OK);
 
 			avifRGBImage rgb{};
 			avifRGBImageSetDefaults(&rgb, img.get());
 			rgb.format = AVIF_RGB_FORMAT_RGB;
-			rgb.depth = (bitDepth > 8) ? 16 : 8;
-			std::vector<uint8_t> pix(static_cast<size_t>(kW) * kH * 3 * (bitDepth > 8 ? 2 : 1), 0);
-			for (int i = 0; i < kW * kH; ++i)
+			rgb.depth = (bit_depth > 8) ? 16 : 8;
+			std::vector<uint8_t> pix(static_cast<size_t>(test_width) * test_height * 3 * (bit_depth > 8 ? 2 : 1), 0);
+			for (int i = 0; i < test_width * test_height; ++i)
 			{
-				if (bitDepth > 8)
+				if (bit_depth > 8)
 				{
-					uint16_t maxV = 65535;
-					std::memcpy(pix.data() + i * 6, &maxV, 2);
+					uint16_t max_v = 65535;
+					std::memcpy(pix.data() + i * 6, &max_v, 2);
 				}
 				else
 				{
@@ -451,36 +453,36 @@ private slots:
 				}
 			}
 			rgb.pixels = pix.data();
-			rgb.rowBytes = static_cast<uint32_t>(kW * 3 * (bitDepth > 8 ? 2 : 1));
+			rgb.rowBytes = static_cast<uint32_t>(test_width * 3 * (bit_depth > 8 ? 2 : 1));
 			QCOMPARE(avifImageRGBToYUV(img.get(), &rgb), AVIF_RESULT_OK);
 
 			std::unique_ptr<avifEncoder, decltype(&avifEncoderDestroy)> enc(avifEncoderCreate(), avifEncoderDestroy);
 			QVERIFY(enc != nullptr);
 			enc->quality = AVIF_QUALITY_LOSSLESS;
 			enc->speed = 10;
-			avifRWData outData = AVIF_DATA_EMPTY;
-			QCOMPARE(avifEncoderWrite(enc.get(), img.get(), &outData), AVIF_RESULT_OK);
-			QVERIFY(writeBytesFile(path, {outData.data, outData.size}));
-			avifRWDataFree(&outData);
+			avifRWData out_data = AVIF_DATA_EMPTY;
+			QCOMPARE(avifEncoderWrite(enc.get(), img.get(), &out_data), AVIF_RESULT_OK);
+			QVERIFY(write_bytes_file(path, {out_data.data, out_data.size}));
+			avifRWDataFree(&out_data);
 		}
 
-		const auto docRes = decodeFile(fsPath(path));
-		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
-		QCOMPARE(docRes->primary.width(), kW);
-		QCOMPARE(docRes->primary.height(), kH);
-		if (bitDepth > 8)
-			QCOMPARE(docRes->primary.format(), PixelFormat::Rgba16);
+		const auto doc_res = decode_file(fs_path(path));
+		QVERIFY2(doc_res.has_value(), doc_res.has_value() ? "" : doc_res.error().c_str());
+		QCOMPARE(doc_res->primary.width(), test_width);
+		QCOMPARE(doc_res->primary.height(), test_height);
+		if (bit_depth > 8)
+			QCOMPARE(doc_res->primary.format(), pixel_format::rgba16);
 
-		GpuTexture tex;
-		QVERIFY(m_renderer.uploadTexture(docRes->primary, tex));
-		const TileDraw tile = tileWithColor(tex, docRes->color);
+		gpu_texture tex;
+		QVERIFY(renderer_.upload_texture(doc_res->primary, tex));
+		const tile_draw tile = tile_with_color(tex, doc_res->color);
 
-		ImageBuffer scRgb;
-		QVERIFY(renderTile(m_renderer, tile, scRgb));
-		m_renderer.destroyTexture(tex);
+		image_buffer scrgb;
+		QVERIFY(render_tile(renderer_, tile, scrgb));
+		renderer_.destroy_texture(tex);
 
-		const auto px = readFp16Pixel(scRgb, kW / 4, kH / 2);
-		if (displayP3)
+		const auto px = read_fp16_pixel(scrgb, test_width / 4, test_height / 2);
+		if (display_p3)
 		{
 			QVERIFY2(std::abs(px[0] - 1.2249f) < 0.015f && px[1] < -0.02f,
 			         "Display P3 red did not map to unbounded linear scRGB (~1.225, -0.042)");
@@ -492,12 +494,13 @@ private slots:
 		}
 		if (format == QStringLiteral("webp"))
 		{
-			QVERIFY(docRes->primary.hasAlpha());
-			const uint8_t decodedAlpha = docRes->primary.constScanLine(kH / 2)[(3 * kW / 4) * 4 + 3];
-			QCOMPARE(decodedAlpha, static_cast<uint8_t>(128));
-			const auto alphaPx = readFp16Pixel(scRgb, 3 * kW / 4, kH / 2);
-			const float expR = px[0] * (128.0f / 255.0f);
-			if (displayP3)
+			QVERIFY(doc_res->primary.has_alpha());
+			const uint8_t decoded_alpha =
+			    doc_res->primary.const_scan_line(test_height / 2)[(3 * test_width / 4) * 4 + 3];
+			QCOMPARE(decoded_alpha, static_cast<uint8_t>(128));
+			const auto alpha_px = read_fp16_pixel(scrgb, 3 * test_width / 4, test_height / 2);
+			const float exp_r = px[0] * (128.0f / 255.0f);
+			if (display_p3)
 			{
 				// Upstream libplacebo bug: src.profile (ICC) + PL_ALPHA_INDEPENDENT unpremultiplies
 				// in gamma space between ICC decode and color_map, over-brightening semi-transparent pixels.
@@ -506,34 +509,34 @@ private slots:
 				             "Upstream libplacebo bug: ICC + PL_ALPHA_INDEPENDENT unpremultiplies in gamma space",
 				             Continue);
 			}
-			QVERIFY2(std::abs(alphaPx[0] - expR) < 0.02f,
+			QVERIFY2(std::abs(alpha_px[0] - exp_r) < 0.02f,
 			         qPrintable(QStringLiteral("WebP semi-transparent blend mismatch: actual R=%1 expected R=%2 "
 			                                   "(opaque R=%3)")
-			                        .arg(alphaPx[0], 0, 'f', 4)
-			                        .arg(expR, 0, 'f', 4)
+			                        .arg(alpha_px[0], 0, 'f', 4)
+			                        .arg(exp_r, 0, 'f', 4)
 			                        .arg(px[0], 0, 'f', 4)));
 		}
 	}
 
-	void testSvgMinimumRasterSize()
+	void test_svg_minimum_raster_size()
 	{
-		const QString path = m_tmpDir.filePath(QStringLiteral("tiny.svg"));
+		const QString path = tmp_dir_.filePath(QStringLiteral("tiny.svg"));
 		const QByteArray svg =
 		    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\">"
 		    "<rect width=\"16\" height=\"16\" fill=\"#ff0000\"/></svg>";
-		QVERIFY(writeBytesFile(path,
-		                       {reinterpret_cast<const uint8_t *>(svg.constData()), static_cast<size_t>(svg.size())}));
+		QVERIFY(write_bytes_file(
+		    path, {reinterpret_cast<const uint8_t *>(svg.constData()), static_cast<size_t>(svg.size())}));
 
-		const auto docRes = decodeFile(fsPath(path));
-		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
-		QVERIFY2(docRes->primary.width() >= 256 && docRes->primary.height() >= 256,
+		const auto doc_res = decode_file(fs_path(path));
+		QVERIFY2(doc_res.has_value(), doc_res.has_value() ? "" : doc_res.error().c_str());
+		QVERIFY2(doc_res->primary.width() >= 256 && doc_res->primary.height() >= 256,
 		         "Small SVG was not rasterized to at least 256x256");
 	}
 
-	void testPngEdgeCases()
+	void test_png_edge_cases()
 	{
 		// 1x1 grayscale 8-bit PNG -> decoded cleanly as Rgba8 with neutral gray.
-		const QString path = m_tmpDir.filePath(QStringLiteral("gray_1x1.png"));
+		const QString path = tmp_dir_.filePath(QStringLiteral("gray_1x1.png"));
 		FILE * fp = std::fopen(path.toStdString().c_str(), "wb");
 		QVERIFY(fp != nullptr);
 		png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
@@ -548,22 +551,22 @@ private slots:
 		png_destroy_write_struct(&png, &info);
 		std::fclose(fp);
 
-		const auto docRes = decodeFile(fsPath(path));
-		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
-		QCOMPARE(docRes->primary.width(), 1);
-		QCOMPARE(docRes->primary.height(), 1);
-		const uint8_t * outPx = docRes->primary.constScanLine(0);
-		QCOMPARE(outPx[0], static_cast<uint8_t>(128));
-		QCOMPARE(outPx[1], static_cast<uint8_t>(128));
-		QCOMPARE(outPx[2], static_cast<uint8_t>(128));
-		QCOMPARE(outPx[3], static_cast<uint8_t>(255));
+		const auto doc_res = decode_file(fs_path(path));
+		QVERIFY2(doc_res.has_value(), doc_res.has_value() ? "" : doc_res.error().c_str());
+		QCOMPARE(doc_res->primary.width(), 1);
+		QCOMPARE(doc_res->primary.height(), 1);
+		const uint8_t * out_px = doc_res->primary.const_scan_line(0);
+		QCOMPARE(out_px[0], static_cast<uint8_t>(128));
+		QCOMPARE(out_px[1], static_cast<uint8_t>(128));
+		QCOMPARE(out_px[2], static_cast<uint8_t>(128));
+		QCOMPARE(out_px[3], static_cast<uint8_t>(255));
 	}
 
 	/// An 'eXIf' chunk may also follow the image data, where libpng reads it only after the pixels.
-	void testPngExifAfterImageData()
+	void test_png_exif_after_pixels()
 	{
-		const ImageBuffer stored = inverseExifOrientation(makeQuadrantRgba8(32, 16), 6);
-		const QString path = m_tmpDir.filePath(QStringLiteral("exif_after_idat.png"));
+		const image_buffer stored = inverse_exif_orientation(make_quadrant_rgba8(32, 16), 6);
+		const QString path = tmp_dir_.filePath(QStringLiteral("exif_after_idat.png"));
 		FILE * fp = std::fopen(path.toStdString().c_str(), "wb");
 		QVERIFY(fp != nullptr);
 		png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
@@ -573,9 +576,9 @@ private slots:
 		             PNG_COLOR_TYPE_RGBA, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
 		png_write_info(png, info);
 		for (int y = 0; y < stored.height(); ++y)
-			png_write_row(png, stored.constScanLine(y));
+			png_write_row(png, stored.const_scan_line(y));
 		// Set after the image data, so png_write_end() writes the chunk there. PNG stores it without "Exif\0\0".
-		std::vector<uint8_t> exif = buildExifOrientationApp1(6);
+		std::vector<uint8_t> exif = build_exif_orientation_app1(6);
 		png_set_eXIf_1(png, info, static_cast<png_uint_32>(exif.size() - 6), exif.data() + 6);
 		png_write_end(png, info);
 		png_destroy_write_struct(&png, &info);
@@ -586,13 +589,13 @@ private slots:
 		const QByteArray bytes = f.readAll();
 		QVERIFY(bytes.indexOf("eXIf") > bytes.indexOf("IDAT"));
 
-		const auto docRes = decodeFile(fsPath(path));
-		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
-		QCOMPARE(static_cast<int>(docRes->geometry.orientation), 6);
-		QVERIFY(docRes->ignored.empty());
+		const auto doc_res = decode_file(fs_path(path));
+		QVERIFY2(doc_res.has_value(), doc_res.has_value() ? "" : doc_res.error().c_str());
+		QCOMPARE(static_cast<int>(doc_res->geometry.orientation), 6);
+		QVERIFY(doc_res->ignored.empty());
 	}
 
-	void testWebpExifOrientation_data()
+	void test_webp_exif_orientation_data()
 	{
 		QTest::addColumn<bool>("prefixed");
 		QTest::newRow("tiff") << false;
@@ -600,40 +603,40 @@ private slots:
 	}
 
 	/// WebP keeps the orientation in an EXIF chunk.
-	void testWebpExifOrientation()
+	void test_webp_exif_orientation()
 	{
 		QFETCH(bool, prefixed);
-		const ImageBuffer stored = makeQuadrantRgba8(32, 16);
-		uint8_t * webpOut = nullptr;
-		const size_t webpSize = WebPEncodeLosslessRGBA(stored.constScanLine(0), stored.width(), stored.height(),
-		                                               static_cast<int>(stored.strideBytes()), &webpOut);
-		QVERIFY(webpOut != nullptr && webpSize > 0);
-		WebPData image{webpOut, webpSize};
+		const image_buffer stored = make_quadrant_rgba8(32, 16);
+		uint8_t * webp_out = nullptr;
+		const size_t webp_size = WebPEncodeLosslessRGBA(stored.const_scan_line(0), stored.width(), stored.height(),
+		                                                static_cast<int>(stored.stride_bytes()), &webp_out);
+		QVERIFY(webp_out != nullptr && webp_size > 0);
+		WebPData image{webp_out, webp_size};
 		std::unique_ptr<WebPMux, decltype(&WebPMuxDelete)> mux(WebPMuxCreate(&image, 1), WebPMuxDelete);
-		WebPFree(webpOut);
+		WebPFree(webp_out);
 		QVERIFY(mux != nullptr);
-		const std::vector<uint8_t> app1 = buildExifOrientationApp1(6);
+		const std::vector<uint8_t> app1 = build_exif_orientation_app1(6);
 		const size_t skip = prefixed ? 0 : 6;
 		WebPData exif{app1.data() + skip, app1.size() - skip};
 		QCOMPARE(WebPMuxSetChunk(mux.get(), "EXIF", &exif, 1), WEBP_MUX_OK);
 		WebPData assembled{};
 		QCOMPARE(WebPMuxAssemble(mux.get(), &assembled), WEBP_MUX_OK);
-		const QString path = m_tmpDir.filePath(QStringLiteral("exif_%1.webp").arg(QTest::currentDataTag()));
-		const bool written = writeBytesFile(path, {assembled.bytes, assembled.size});
+		const QString path = tmp_dir_.filePath(QStringLiteral("exif_%1.webp").arg(QTest::currentDataTag()));
+		const bool written = write_bytes_file(path, {assembled.bytes, assembled.size});
 		WebPDataClear(&assembled);
 		QVERIFY(written);
 
-		const auto docRes = decodeFile(fsPath(path));
-		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
-		QCOMPARE(docRes->geometry.orientation, Orientation::Rotate90);
-		QVERIFY(docRes->ignored.empty());
+		const auto doc_res = decode_file(fs_path(path));
+		QVERIFY2(doc_res.has_value(), doc_res.has_value() ? "" : doc_res.error().c_str());
+		QCOMPARE(doc_res->geometry.orientation, orientation::rotate90);
+		QVERIFY(doc_res->ignored.empty());
 	}
 
 	/// An interlaced PNG stores its rows in seven passes, which decoding reads one row at a time.
-	void testInterlacedPng()
+	void test_interlaced_png()
 	{
-		const ImageBuffer stored = makeQuadrantRgba8(32, 16);
-		const QString path = m_tmpDir.filePath(QStringLiteral("interlaced.png"));
+		const image_buffer stored = make_quadrant_rgba8(32, 16);
+		const QString path = tmp_dir_.filePath(QStringLiteral("interlaced.png"));
 		FILE * fp = std::fopen(path.toStdString().c_str(), "wb");
 		QVERIFY(fp != nullptr);
 		png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
@@ -644,25 +647,25 @@ private slots:
 		png_write_info(png, info);
 		std::vector<png_bytep> rows(static_cast<size_t>(stored.height()));
 		for (int y = 0; y < stored.height(); ++y)
-			rows[static_cast<size_t>(y)] = const_cast<png_bytep>(stored.constScanLine(y));
+			rows[static_cast<size_t>(y)] = const_cast<png_bytep>(stored.const_scan_line(y));
 		png_write_image(png, rows.data());
 		png_write_end(png, info);
 		png_destroy_write_struct(&png, &info);
 		std::fclose(fp);
 
-		const auto docRes = decodeFile(fsPath(path));
-		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
-		QCOMPARE(docRes->primary.width(), stored.width());
-		QCOMPARE(docRes->primary.height(), stored.height());
+		const auto doc_res = decode_file(fs_path(path));
+		QVERIFY2(doc_res.has_value(), doc_res.has_value() ? "" : doc_res.error().c_str());
+		QCOMPARE(doc_res->primary.width(), stored.width());
+		QCOMPARE(doc_res->primary.height(), stored.height());
 		for (int y = 0; y < stored.height(); ++y)
 		{
-			QVERIFY2(std::memcmp(docRes->primary.constScanLine(y), stored.constScanLine(y),
+			QVERIFY2(std::memcmp(doc_res->primary.const_scan_line(y), stored.const_scan_line(y),
 			                     static_cast<size_t>(stored.width()) * 4) == 0,
 			         qPrintable(QStringLiteral("row %1 differs").arg(y)));
 		}
 	}
 
-	void testUnappliedPngColorReported_data()
+	void test_unapplied_png_color_reported_data()
 	{
 		QTest::addColumn<int>("gamma"); // gAMA ×100000, 0 for none
 		QTest::addColumn<int>("chrm");  // cHRM: 0 none, 1 sRGB's, 2 BT.2020's
@@ -681,7 +684,7 @@ private slots:
 	}
 
 	/// Color chunks that Clona does not apply are reported, not dropped silently.
-	void testUnappliedPngColorReported()
+	void test_unapplied_png_color_reported()
 	{
 		QFETCH(int, gamma);
 		QFETCH(int, chrm);
@@ -689,7 +692,7 @@ private slots:
 		QFETCH(bool, cicp);
 		QFETCH(QStringList, expected);
 
-		const QString path = m_tmpDir.filePath(QStringLiteral("color_%1.png").arg(QTest::currentDataTag()));
+		const QString path = tmp_dir_.filePath(QStringLiteral("color_%1.png").arg(QTest::currentDataTag()));
 		FILE * fp = std::fopen(path.toStdString().c_str(), "wb");
 		QVERIFY(fp != nullptr);
 		png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
@@ -714,15 +717,15 @@ private slots:
 		png_destroy_write_struct(&png, &info);
 		std::fclose(fp);
 
-		const auto docRes = decodeFile(fsPath(path));
-		QVERIFY2(docRes.has_value(), docRes.has_value() ? "" : docRes.error().c_str());
+		const auto doc_res = decode_file(fs_path(path));
+		QVERIFY2(doc_res.has_value(), doc_res.has_value() ? "" : doc_res.error().c_str());
 		QStringList ignored;
-		for (const std::string & feature : docRes->ignored)
+		for (const std::string & feature : doc_res->ignored)
 			ignored << QString::fromStdString(feature);
 		QCOMPARE(ignored, expected);
 	}
 
-	void testCorruptFilesRejectedCleanly_data()
+	void test_corrupt_files_rejected_cleanly_data()
 	{
 		QTest::addColumn<QString>("filename");
 		QTest::addColumn<QByteArray>("payload");
@@ -756,22 +759,22 @@ private slots:
 		QTest::newRow("empty_file") << QStringLiteral("empty.png") << QByteArray() << QStringLiteral("DecoderError");
 	}
 
-	void testCorruptFilesRejectedCleanly()
+	void test_corrupt_files_rejected_cleanly()
 	{
 		QFETCH(QString, filename);
 		QFETCH(QByteArray, payload);
 		QFETCH(QString, error);
 
-		const QString path = m_tmpDir.filePath(filename);
+		const QString path = tmp_dir_.filePath(filename);
 		QFile f(path);
 		QVERIFY(f.open(QIODevice::WriteOnly));
 		if (!payload.isEmpty())
 			f.write(payload);
 		f.close();
 
-		QCOMPARE(thrownDecoderError([&] { (void)decodeNow(fsPath(path)); }), error);
+		QCOMPARE(thrown_decoder_error([&] { (void)decode_now(fs_path(path)); }), error);
 	}
 };
 
-QTEST_GUILESS_MAIN(TestDisplayViewing)
+QTEST_GUILESS_MAIN(test_display_viewing)
 #include "test_display_viewing.moc"

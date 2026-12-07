@@ -4,10 +4,10 @@ namespace clona::render
 {
 
 /// Selectable libplacebo downscaling filter (always runs in linear light).
-enum class Downscaler
+enum class downscaler
 {
-	Hermite,
-	Mitchell,
+	hermite,
+	mitchell,
 };
 
 } // namespace clona::render

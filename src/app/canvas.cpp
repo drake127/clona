@@ -208,7 +208,7 @@ void Canvas::togglePixelized()
 	setUpscaler(m_upscaler == Upscaler::Nearest ? Upscaler::AutoNearest : Upscaler::Nearest);
 }
 
-void Canvas::setDownscaler(Downscaler filter)
+void Canvas::setDownscaler(render::downscaler filter)
 {
 	if (m_downscaler == filter)
 		return;
@@ -310,14 +310,14 @@ const LayoutCell * Canvas::cellAtWidgetPos(QPointF pos) const noexcept
 }
 
 // -----------------------------------------------------------------------------
-// Rendering delegation (ViewLayout + PhotoItem pool -> VulkanRenderer)
+// Rendering delegation (ViewLayout + PhotoItem pool -> render::vulkan_renderer)
 // -----------------------------------------------------------------------------
 
 bool Canvas::ensureRendererReady()
 {
-	if (m_renderer.isReady())
+	if (m_renderer.is_ready())
 		return true;
-	if (m_renderer.initFailed() || !isExposed())
+	if (m_renderer.init_failed() || !isExposed())
 		return false;
 
 	auto * pni = QGuiApplication::platformNativeInterface();
@@ -334,14 +334,14 @@ bool Canvas::ensureRendererReady()
 
 	if (!m_renderer.init(wlDisplay, wlSurface, cacheFile))
 	{
-		if (m_renderer.initFailed())
-			emit rendererFailed(QString::fromStdString(m_renderer.initError()));
+		if (m_renderer.init_failed())
+			emit rendererFailed(QString::fromStdString(m_renderer.init_error()));
 		return false;
 	}
 
 	QPointer<Canvas> self(this);
-	m_renderer.setDisplayColorEventCallback(
-	    [self](const DisplayColorEvent &)
+	m_renderer.set_display_color_event_callback(
+	    [self](const display_color_event &)
 	    {
 		    if (!self)
 			    return;
@@ -364,8 +364,8 @@ void Canvas::releaseRenderer()
 {
 	for (auto & [path, item] : m_items)
 	{
-		m_renderer.destroyTexture(item.gpuTex);
-		m_renderer.destroyTexture(item.gainMapTex);
+		m_renderer.destroy_texture(item.gpuTex);
+		m_renderer.destroy_texture(item.gainMapTex);
 	}
 	m_items.clear();
 	m_renderer.shutdown();
@@ -436,8 +436,8 @@ void Canvas::renderFrame()
 	const QVector2D pan = isBrowse ? QVector2D{} : m_pan;
 	const float pad = isBrowse ? kBrowseCellPaddingPx : 0.0f;
 
-	HighlightRect highlight{};
-	std::vector<TileDraw> draws;
+	highlight_rect highlight{};
+	std::vector<tile_draw> draws;
 	draws.reserve(m_layout.cells.size());
 
 	for (const LayoutCell & cell : m_layout.cells)
@@ -459,17 +459,17 @@ void Canvas::renderFrame()
 			continue;
 		PhotoItem & item = it->second;
 
-		if (item.texDirty && !item.pendingImage.isEmpty())
+		if (item.texDirty && !item.pendingImage.is_empty())
 		{
-			if (m_renderer.uploadTexture(item.pendingImage, item.gpuTex))
+			if (m_renderer.upload_texture(item.pendingImage, item.gpuTex))
 			{
 				item.texDirty = false;
 				item.pendingImage = {};
 			}
 		}
-		if (item.gainMapTexDirty && !item.pendingGainMap.isEmpty())
+		if (item.gainMapTexDirty && !item.pendingGainMap.is_empty())
 		{
-			if (m_renderer.uploadTexture(item.pendingGainMap, item.gainMapTex))
+			if (m_renderer.upload_texture(item.pendingGainMap, item.gainMapTex))
 			{
 				item.gainMapTexDirty = false;
 				item.pendingGainMap = {};
@@ -484,8 +484,8 @@ void Canvas::renderFrame()
 		}
 	}
 
-	FrameMetrics metrics{};
-	if (m_renderer.renderFrame(reqW, reqH, m_downscaler, m_gamutOverlay, highlight, draws, metrics))
+	frame_metrics metrics{};
+	if (m_renderer.render_frame(reqW, reqH, m_downscaler, m_gamutOverlay, highlight, draws, metrics))
 	{
 		m_metrics = metrics;
 		if (metrics.changed)
@@ -515,8 +515,8 @@ void Canvas::applyZoom(float factor, QPointF anchorWidgetPos)
 	const float dpr = effectiveDpr();
 	const LayoutCell * cell = cellAtWidgetPos(anchorWidgetPos);
 	const CellRect rect = cell ? cell->rect
-	                           : CellRect{0.0f, 0.0f, static_cast<float>(std::max(m_metrics.fbWidth, 1)),
-	                                      static_cast<float>(std::max(m_metrics.fbHeight, 1))};
+	                           : CellRect{0.0f, 0.0f, static_cast<float>(std::max(m_metrics.fb_width, 1)),
+	                                      static_cast<float>(std::max(m_metrics.fb_height, 1))};
 
 	const float localX = std::clamp(static_cast<float>(anchorWidgetPos.x()) * dpr - rect.x, 0.0f, rect.w);
 	const float localY = std::clamp(static_cast<float>(anchorWidgetPos.y()) * dpr - rect.y, 0.0f, rect.h);
@@ -748,8 +748,8 @@ void Canvas::deleteActiveFile(bool permanent)
 	m_cache.invalidate(path);
 	if (auto it = m_items.find(path); it != m_items.end())
 	{
-		m_renderer.destroyTexture(it->second.gpuTex);
-		m_renderer.destroyTexture(it->second.gainMapTex);
+		m_renderer.destroy_texture(it->second.gpuTex);
+		m_renderer.destroy_texture(it->second.gainMapTex);
 		m_items.erase(it);
 	}
 	m_files.erase(m_files.begin() + m_index);
@@ -799,8 +799,8 @@ void Canvas::syncVisibleItems()
 	{
 		if (!needed.contains(it->first))
 		{
-			m_renderer.destroyTexture(it->second.gpuTex);
-			m_renderer.destroyTexture(it->second.gainMapTex);
+			m_renderer.destroy_texture(it->second.gpuTex);
+			m_renderer.destroy_texture(it->second.gainMapTex);
 			it = m_items.erase(it);
 		}
 		else
@@ -978,11 +978,11 @@ QString Canvas::currentStatusText() const
 
 	const QString & path = m_files[m_index];
 	const QString fname = QFileInfo(path).fileName();
-	const QString outMode = (m_metrics.output.signal == OutputSignal::Pq)
+	const QString outMode = (m_metrics.output.signal == output_signal::pq)
 	                            ? QStringLiteral("%1-bit Vulkan BT.2100 PQ (HDR %2×)")
-	                                  .arg(m_metrics.outBits)
-	                                  .arg(m_metrics.output.peakNits / kSdrWhiteNits, 0, 'f', 1)
-	                            : QStringLiteral("%1-bit Vulkan BT.2020 Gamma 2.2 (SDR)").arg(m_metrics.outBits);
+	                                  .arg(m_metrics.out_bits)
+	                                  .arg(m_metrics.output.peak_nits / sdr_white_nits, 0, 'f', 1)
+	                            : QStringLiteral("%1-bit Vulkan BT.2020 Gamma 2.2 (SDR)").arg(m_metrics.out_bits);
 	const QString gamutTag = m_gamutOverlay ? QStringLiteral("  |  GAMUT OVERLAY") : QString();
 
 	auto it = m_items.find(path);
@@ -1004,7 +1004,7 @@ QString Canvas::currentStatusText() const
 		    .arg(gamutTag);
 	}
 
-	CellRect activeRect{0.0f, 0.0f, static_cast<float>(m_metrics.fbWidth), static_cast<float>(m_metrics.fbHeight)};
+	CellRect activeRect{0.0f, 0.0f, static_cast<float>(m_metrics.fb_width), static_cast<float>(m_metrics.fb_height)};
 	for (const LayoutCell & c : m_layout.cells)
 	{
 		if (c.isActive)
@@ -1017,7 +1017,7 @@ QString Canvas::currentStatusText() const
 	const int pct = qRound(scale * 100.0f);
 	const QString upName = useNearestUpscale(scale) ? QStringLiteral("Nearest") : QStringLiteral("EWA LanczosSharp");
 	const QString downName =
-	    (m_downscaler == Downscaler::Hermite) ? QStringLiteral("Hermite") : QStringLiteral("Mitchell");
+	    (m_downscaler == downscaler::hermite) ? QStringLiteral("Hermite") : QStringLiteral("Mitchell");
 
 	return QStringLiteral("[%1/%2] %3  |  %4×%5  |  %6  |  %7%  |  %8 / %9  |  %10%11")
 	    .arg(m_index + 1)

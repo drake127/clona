@@ -3,75 +3,75 @@
 namespace clona::core
 {
 
-Task & Task::operator=(Task && other) noexcept
+task & task::operator=(task && other) noexcept
 {
 	if (this != &other)
 	{
 		cancel();
-		m_state = std::move(other.m_state);
+		state_ = std::move(other.state_);
 	}
 	return *this;
 }
 
-Task::~Task()
+task::~task()
 {
 	cancel();
 }
 
-void Task::cancel() noexcept
+void task::cancel() noexcept
 {
-	if (!m_state)
+	if (!state_)
 		return;
-	m_state->stop.request_stop();
-	if (m_state->callbackThread == std::this_thread::get_id())
+	state_->stop.request_stop();
+	if (state_->callback_thread == std::this_thread::get_id())
 	{
 		// Called from the callback, which already holds the lock.
-		m_state->detached = true;
+		state_->detached = true;
 	}
 	else
 	{
-		std::scoped_lock lock(m_state->callback);
-		m_state->detached = true;
+		std::scoped_lock lock(state_->callback);
+		state_->detached = true;
 	}
-	m_state.reset();
+	state_.reset();
 }
 
-ThreadPool::ThreadPool(unsigned threads)
+thread_pool::thread_pool(unsigned threads)
 {
-	m_workers.reserve(threads);
+	workers_.reserve(threads);
 	for (unsigned i = 0; i < threads; ++i)
-		m_workers.emplace_back([this](std::stop_token shutdown) { work(shutdown); });
+		workers_.emplace_back([this](std::stop_token shutdown) { work(shutdown); });
 }
 
-ThreadPool::~ThreadPool()
+thread_pool::~thread_pool()
 {
 	// All workers are asked first, so that they stop together instead of one after another.
-	for (std::jthread & worker : m_workers)
+	for (std::jthread & worker : workers_)
 		worker.request_stop();
-	m_workers.clear();
+	workers_.clear();
 }
 
-void ThreadPool::submit(int priority, Job job)
+void thread_pool::submit(int priority, job job)
 {
 	{
-		std::scoped_lock lock(m_mutex);
-		m_queue.emplace(priority, std::move(job));
+		std::scoped_lock lock(mutex_);
+		queue_.emplace(priority, std::move(job));
 	}
-	m_queued.notify_one();
+	queued_.notify_one();
 }
 
-void ThreadPool::work(std::stop_token shutdown)
+void thread_pool::work(std::stop_token shutdown)
 {
 	for (;;)
 	{
-		Job job;
+		job job;
 		{
-			std::unique_lock lock(m_mutex);
-			if (!m_queued.wait(lock, shutdown, [this] { return !m_queue.empty(); }))
+			std::unique_lock lock(mutex_);
+			if (!queued_.wait(lock, shutdown, [this] { return !queue_.empty(); }))
 				return;
-			const auto next = m_queue.begin();
+			const auto next = queue_.begin();
 			job = std::move(next->second);
-			m_queue.erase(next);
+			queue_.erase(next);
 		}
 		job(shutdown);
 	}

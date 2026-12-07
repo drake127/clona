@@ -25,33 +25,33 @@ using namespace core;
 namespace
 {
 
-struct PngMemReader
+struct png_mem_reader
 {
 	std::span<const uint8_t> data;
 	size_t pos = 0;
 };
 
-void pngReadCallback(png_structp pngPtr, png_bytep outBytes, png_size_t byteCount)
+void png_read_callback(png_structp png_ptr, png_bytep out_bytes, png_size_t byte_count)
 {
-	auto * r = static_cast<PngMemReader *>(png_get_io_ptr(pngPtr));
-	if (r->pos + byteCount > r->data.size())
+	auto * r = static_cast<png_mem_reader *>(png_get_io_ptr(png_ptr));
+	if (r->pos + byte_count > r->data.size())
 	{
-		png_error(pngPtr, "Truncated PNG data");
+		png_error(png_ptr, "Truncated PNG data");
 		return;
 	}
-	std::memcpy(outBytes, r->data.data() + r->pos, byteCount);
-	r->pos += byteCount;
+	std::memcpy(out_bytes, r->data.data() + r->pos, byte_count);
+	r->pos += byte_count;
 }
 
 /// The message of the fatal error libpng reported last.
-struct PngErrorText
+struct png_error_text
 {
 	std::array<char, 256> text{};
 };
 
-void pngErrorExit(png_structp png, png_const_charp message)
+void png_error_exit(png_structp png, png_const_charp message)
 {
-	auto * error = static_cast<PngErrorText *>(png_get_error_ptr(png));
+	auto * error = static_cast<png_error_text *>(png_get_error_ptr(png));
 	std::snprintf(error->text.data(), error->text.size(), "libpng: %s", message ? message : "unknown error");
 	png_longjmp(png, 1);
 }
@@ -64,31 +64,31 @@ void pngErrorExit(png_structp png, png_const_charp message)
 
 /// Reads the header and configures RGBA8/RGBA16 output transforms, and the number of passes over the rows that
 /// reading the image takes. Returns false on libpng error.
-bool pngReadHeader(png_structp png, png_infop info, PngMemReader & reader, bool & hasAlpha, int & passes) noexcept
+bool read_png_header(png_structp png, png_infop info, png_mem_reader & reader, bool & has_alpha, int & passes) noexcept
 {
 	if (setjmp(png_jmpbuf(png)))
 		return false;
 
-	png_set_read_fn(png, &reader, pngReadCallback);
+	png_set_read_fn(png, &reader, png_read_callback);
 	png_read_info(png, info);
 
-	const int bitDepth = png_get_bit_depth(png, info);
-	const int colorType = png_get_color_type(png, info);
-	hasAlpha = (colorType & PNG_COLOR_MASK_ALPHA) != 0 || png_get_valid(png, info, PNG_INFO_tRNS) != 0;
+	const int bit_depth = png_get_bit_depth(png, info);
+	const int color_type = png_get_color_type(png, info);
+	has_alpha = (color_type & PNG_COLOR_MASK_ALPHA) != 0 || png_get_valid(png, info, PNG_INFO_tRNS) != 0;
 
-	if (colorType == PNG_COLOR_TYPE_PALETTE)
+	if (color_type == PNG_COLOR_TYPE_PALETTE)
 		png_set_palette_to_rgb(png);
-	if (colorType == PNG_COLOR_TYPE_GRAY && bitDepth < 8)
+	if (color_type == PNG_COLOR_TYPE_GRAY && bit_depth < 8)
 		png_set_expand_gray_1_2_4_to_8(png);
 	if (png_get_valid(png, info, PNG_INFO_tRNS))
 		png_set_tRNS_to_alpha(png);
-	if (colorType == PNG_COLOR_TYPE_GRAY || colorType == PNG_COLOR_TYPE_GRAY_ALPHA)
+	if (color_type == PNG_COLOR_TYPE_GRAY || color_type == PNG_COLOR_TYPE_GRAY_ALPHA)
 		png_set_gray_to_rgb(png);
-	if (!(colorType & PNG_COLOR_MASK_ALPHA) && !png_get_valid(png, info, PNG_INFO_tRNS))
+	if (!(color_type & PNG_COLOR_MASK_ALPHA) && !png_get_valid(png, info, PNG_INFO_tRNS))
 	{
 		png_set_filler(png, 0xFFFF, PNG_FILLER_AFTER);
 	}
-	if (bitDepth == 16)
+	if (bit_depth == 16)
 		png_set_swap(png);
 	passes = png_set_interlace_handling(png);
 
@@ -98,13 +98,13 @@ bool pngReadHeader(png_structp png, png_infop info, PngMemReader & reader, bool 
 
 /// Records the color chunks Clona does not apply yet. cICP takes precedence over all others, and gAMA and cHRM
 /// apply only without iCCP and sRGB; values equal to sRGB's are shown correctly.
-void reportUnappliedColorChunks(png_structp png, png_infop info, std::vector<std::string> & ignored)
+void report_unapplied_color_chunks(png_structp png, png_infop info, std::vector<std::string> & ignored)
 {
 	png_byte primaries = 0;
 	png_byte transfer = 0;
 	png_byte matrix = 0;
-	png_byte fullRange = 0;
-	if (png_get_cICP(png, info, &primaries, &transfer, &matrix, &fullRange) != 0)
+	png_byte full_range = 0;
+	if (png_get_cICP(png, info, &primaries, &transfer, &matrix, &full_range) != 0)
 	{
 		ignored.push_back(
 		    std::format("cICP color description (primaries {}, transfer function {})", primaries, transfer));
@@ -114,17 +114,17 @@ void reportUnappliedColorChunks(png_structp png, png_infop info, std::vector<std
 		return;
 
 	png_fixed_point gamma = 0;
-	constexpr png_fixed_point kSrgbGamma = 45455; // 1/2.2, which the PNG specification pairs with sRGB
-	if (png_get_gAMA_fixed(png, info, &gamma) != 0 && gamma > 0 && std::abs(gamma - kSrgbGamma) > 100)
+	constexpr png_fixed_point srgb_gamma = 45455; // 1/2.2, which the PNG specification pairs with sRGB
+	if (png_get_gAMA_fixed(png, info, &gamma) != 0 && gamma > 0 && std::abs(gamma - srgb_gamma) > 100)
 	{
 		ignored.push_back(std::format("gAMA gamma {:.2f} (shown as sRGB)", 100000.0 / gamma));
 	}
 	std::array<png_fixed_point, 8> chrm{};
-	constexpr std::array<png_fixed_point, 8> kSrgbChrm = {31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000};
+	constexpr std::array<png_fixed_point, 8> srgb_chrm = {31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000};
 	const auto near = [](png_fixed_point a, png_fixed_point b) { return std::abs(a - b) <= 100; };
-	const bool hasChrm = png_get_cHRM_fixed(png, info, &chrm[0], &chrm[1], &chrm[2], &chrm[3], &chrm[4], &chrm[5],
-	                                        &chrm[6], &chrm[7]) != 0;
-	if (hasChrm && !std::ranges::equal(chrm, kSrgbChrm, near))
+	const bool has_chrm = png_get_cHRM_fixed(png, info, &chrm[0], &chrm[1], &chrm[2], &chrm[3], &chrm[4], &chrm[5],
+	                                         &chrm[6], &chrm[7]) != 0;
+	if (has_chrm && !std::ranges::equal(chrm, srgb_chrm, near))
 	{
 		ignored.push_back("cHRM chromaticities (shown as sRGB)");
 	}
@@ -132,8 +132,8 @@ void reportUnappliedColorChunks(png_structp png, png_infop info, std::vector<std
 
 /// Decodes all rows into caller-owned row pointers, as png_read_image() does, or those before @p stop is requested.
 /// Returns false on libpng error.
-bool pngReadPixels(png_structp png, png_bytepp rows, png_uint_32 height, int passes,
-                   const std::stop_token & stop) noexcept
+bool read_png_pixels(png_structp png, png_bytepp rows, png_uint_32 height, int passes,
+                     const std::stop_token & stop) noexcept
 {
 	if (setjmp(png_jmpbuf(png)))
 		return false;
@@ -150,7 +150,7 @@ bool pngReadPixels(png_structp png, png_bytepp rows, png_uint_32 height, int pas
 }
 
 /// Reads the chunks after the image data into @p info. Returns false on libpng error.
-bool pngReadEnd(png_structp png, png_infop info) noexcept
+bool read_png_end(png_structp png, png_infop info) noexcept
 {
 	if (setjmp(png_jmpbuf(png)))
 		return false;
@@ -158,9 +158,10 @@ bool pngReadEnd(png_structp png, png_infop info) noexcept
 	return true;
 }
 
-/// Writes @p src as an RGB(A) 8/16-bit PNG to @p fp. @p rowBuf must hold one output row. Returns false on libpng error.
-bool pngWriteImage(png_structp png, png_infop info, FILE * fp, const ImageBuffer & src, bool use16, bool hasAlpha,
-                   std::span<const uint8_t> icc, uint8_t * rowBuf) noexcept
+/// Writes @p src as an RGB(A) 8/16-bit PNG to @p fp. @p row_buf must hold one output row. Returns false on libpng
+/// error.
+bool write_png_image(png_structp png, png_infop info, FILE * fp, const image_buffer & src, bool use16, bool has_alpha,
+                     std::span<const uint8_t> icc, uint8_t * row_buf) noexcept
 {
 	if (setjmp(png_jmpbuf(png)))
 		return false;
@@ -168,7 +169,7 @@ bool pngWriteImage(png_structp png, png_infop info, FILE * fp, const ImageBuffer
 	png_init_io(png, fp);
 	png_set_compression_level(png, 9);
 	png_set_IHDR(png, info, static_cast<png_uint_32>(src.width()), static_cast<png_uint_32>(src.height()),
-	             use16 ? 16 : 8, hasAlpha ? PNG_COLOR_TYPE_RGBA : PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE,
+	             use16 ? 16 : 8, has_alpha ? PNG_COLOR_TYPE_RGBA : PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE,
 	             PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
 	if (!icc.empty())
 	{
@@ -181,103 +182,104 @@ bool pngWriteImage(png_structp png, png_infop info, FILE * fp, const ImageBuffer
 	{
 		if (use16)
 		{
-			const int ch = hasAlpha ? 4 : 3;
-			const auto * s = reinterpret_cast<const uint16_t *>(src.constScanLine(y));
+			const int ch = has_alpha ? 4 : 3;
+			const auto * s = reinterpret_cast<const uint16_t *>(src.const_scan_line(y));
 			for (int x = 0; x < src.width(); ++x)
 			{
 				for (int c = 0; c < ch; ++c)
 				{
 					const uint16_t v = s[x * 4 + c];
-					rowBuf[(x * ch + c) * 2 + 0] = static_cast<uint8_t>(v >> 8);
-					rowBuf[(x * ch + c) * 2 + 1] = static_cast<uint8_t>(v & 0xFF);
+					row_buf[(x * ch + c) * 2 + 0] = static_cast<uint8_t>(v >> 8);
+					row_buf[(x * ch + c) * 2 + 1] = static_cast<uint8_t>(v & 0xFF);
 				}
 			}
-			png_write_row(png, rowBuf);
+			png_write_row(png, row_buf);
 		}
-		else if (hasAlpha)
+		else if (has_alpha)
 		{
-			png_write_row(png, src.constScanLine(y));
+			png_write_row(png, src.const_scan_line(y));
 		}
 		else
 		{
-			const uint8_t * s = src.constScanLine(y);
+			const uint8_t * s = src.const_scan_line(y);
 			for (int x = 0; x < src.width(); ++x)
 			{
-				rowBuf[x * 3 + 0] = s[x * 4 + 0];
-				rowBuf[x * 3 + 1] = s[x * 4 + 1];
-				rowBuf[x * 3 + 2] = s[x * 4 + 2];
+				row_buf[x * 3 + 0] = s[x * 4 + 0];
+				row_buf[x * 3 + 1] = s[x * 4 + 1];
+				row_buf[x * 3 + 2] = s[x * 4 + 2];
 			}
-			png_write_row(png, rowBuf);
+			png_write_row(png, row_buf);
 		}
 	}
 	png_write_end(png, info);
 	return true;
 }
 
-class PngCodec final : public FormatCodec
+class png_codec_impl final : public format_codec
 {
 public:
-	ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
-	                     const ImageMetadata & metadata, const std::optional<ImageRegion> & /*region*/,
-	                     std::stop_token stop) const override
+	image_document decode(std::span<const uint8_t> bytes, const std::filesystem::path & /*path*/,
+	                      const image_metadata & metadata, const std::optional<image_region> & /*region*/,
+	                      std::stop_token stop) const override
 	{
-		PngErrorText error;
-		png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, &error, pngErrorExit, nullptr);
+		png_error_text error;
+		png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, &error, png_error_exit, nullptr);
 		png_infop info = png ? png_create_info_struct(png) : nullptr;
 		const auto cleanup = qScopeGuard([&png, &info] { png_destroy_read_struct(&png, &info, nullptr); });
 		if (!png || !info)
 			throw std::bad_alloc();
 
-		PngMemReader reader{bytes, 0};
-		bool hasAlpha = false;
+		png_mem_reader reader{bytes, 0};
+		bool has_alpha = false;
 		int passes = 1;
-		if (!pngReadHeader(png, info, reader, hasAlpha, passes))
-			throw PngError(error.text.data());
+		if (!read_png_header(png, info, reader, has_alpha, passes))
+			throw png_decode_error(error.text.data());
 
 		const int w = static_cast<int>(png_get_image_width(png, info));
 		const int h = static_cast<int>(png_get_image_height(png, info));
-		const int bitDepth = png_get_bit_depth(png, info);
+		const int bit_depth = png_get_bit_depth(png, info);
 
-		ImageDocument doc;
-		doc.primary.allocate(w, h, (bitDepth == 16) ? PixelFormat::Rgba16 : PixelFormat::Rgba8, hasAlpha);
+		image_document doc;
+		doc.primary.allocate(w, h, (bit_depth == 16) ? pixel_format::rgba16 : pixel_format::rgba8, has_alpha);
 
 		std::vector<png_bytep> rows(static_cast<size_t>(h));
 		for (int y = 0; y < h; ++y)
-			rows[y] = doc.primary.scanLine(y);
-		if (!pngReadPixels(png, rows.data(), static_cast<png_uint_32>(h), passes, stop))
-			throw PngError(error.text.data());
-		throwIfStopped(stop);
+			rows[y] = doc.primary.scan_line(y);
+		if (!read_png_pixels(png, rows.data(), static_cast<png_uint_32>(h), passes, stop))
+			throw png_decode_error(error.text.data());
+		throw_if_stopped(stop);
 		// The pixels are complete, so damage after them costs only the chunks there.
-		if (!pngReadEnd(png, info))
+		if (!read_png_end(png, info))
 			doc.ignored.push_back("damaged data after the image");
-		doc.geometry.orientation = metadata.exif().orientation.value_or(Orientation::Normal);
+		doc.geometry.orientation = metadata.exif().orientation.value_or(orientation::normal);
 
-		png_charp iccName = nullptr;
-		int compType = 0;
-		png_bytep iccPtr = nullptr;
-		png_uint_32 iccLen = 0;
-		if (png_get_iCCP(png, info, &iccName, &compType, &iccPtr, &iccLen) == PNG_INFO_iCCP && iccPtr && iccLen > 0)
+		png_charp icc_name = nullptr;
+		int comp_type = 0;
+		png_bytep icc_ptr = nullptr;
+		png_uint_32 icc_len = 0;
+		if (png_get_iCCP(png, info, &icc_name, &comp_type, &icc_ptr, &icc_len) == PNG_INFO_iCCP && icc_ptr &&
+		    icc_len > 0)
 		{
-			doc.color = IccProfile{std::vector<uint8_t>(iccPtr, iccPtr + iccLen)};
+			doc.color = icc_profile{std::vector<uint8_t>(icc_ptr, icc_ptr + icc_len)};
 		}
-		reportUnappliedColorChunks(png, info, doc.ignored);
+		report_unapplied_color_chunks(png, info, doc.ignored);
 		return doc;
 	}
 
-	void encode(const std::filesystem::path & dstPath, const ImageDocument & doc, const ExportSettings & settings,
-	            const PreparedMetadata & meta) const override
+	void encode(const std::filesystem::path & dst_path, const image_document & doc, const export_settings & settings,
+	            const prepared_metadata & meta) const override
 	{
-		const bool use16 = (doc.primary.format() != PixelFormat::Rgba8 && doc.primary.format() != PixelFormat::Gray8);
-		const bool hasAlpha = doc.primary.hasAlpha();
-		const ImageBuffer src = use16 ? doc.primary.convertToRgba16() : doc.primary.convertToRgba8();
+		const bool use16 = (doc.primary.format() != pixel_format::rgba8 && doc.primary.format() != pixel_format::gray8);
+		const bool has_alpha = doc.primary.has_alpha();
+		const image_buffer src = use16 ? doc.primary.convert_to_rgba16() : doc.primary.convert_to_rgba8();
 		// Scratch row for 16-bit byte swapping / alpha stripping, allocated before the setjmp step.
-		std::vector<uint8_t> rowBuf(static_cast<size_t>(src.width()) * (hasAlpha ? 4 : 3) * (use16 ? 2 : 1));
-		const std::span<const uint8_t> icc = settings.stripIcc ? std::span<const uint8_t>{} : iccBytes(doc.color);
+		std::vector<uint8_t> row_buf(static_cast<size_t>(src.width()) * (has_alpha ? 4 : 3) * (use16 ? 2 : 1));
+		const std::span<const uint8_t> icc = settings.strip_icc ? std::span<const uint8_t>{} : icc_bytes(doc.color);
 
 		{
 			errno = 0;
-			FILE * fp = std::fopen(dstPath.c_str(), "wb");
-			const int openErrno = errno;
+			FILE * fp = std::fopen(dst_path.c_str(), "wb");
+			const int open_errno = errno;
 			png_structp png = fp ? png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr) : nullptr;
 			png_infop info = png ? png_create_info_struct(png) : nullptr;
 			const auto cleanup = qScopeGuard(
@@ -288,24 +290,24 @@ public:
 					    std::fclose(fp);
 			    });
 			if (!fp)
-				throw FileError("Cannot create", dstPath, std::error_code(openErrno, std::generic_category()));
+				throw file_error("Cannot create", dst_path, std::error_code(open_errno, std::generic_category()));
 			if (!png || !info)
 				throw std::bad_alloc();
 
-			if (!pngWriteImage(png, info, fp, src, use16, hasAlpha, icc, rowBuf.data()))
-				throw EncoderError("libpng cannot write the image.");
+			if (!write_png_image(png, info, fp, src, use16, has_alpha, icc, row_buf.data()))
+				throw encode_error("libpng cannot write the image.");
 		} // Closes the file before Exiv2 reopens it.
 
-		writeExiv2MetadataToFile(dstPath, meta);
+		write_exiv2_metadata_to_file(dst_path, meta);
 	}
 };
 
 } // namespace
 
-const FormatCodec & pngCodec()
+const format_codec & png_codec()
 {
-	static const PngCodec kInstance;
-	return kInstance;
+	static const png_codec_impl instance;
+	return instance;
 }
 
 } // namespace clona::io::codecs

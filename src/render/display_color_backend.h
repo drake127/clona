@@ -8,67 +8,67 @@ namespace clona::render
 
 /// Luminance of SDR white in an HDR signal: the reference white of ITU-R BT.2408, which BT.2100 PQ and the
 /// wp_color_management_v1 PQ defaults use. libplacebo's PL_COLOR_SDR_WHITE; the renderer asserts they match.
-inline constexpr float kSdrWhiteNits = 203.0f;
+inline constexpr float sdr_white_nits = 203.0f;
 
 /// Display luminance reported by the platform compositor / windowing system.
-struct DisplayLuminance
+struct display_luminance
 {
-	float minNits = 0.0f;
-	float maxNits = kSdrWhiteNits;
-	float referenceNits = kSdrWhiteNits;
+	float min_nits = 0.0f;
+	float max_nits = sdr_white_nits;
+	float reference_nits = sdr_white_nits;
 
-	[[nodiscard]] float headroomRatio() const noexcept
+	[[nodiscard]] float headroom_ratio() const noexcept
 	{
-		return (referenceNits > 1.0f && maxNits > referenceNits) ? (maxNits / referenceNits) : 1.0f;
+		return (reference_nits > 1.0f && max_nits > reference_nits) ? (max_nits / reference_nits) : 1.0f;
 	}
 };
 
 /// How Clona's output is encoded and described to the compositor.
-enum class OutputSignal
+enum class output_signal
 {
-	Sdr, ///< BT.2020 primaries, Gamma 2.2, SDR white at the code value 1.0.
-	Pq,  ///< BT.2100 PQ: BT.2020 primaries, absolute luminance with SDR white at 203 nits.
+	sdr, ///< BT.2020 primaries, Gamma 2.2, SDR white at the code value 1.0.
+	pq,  ///< BT.2100 PQ: BT.2020 primaries, absolute luminance with SDR white at 203 nits.
 };
 
 /// The output for a display: Clona adapts the image to the display itself, so the compositor has nothing to clip
 /// or tone-map, and describes an SDR display's output as SDR.
-struct OutputDescription
+struct output_description
 {
-	OutputSignal signal = OutputSignal::Sdr;
-	float peakNits = kSdrWhiteNits; ///< Brightest output, with SDR white at kSdrWhiteNits.
+	output_signal signal = output_signal::sdr;
+	float peak_nits = sdr_white_nits; ///< Brightest output, with SDR white at sdr_white_nits.
 
-	bool operator==(const OutputDescription &) const = default;
+	bool operator==(const output_description &) const = default;
 };
 
-[[nodiscard]] inline OutputDescription outputDescriptionFor(const DisplayLuminance & display) noexcept
+[[nodiscard]] inline output_description output_description_for(const display_luminance & display) noexcept
 {
-	const float headroom = display.headroomRatio();
+	const float headroom = display.headroom_ratio();
 	if (headroom <= 1.01f)
 		return {};
-	return {OutputSignal::Pq, std::round(kSdrWhiteNits * headroom)};
+	return {output_signal::pq, std::round(sdr_white_nits * headroom)};
 }
 
 /// Platform-agnostic external event emitted when the display's HDR/color state changes
 /// (e.g. toggling HDR in KDE/GNOME, adjusting SDR brightness, or moving the window across monitors).
-struct DisplayColorEvent
+struct display_color_event
 {
-	DisplayLuminance luminance{};
+	display_luminance luminance{};
 };
 
 /// Abstract display color-management backend (Wayland wp_color_management_v1, future X11/DXGI/Cocoa/etc.).
-/// Decouples VulkanRenderer and Canvas from compositor-specific APIs and event loops.
-class DisplayColorBackend
+/// Decouples vulkan_renderer and Canvas from compositor-specific APIs and event loops.
+class display_color_backend
 {
 public:
-	using EventCallback = std::function<void(const DisplayColorEvent &)>;
+	using event_callback = std::function<void(const display_color_event &)>;
 
-	virtual ~DisplayColorBackend() = default;
+	virtual ~display_color_backend() = default;
 
-	[[nodiscard]] virtual bool isAttached() const noexcept = 0;
-	[[nodiscard]] virtual DisplayLuminance displayLuminance() const noexcept = 0;
+	[[nodiscard]] virtual bool is_attached() const noexcept = 0;
+	[[nodiscard]] virtual display_luminance luminance() const noexcept = 0;
 
 	/// Registers a listener for external display color/HDR change events.
-	virtual void setEventCallback(EventCallback cb) = 0;
+	virtual void set_event_callback(event_callback cb) = 0;
 };
 
 } // namespace clona::render
