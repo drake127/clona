@@ -46,7 +46,7 @@ public:
 	[[nodiscard]] core::image_size size() const override;
 	[[nodiscard]] render::display_luminance display() const override;
 	/// Describes the content as @p output (Relative Colorimetric intent) from the next commit.
-	void describe(const render::output_description & output) override;
+	[[nodiscard]] bool describe(const render::output_description & output) override;
 	/// Mesa's WSI would otherwise create a second wp_color_management_surface_v1 for the wl_surface.
 	[[nodiscard]] bool requires_pass_through() const noexcept override { return true; }
 

@@ -188,6 +188,41 @@ private slots:
 	}
 
 	/// Where a tile shows its image, and how zooming and panning move it.
+	/// A description the surface rejects is not requested again for the same display, and the frames stay encoded
+	/// for the one it accepted.
+	void test_presenter_keeps_the_accepted_output()
+	{
+		headless_surface surface;
+		surface.reject_pq();
+		surface.resize({32, 32});
+		presenter presenter(gpu_->device, surface);
+		frame_metrics metrics{};
+		QVERIFY(presenter.render({}, {}, metrics));
+		QVERIFY(!metrics.output_rejected);
+
+		surface.show_on(display_with_headroom(4.0f));
+		QVERIFY(presenter.render({}, {}, metrics));
+		QVERIFY(metrics.output_rejected);
+		QVERIFY(metrics.changed);
+		QCOMPARE(metrics.output, output_description{});
+		QVERIFY(presenter.render({}, {}, metrics));
+		QVERIFY(!metrics.changed);
+		QCOMPARE(surface.descriptions().size(), std::size_t{2});
+
+		// The capture shows what the surface receives: the SDR encoding it accepted.
+		image_buffer rejected_pq;
+		QVERIFY(presenter.capture({}, capture_stage::encoded, rejected_pq));
+
+		surface.show_on(display_with_headroom(1.0f));
+		QVERIFY(presenter.render({}, {}, metrics));
+		QVERIFY(!metrics.output_rejected);
+		QVERIFY(metrics.changed);
+		QCOMPARE(surface.descriptions().size(), std::size_t{2});
+		image_buffer sdr;
+		QVERIFY(presenter.capture({}, capture_stage::encoded, sdr));
+		QVERIFY(std::memcmp(rejected_pq.const_scan_line(0), sdr.const_scan_line(0), 8) == 0);
+	}
+
 	void test_tile_view_places_the_image()
 	{
 		// A 16x8 preview of a 64x32 file.

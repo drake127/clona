@@ -1043,6 +1043,8 @@ QString Canvas::currentStatusText() const
 	                                  .arg(m_metrics.output.peak_nits / sdr_white_nits, 0, 'f', 1)
 	                            : QStringLiteral("%1-bit Vulkan BT.2020 Gamma 2.2 (SDR)").arg(m_metrics.out_bits);
 	const QString gamutTag = m_gamutOverlay ? QStringLiteral("  |  GAMUT OVERLAY") : QString();
+	const QString rejectedTag =
+	    m_metrics.output_rejected ? QStringLiteral("  |  COMPOSITOR REJECTED THE OUTPUT FOR THIS DISPLAY") : QString();
 
 	auto it = m_items.find(path);
 	if (it == m_items.end() || it->second.loading)
@@ -1060,7 +1062,7 @@ QString Canvas::currentStatusText() const
 		    .arg(m_layout.cols)
 		    .arg(item.displayColorSpace(m_ultraHdrEnabled))
 		    .arg(outMode)
-		    .arg(gamutTag);
+		    .arg(gamutTag + rejectedTag);
 	}
 
 	float scale = 1.0f;
@@ -1091,7 +1093,7 @@ QString Canvas::currentStatusText() const
 	    .arg(upName)
 	    .arg(downName)
 	    .arg(outMode)
-	    .arg(gamutTag);
+	    .arg(gamutTag + rejectedTag);
 }
 
 QString Canvas::activeFilePath() const

@@ -459,11 +459,20 @@ struct presenter::impl
 	pl_tex scene_tex = nullptr;
 	pl_tex adapted_tex = nullptr;
 
-	std::optional<output_description> output; ///< Described to the surface.
+	std::optional<output_description> described; ///< Accepted by the surface.
+	std::optional<output_description> rejected;  ///< Not requested again until the display changes.
+
+	/// The output frames are encoded for when @p wanted is the one for the display: @p wanted, unless the surface
+	/// rejected it and accepted another one before.
+	[[nodiscard]] output_description encoded_output(const output_description & wanted) const noexcept
+	{
+		return (rejected == wanted && described) ? *described : wanted;
+	}
 	image_size swapchain_size{};
 	int fb_width = 1;
 	int fb_height = 1;
 	int out_bits = 16;
+	bool output_rejected = false;
 
 	/// Makes @p tex a @p w x @p h FP16 texture that frames can be composed into, blended onto and copied from.
 	bool ensure_frame_tex(pl_tex & tex, int w, int h) noexcept
@@ -839,20 +848,31 @@ bool presenter::render(std::span<const tile> tiles, const frame_options & option
 	const int out_bits = fmt ? fmt->component_depth[0] : 8;
 
 	// Describe the output for the display the surface is shown on from this frame on, which is encoded for it.
-	const output_description output = output_description_for(impl_->target.display());
-	const bool output_changed = (impl_->output != output);
-	if (output_changed)
+	const output_description wanted = output_description_for(impl_->target.display());
+	bool output_changed = false;
+	if (wanted != impl_->described && wanted != impl_->rejected)
 	{
-		impl_->target.describe(output);
-		impl_->output = output;
+		if (impl_->target.describe(wanted))
+		{
+			impl_->described = wanted;
+			impl_->rejected.reset();
+			output_changed = true;
+		}
+		else
+		{
+			impl_->rejected = wanted;
+		}
 	}
+	const output_description output = impl_->encoded_output(wanted);
 
-	const bool changed =
-	    (total_w != impl_->fb_width || total_h != impl_->fb_height || out_bits != impl_->out_bits || output_changed);
+	const bool output_rejected = (impl_->rejected == wanted);
+	const bool changed = (total_w != impl_->fb_width || total_h != impl_->fb_height || out_bits != impl_->out_bits ||
+	                      output_changed || output_rejected != impl_->output_rejected);
 	impl_->fb_width = total_w;
 	impl_->fb_height = total_h;
 	impl_->out_bits = out_bits;
-	out_metrics = {total_w, total_h, out_bits, output, changed};
+	impl_->output_rejected = output_rejected;
+	out_metrics = {total_w, total_h, out_bits, output, output_rejected, changed};
 
 	pl_frame dst_frame{};
 	pl_frame_from_swapchain(&dst_frame, &sw_frame);
@@ -897,7 +917,7 @@ bool presenter::capture(std::span<const tile> tiles, capture_stage stage, image_
 	pl_frame dst_frame = texture_frame(dst_tex, scene_color(pq_peak_nits));
 	if (stage != capture_stage::scene)
 	{
-		const output_description output = output_description_for(impl_->target.display());
+		const output_description output = impl_->encoded_output(output_description_for(impl_->target.display()));
 		display_peak_nits = output.peak_nits;
 		dst_frame.color = encoded ? output_color(output) : scene_color(output.peak_nits);
 	}

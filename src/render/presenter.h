@@ -27,7 +27,9 @@ struct frame_metrics
 	int fb_width = 1;
 	int fb_height = 1;
 	int out_bits = 16;
-	output_description output{};
+	output_description output{}; ///< What the frame is encoded for.
+	/// The surface rejected the description for its display, so the frame is encoded for the last one it accepted.
+	bool output_rejected = false;
 	bool changed = false;
 };
 

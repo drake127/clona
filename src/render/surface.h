@@ -25,8 +25,9 @@ public:
 	/// The display the surface is shown on.
 	[[nodiscard]] virtual display_luminance display() const = 0;
 
-	/// Describes the frames presented from the next one on as encoded for @p output.
-	virtual void describe(const output_description & output) = 0;
+	/// Describes the frames presented from the next one on as encoded for @p output. Returns false when the
+	/// platform rejects the description, which leaves the previous one in place.
+	[[nodiscard]] virtual bool describe(const output_description & output) = 0;
 
 	/// Whether the Vulkan WSI must leave describing the frames to describe(), which it does only with
 	/// VK_COLOR_SPACE_PASS_THROUGH_EXT. A WSI that describes the frames itself (Mesa's for Wayland) would conflict.

@@ -48,7 +48,13 @@ public:
 	}
 	[[nodiscard]] core::image_size size() const override { return size_; }
 	[[nodiscard]] render::display_luminance display() const override { return display_; }
-	void describe(const render::output_description & output) override { descriptions_.push_back(output); }
+	/// Accepts every description unless reject_pq() was called for PQ outputs.
+	[[nodiscard]] bool describe(const render::output_description & output) override
+	{
+		descriptions_.push_back(output);
+		return !(reject_pq_ && output.signal == render::output_signal::pq);
+	}
+	void reject_pq() noexcept { reject_pq_ = true; }
 	/// Nothing but the test reads the description.
 	[[nodiscard]] bool requires_pass_through() const noexcept override { return false; }
 
@@ -56,6 +62,7 @@ private:
 	core::image_size size_{1, 1};
 	render::display_luminance display_{};
 	std::vector<render::output_description> descriptions_;
+	bool reject_pq_ = false;
 };
 
 /// A device presenting to a headless surface.

@@ -342,10 +342,10 @@ render::display_luminance WaylandSurface::display() const
 	return m_impl->displayLum;
 }
 
-void WaylandSurface::describe(const render::output_description & output)
+bool WaylandSurface::describe(const render::output_description & output)
 {
 	if (!m_impl->cmSurface)
-		return;
+		return false;
 
 	// Build a parametric image description of the output. PQ keeps its default luminances (SDR white at
 	// 203 nits); its MaxCLL tells the compositor that the output stays within the display.
@@ -389,7 +389,10 @@ void WaylandSurface::describe(const render::output_description & output)
 		wp_color_management_surface_v1_set_image_description(m_impl->cmSurface.get(), m_impl->imgDesc.get(),
 		                                                     WP_COLOR_MANAGER_V1_RENDER_INTENT_RELATIVE);
 		std::println(stderr, "clona: attached wp_color_management_v1 ({}, Relative)", label);
+		return true;
 	}
+	std::println(stderr, "clona: the compositor rejected the image description ({})", label);
+	return false;
 }
 
 } // namespace clona
