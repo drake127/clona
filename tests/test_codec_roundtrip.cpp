@@ -197,17 +197,18 @@ private slots:
 
 	void testFormatExtensions()
 	{
-		QCOMPARE(extensionForFormat(ExportFormat::Jxl), std::string_view("jxl"));
-		QCOMPARE(extensionForFormat(ExportFormat::Jpeg), std::string_view("jpg"));
-		QCOMPARE(extensionForFormat(ExportFormat::Png), std::string_view("png"));
-		QCOMPARE(extensionForFormat(ExportFormat::Heic), std::string_view("heic"));
-		QCOMPARE(extensionForFormat(ExportFormat::Avif), std::string_view("avif"));
-		QCOMPARE(extensionForFormat(ExportFormat::Webp), std::string_view("webp"));
-		QCOMPARE(formatFromExtension("JPEG"), std::optional(ExportFormat::Jpeg));
-		QCOMPARE(formatFromExtension("heif"), std::optional(ExportFormat::Heic));
-		QCOMPARE(formatFromExtension("unknown"), std::nullopt);
-		QCOMPARE(formatFromExtension("svg"), std::nullopt); // read, not written
-		QVERIFY(!ImageCodec::formatPreservesGainMap(ExportFormat::Png));
+		// The format table is known at compile time.
+		static_assert(formatOf(ExportFormat::Jxl).extensions.front() == "jxl");
+		static_assert(formatOf(ExportFormat::Jpeg).extensions.front() == "jpg");
+		static_assert(formatOf(ExportFormat::Png).extensions.front() == "png");
+		static_assert(formatOf(ExportFormat::Heic).extensions.front() == "heic");
+		static_assert(formatOf(ExportFormat::Avif).extensions.front() == "avif");
+		static_assert(formatOf(ExportFormat::Webp).extensions.front() == "webp");
+		static_assert(formatFromExtension("JPEG") == ExportFormat::Jpeg);
+		static_assert(formatFromExtension("heif") == ExportFormat::Heic);
+		static_assert(!formatFromExtension("unknown"));
+		static_assert(!formatFromExtension("svg")); // read, not written
+		static_assert(formatOf(ExportFormat::Jpeg).storesGainMap && !formatOf(ExportFormat::Png).storesGainMap);
 	}
 
 	void testEncodeRejectsEmptyImage()
@@ -265,7 +266,7 @@ private slots:
 
 		const QString path =
 		    m_tmpDir.filePath(QStringLiteral("geometry_%1.%2")
-			                      .arg(QTest::currentDataTag(), QString::fromLatin1(extensionForFormat(fmt))));
+			                      .arg(QTest::currentDataTag(), QString::fromLatin1(formatOf(fmt).extensions.front())));
 		ExportSettings cfg{};
 		cfg.jpegQuality = 100;
 		cfg.heicLossless = true;
@@ -432,7 +433,7 @@ private slots:
 	void testJpegColorSpaceRoundTrip()
 	{
 		QFETCH(bool, displayP3);
-		QVERIFY(ImageCodec::formatPreservesGainMap(ExportFormat::Jpeg));
+		QVERIFY(formatOf(ExportFormat::Jpeg).storesGainMap);
 
 		const ImageDocument src = makeSolidRedDoc(displayP3);
 		const QString path = m_tmpDir.filePath(QStringLiteral("%1.jpg").arg(QTest::currentDataTag()));
@@ -483,8 +484,9 @@ private slots:
 		ImageDocument src;
 		src.primary = makeQuadrantRgba8(32, 16);
 		src.geometry.orientation = Orientation::Rotate90;
-		const QString path = m_tmpDir.filePath(
-		    QStringLiteral("region_%1.%2").arg(QTest::currentDataTag(), QString::fromLatin1(extensionForFormat(fmt))));
+		const QString path =
+		    m_tmpDir.filePath(QStringLiteral("region_%1.%2")
+			                      .arg(QTest::currentDataTag(), QString::fromLatin1(formatOf(fmt).extensions.front())));
 		const auto enc = encodeFile(fsPath(path), src, fmt, ExportSettings{});
 		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
 
@@ -553,7 +555,7 @@ private slots:
 			              {});
 		const QString path =
 		    m_tmpDir.filePath(QStringLiteral("metadata_%1.%2")
-			                      .arg(QTest::currentDataTag(), QString::fromLatin1(extensionForFormat(fmt))));
+			                      .arg(QTest::currentDataTag(), QString::fromLatin1(formatOf(fmt).extensions.front())));
 		const auto enc = encodeFile(fsPath(path), src, fmt, ExportSettings{});
 		if (!enc.has_value() && enc.error().find("No HEVC encoder") != std::string::npos)
 			QSKIP("libheif has no HEVC encoder plugin (e.g. x265) available.");
@@ -590,10 +592,10 @@ private slots:
 	{
 		QFETCH(int, format);
 		const auto fmt = static_cast<ExportFormat>(format);
-		QVERIFY(!ImageCodec::formatPreservesGainMap(fmt));
+		QVERIFY(!formatOf(fmt).storesGainMap);
 		const ImageDocument src = makeUltraHdrRedDoc();
-		const QString path =
-		    m_tmpDir.filePath(QStringLiteral("drop_gain_map.%1").arg(QString::fromLatin1(extensionForFormat(fmt))));
+		const QString path = m_tmpDir.filePath(
+		    QStringLiteral("drop_gain_map.%1").arg(QString::fromLatin1(formatOf(fmt).extensions.front())));
 		QVERIFY_THROWS_EXCEPTION(EncoderError, encodeNow(fsPath(path), src, fmt, ExportSettings{}));
 		QVERIFY(!QFile::exists(path));
 
@@ -744,7 +746,7 @@ private slots:
 	{
 		QFETCH(bool, displayP3);
 		QFETCH(bool, use16Bit);
-		QVERIFY(ImageCodec::formatPreservesGainMap(ExportFormat::Jxl));
+		QVERIFY(formatOf(ExportFormat::Jxl).storesGainMap);
 
 		ImageDocument src = makeSolidRedDoc(displayP3);
 		if (use16Bit)
@@ -828,7 +830,7 @@ private slots:
 	void testAvifColorSpaceRoundTrip()
 	{
 		QFETCH(bool, displayP3);
-		QVERIFY(ImageCodec::formatPreservesGainMap(ExportFormat::Avif));
+		QVERIFY(formatOf(ExportFormat::Avif).storesGainMap);
 
 		const ImageDocument src = makeSolidRedDoc(displayP3);
 		const QString path = m_tmpDir.filePath(QStringLiteral("%1.avif").arg(QTest::currentDataTag()));

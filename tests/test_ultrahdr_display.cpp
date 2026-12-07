@@ -618,7 +618,7 @@ private slots:
 		const ImageDocument & doc = *docRes;
 		QCOMPARE(doc.primary.width(), kImgW);
 		QCOMPARE(doc.primary.height(), kImgH);
-		QVERIFY2(doc.gainMap.has_value(), "ImageCodec::decode failed to decode Gain Map");
+		QVERIFY2(doc.gainMap.has_value(), "decode() failed to decode the gain map");
 		QVERIFY(!doc.gainMap->image.isEmpty());
 		QVERIFY(std::abs(doc.gainMap->params.gainMapMax[0] - 2.0f) < 0.01f);
 		QCOMPARE(doc.gainMap->params.isMultichannel, multichannel);

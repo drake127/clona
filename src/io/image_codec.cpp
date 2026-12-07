@@ -19,45 +19,25 @@ namespace
 
 using codecs::FormatCodec;
 
-/// One readable format: how the file dialogs name it, its extensions (the first is written), its decoder and
-/// encoder, and whether the encoder stores a gain map.
-struct Format
+/// The encoder of @p format.
+const FormatCodec & codecFor(ExportFormat format) noexcept
 {
-	ReadableFormat readable;
-	const FormatCodec & (*codec)();
-	std::optional<ExportFormat> exportFormat;
-	bool storesGainMap = false;
-};
-
-constexpr std::array<std::string_view, 1> kJxlExtensions = {"jxl"};
-constexpr std::array<std::string_view, 2> kJpegExtensions = {"jpg", "jpeg"};
-constexpr std::array<std::string_view, 1> kAvifExtensions = {"avif"};
-constexpr std::array<std::string_view, 3> kHeifExtensions = {"heic", "heif", "hif"};
-constexpr std::array<std::string_view, 1> kPngExtensions = {"png"};
-constexpr std::array<std::string_view, 1> kWebpExtensions = {"webp"};
-constexpr std::array<std::string_view, 2> kSvgExtensions = {"svg", "svgz"};
-
-constexpr std::array kFormats = {
-    Format{{"JPEG XL", kJxlExtensions}, codecs::jxlCodec, ExportFormat::Jxl, true},
-    Format{{"JPEG", kJpegExtensions}, codecs::jpegCodec, ExportFormat::Jpeg, true},
-    Format{{"AVIF", kAvifExtensions}, codecs::avifCodec, ExportFormat::Avif, true},
-    Format{{"HEIC", kHeifExtensions}, codecs::heifCodec, ExportFormat::Heic, false},
-    Format{{"PNG", kPngExtensions}, codecs::pngCodec, ExportFormat::Png, false},
-    Format{{"WebP", kWebpExtensions}, codecs::webpCodec, ExportFormat::Webp, false},
-    Format{{"SVG", kSvgExtensions}, codecs::svgCodec, std::nullopt, false},
-};
-
-const Format & formatFor(ExportFormat format) noexcept
-{
-	return *std::ranges::find(kFormats, std::optional(format), &Format::exportFormat);
-}
-
-/// @p text in lowercase ASCII.
-std::string lowercase(std::string_view text)
-{
-	std::string out(text);
-	std::ranges::transform(out, out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-	return out;
+	switch (format)
+	{
+	case ExportFormat::Jxl:
+		return codecs::jxlCodec();
+	case ExportFormat::Jpeg:
+		return codecs::jpegCodec();
+	case ExportFormat::Avif:
+		return codecs::avifCodec();
+	case ExportFormat::Heic:
+		return codecs::heifCodec();
+	case ExportFormat::Png:
+		return codecs::pngCodec();
+	case ExportFormat::Webp:
+		return codecs::webpCodec();
+	}
+	return codecs::jpegCodec();
 }
 
 /// SVG has no signature to recognize it by, only its extension.
@@ -66,7 +46,8 @@ bool isSvgPath(const std::filesystem::path & path)
 	std::string ext = path.extension().string();
 	if (!ext.empty())
 		ext.erase(0, 1);
-	return std::ranges::contains(kSvgExtensions, lowercase(ext));
+	return std::ranges::any_of(detail::kSvgExtensions,
+	                           [&ext](std::string_view svg) { return detail::equalsIgnoringCase(ext, svg); });
 }
 
 /// The decoder for the file starting with @p head, recognized by its signature.
@@ -165,9 +146,9 @@ void encodeFile(const std::filesystem::path & dstPath, const ImageDocument & doc
 {
 	if (doc.primary.isEmpty())
 		throw EncoderError("Cannot encode an empty image.");
-	const Format & target = formatFor(format);
+	const ImageFormat & target = formatOf(format);
 	if (doc.gainMap && !target.storesGainMap && !settings.dropGainMap)
-		throw EncoderError(std::format("{} cannot store the gain map of the image.", target.readable.name));
+		throw EncoderError(std::format("{} cannot store the gain map of the image.", target.name));
 	// Not every format can store a crop, so every encoder gets just the presented region of the stored
 	// pixels (rows are copied, nothing is resampled); the orientation is still written as metadata.
 	if (doc.geometry.crop)
@@ -185,7 +166,7 @@ void encodeFile(const std::filesystem::path & dstPath, const ImageDocument & doc
 		encodeFile(dstPath, cropped, format, settings);
 		return;
 	}
-	const FormatCodec & codec = target.codec();
+	const FormatCodec & codec = codecFor(format);
 
 	const bool stripGContainer = (format != ExportFormat::Jpeg);
 	const codecs::PreparedMetadata meta =
@@ -196,51 +177,19 @@ void encodeFile(const std::filesystem::path & dstPath, const ImageDocument & doc
 
 } // namespace
 
-Task ImageCodec::decode(ThreadPool & pool, std::filesystem::path path, std::optional<ImageRegion> region,
-                        DecodeCallback onDone, int priority)
+Task decode(ThreadPool & pool, std::filesystem::path path, std::optional<ImageRegion> region, DecodeCallback onDone,
+            int priority)
 {
 	return pool.run([path = std::move(path), region](std::stop_token stop)
 	                { return decodeFile(path, region, std::move(stop)); }, std::move(onDone), priority);
 }
 
-Task ImageCodec::encode(ThreadPool & pool, std::filesystem::path dstPath, std::shared_ptr<const ImageDocument> doc,
-                        ExportFormat format, ExportSettings settings, EncodeCallback onDone, int priority)
+Task encode(ThreadPool & pool, std::filesystem::path dstPath, std::shared_ptr<const ImageDocument> doc,
+            ExportFormat format, ExportSettings settings, EncodeCallback onDone, int priority)
 {
 	return pool.run([dstPath = std::move(dstPath), doc = std::move(doc), format,
 	                 settings = std::move(settings)](std::stop_token) { encodeFile(dstPath, *doc, format, settings); },
 	                std::move(onDone), priority);
-}
-
-bool ImageCodec::formatPreservesGainMap(ExportFormat format) noexcept
-{
-	return formatFor(format).storesGainMap;
-}
-
-std::span<const ReadableFormat> ImageCodec::readableFormats() noexcept
-{
-	static constexpr auto kReadable = []
-	{
-		std::array<ReadableFormat, kFormats.size()> readable{};
-		std::ranges::transform(kFormats, readable.begin(), &Format::readable);
-		return readable;
-	}();
-	return kReadable;
-}
-
-std::string_view extensionForFormat(ExportFormat format) noexcept
-{
-	return formatFor(format).readable.extensions.front();
-}
-
-std::optional<ExportFormat> formatFromExtension(std::string_view extension)
-{
-	const std::string ext = lowercase(extension);
-	for (const Format & format : kFormats)
-	{
-		if (std::ranges::contains(format.readable.extensions, ext))
-			return format.exportFormat;
-	}
-	return std::nullopt;
 }
 
 } // namespace clona::io

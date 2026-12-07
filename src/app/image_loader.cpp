@@ -30,7 +30,7 @@ namespace
 QSet<QString> supportedExtensions()
 {
 	QSet<QString> exts;
-	for (const ReadableFormat & format : ImageCodec::readableFormats())
+	for (const ImageFormat & format : imageFormats)
 	{
 		for (std::string_view ext : format.extensions)
 		{
@@ -220,7 +220,7 @@ void ImageCache::requestAsync(const QString & path, int maxDimension, int priori
 			Impl * impl = m_impl.get();
 			const std::optional<ImageRegion> region =
 			    maxDimension > 0 ? std::optional(ImageRegion{Size{maxDimension, maxDimension}}) : std::nullopt;
-			entry.task = ImageCodec::decode(
+			entry.task = io::decode(
 			    m_impl->pool, QFile::encodeName(path).toStdString(), region,
 			    [impl, key](Result<ImageDocument> decoded) { impl->finish(key, std::move(decoded)); }, priority);
 			return;
@@ -344,7 +344,7 @@ QString imageFileDialogFilter()
 {
 	QStringList all;
 	QStringList perFormat;
-	for (const ReadableFormat & format : ImageCodec::readableFormats())
+	for (const ImageFormat & format : imageFormats)
 	{
 		QStringList patterns;
 		for (std::string_view ext : format.extensions)

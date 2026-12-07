@@ -67,7 +67,7 @@ private:
 /// Expands CLI file/directory arguments into a deduplicated, naturally sorted image list + initial index.
 [[nodiscard]] std::pair<std::vector<QString>, int> buildFileList(const QStringList & args);
 
-/// Builds a QFileDialog filter string from Clona's native ImageCodec registry.
+/// Builds a QFileDialog filter string from the formats Clona reads.
 [[nodiscard]] QString imageFileDialogFilter();
 
 } // namespace clona

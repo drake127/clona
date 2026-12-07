@@ -58,18 +58,18 @@ template <typename T, typename Start> T await(Start && start)
 [[nodiscard]] inline core::ImageDocument decodeNow(const std::filesystem::path & path,
                                                    std::optional<core::ImageRegion> region = std::nullopt)
 {
-	return await<core::ImageDocument>([&](io::ImageCodec::DecodeCallback onDone)
-	                                  { return io::ImageCodec::decode(ioPool(), path, region, std::move(onDone)); });
+	return await<core::ImageDocument>([&](io::DecodeCallback onDone)
+	                                  { return io::decode(ioPool(), path, region, std::move(onDone)); });
 }
 
 inline void encodeNow(const std::filesystem::path & path, const core::ImageDocument & doc, io::ExportFormat format,
                       const io::ExportSettings & settings)
 {
 	await<void>(
-	    [&](io::ImageCodec::EncodeCallback onDone)
+	    [&](io::EncodeCallback onDone)
 	    {
-		    return io::ImageCodec::encode(ioPool(), path, std::make_shared<const core::ImageDocument>(doc), format,
-			                              settings, std::move(onDone));
+		    return io::encode(ioPool(), path, std::make_shared<const core::ImageDocument>(doc), format, settings,
+			                  std::move(onDone));
 	    });
 }
 

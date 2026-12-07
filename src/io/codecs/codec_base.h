@@ -76,7 +76,7 @@ public:
 
 	/// Decodes the image and its gain map, if it has one. Throws Stopped once @p stop is requested.
 	/// A decoder may reduce the image towards @p region where its library does so faster than decoding it whole;
-	/// ImageCodec fits the result into the region.
+	/// decode() fits the result into the region.
 	/// @p metadata of the file is read before, for the formats that keep the orientation in EXIF.
 	[[nodiscard]] virtual core::ImageDocument decode(std::span<const uint8_t> bytes, const std::filesystem::path & path,
 	                                                 const core::ImageMetadata & metadata,
