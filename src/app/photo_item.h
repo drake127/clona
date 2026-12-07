@@ -21,10 +21,9 @@ struct PhotoItem
 {
 	QString filePath;
 	int maxDimBucket = 0; ///< 0 = full resolution, >0 = preview resolution bucket.
-	/// Decoded and waiting for the device, which prepares it for the GPU.
-	std::shared_ptr<const core::image_document> pendingDocument;
-	std::shared_ptr<const core::image_document> preparingDocument; ///< Being uploaded by @c preparing.
-	core::task preparing;
+	/// Decoded, until it is uploaded; waiting for the device without @c uploading.
+	std::shared_ptr<const core::image_document> document;
+	core::task uploading;
 	/// Drawn, also while the document of another resolution bucket is prepared to replace it.
 	std::shared_ptr<const render::render_image> image;
 	std::optional<core::gain_map_params> gainMapParams;
@@ -35,7 +34,8 @@ struct PhotoItem
 	void applyDecoded(const DecodedImage & decoded)
 	{
 		loading = false;
-		pendingDocument = decoded.document;
+		document = decoded.document;
+		uploading = {};
 		gainMapParams = decoded.document->gain_map ? std::optional(decoded.document->gain_map->params) : std::nullopt;
 		sourceCS = decoded.sourceColorSpace;
 		summary = decoded.summary;

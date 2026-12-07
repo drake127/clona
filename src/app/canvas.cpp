@@ -434,9 +434,8 @@ void Canvas::applyDecoded(const QString & path, PhotoItem & item, const DecodedI
 
 void Canvas::startUpload(const QString & path, PhotoItem & item)
 {
-	item.preparingDocument = std::move(item.pendingDocument);
-	const std::shared_ptr<const image_document> document = item.preparingDocument;
-	item.preparing = render_image::prepare(
+	const std::shared_ptr<const image_document> document = item.document;
+	item.uploading = render_image::prepare(
 	    *m_device, m_pool, document,
 	    [this, path, document](result<std::shared_ptr<const render_image>> prepared)
 	    {
@@ -451,11 +450,11 @@ void Canvas::onImagePrepared(const QString & path, const std::shared_ptr<const i
                              const result<std::shared_ptr<const render_image>> & prepared)
 {
 	auto it = m_items.find(path);
-	if (it == m_items.end() || it->second.preparingDocument != document)
+	if (it == m_items.end() || it->second.document != document)
 		return;
 	PhotoItem & item = it->second;
-	item.preparingDocument.reset();
-	item.preparing = {};
+	item.document.reset();
+	item.uploading = {};
 	if (prepared)
 	{
 		item.image = *prepared;
@@ -560,7 +559,7 @@ void Canvas::renderFrame()
 			continue;
 		PhotoItem & item = it->second;
 
-		if (item.pendingDocument)
+		if (item.document && !item.uploading)
 			startUpload(it->first, item);
 		if (item.image)
 			tiles.push_back(tileFor(cell, item));
@@ -942,9 +941,8 @@ void Canvas::onImageDecoded(const QString & path, int maxDim, const DecodeResult
 	{
 		std::println(stderr, "clona: failed to load {}: {}", path.toStdString(), failureText(result.error()));
 		item.loading = false;
-		item.pendingDocument.reset();
-		item.preparingDocument.reset();
-		item.preparing = {};
+		item.document.reset();
+		item.uploading = {};
 		item.image.reset();
 		item.gainMapParams.reset();
 		item.sourceCS = QStringLiteral("Load error");

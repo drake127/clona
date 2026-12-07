@@ -36,6 +36,10 @@ public:
 	/// Asks the operation to stop and detaches its callback. Does nothing for an empty or cancelled task.
 	void cancel() noexcept;
 
+	/// Whether the task refers to an operation: it does from thread_pool::run() until it is cancelled, moved from or
+	/// replaced by an empty one, also when the operation finished.
+	[[nodiscard]] explicit operator bool() const noexcept { return state_ != nullptr; }
+
 private:
 	friend class thread_pool;
 

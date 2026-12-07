@@ -45,6 +45,24 @@ private slots:
 		QCOMPARE(*result, 42);
 	}
 
+	/// A task refers to its operation until it is cancelled, moved from or replaced by an empty one.
+	void test_task_refers_to_its_operation()
+	{
+		thread_pool pool(1);
+		task none;
+		QVERIFY(!none);
+		task running = pool.run([](std::stop_token) { return 0; }, [](result<int>) {});
+		QVERIFY(running);
+		none = std::move(running);
+		QVERIFY(none);
+		QVERIFY(!running); // NOLINT(bugprone-use-after-move): moved from on purpose.
+		none.cancel();
+		QVERIFY(!none);
+		task replaced = pool.run([](std::stop_token) { return 0; }, [](result<int>) {});
+		replaced = {};
+		QVERIFY(!replaced);
+	}
+
 	void test_exception_reaches_callback()
 	{
 		thread_pool pool(1);
