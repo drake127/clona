@@ -46,7 +46,9 @@ DecodedImage prepareForGpu(const QString & path, int maxDimension, const image_d
 	ExifSummary summary = summarizeImage(path, doc);
 	// The gain map stays with full-resolution views, where the GPU shader toggles HDR in <1 ms without decoding
 	// again; previews show the SDR rendition.
-	std::optional<gain_map_data> gainMap = (maxDimension > 0) ? std::nullopt : doc.gain_map;
+	std::optional<gain_map_data> gainMap;
+	if (maxDimension == 0)
+		gainMap = doc.gain_map;
 	for (const std::string & feature : doc.ignored)
 	{
 		std::println(stderr, "clona: {}: ignoring {}", path.toStdString(), feature);
