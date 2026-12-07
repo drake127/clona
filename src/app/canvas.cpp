@@ -300,7 +300,7 @@ render::tile Canvas::tileFor(const LayoutCell & cell, const PhotoItem & item) co
 	    // Browse shows the whole images, smoothly.
 	    .view = browse ? tile_view{.upscaler = render::upscaler::ewa_lanczos_sharp} : m_view,
 	};
-	tile.view.gain_map = m_ultraHdrEnabled && item.maxDimBucket == 0;
+	tile.view.gain_map = m_ultraHdrEnabled;
 	tile.vis = m_gamutOverlay ? visualization::gamut : visualization::none;
 	return tile;
 }

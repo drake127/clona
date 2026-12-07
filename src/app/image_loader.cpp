@@ -38,17 +38,9 @@ QSet<QString> supportedExtensions()
 }
 
 /// What the application shows of the decoded @p doc of @p path. Logs what the document ignores or guesses.
-DecodedImage describeDecoded(const QString & path, int maxDimension, std::shared_ptr<const image_document> doc)
+DecodedImage describeDecoded(const QString & path, std::shared_ptr<const image_document> doc)
 {
 	ExifSummary summary = summarizeImage(path, *doc);
-	// The gain map stays with full-resolution views, where the GPU shader toggles HDR in <1 ms without decoding
-	// again; previews show the SDR rendition. The copy shares the pixels.
-	if (maxDimension != 0 && doc->gain_map)
-	{
-		auto preview = std::make_shared<image_document>(*doc);
-		preview->gain_map.reset();
-		doc = std::move(preview);
-	}
 	for (const std::string & feature : doc->ignored)
 	{
 		std::println(stderr, "clona: {}: ignoring {}", path.toStdString(), feature);
@@ -124,7 +116,7 @@ struct ImageCache::Impl
 		// Describing allocates too; an OOM fails this image only.
 		try
 		{
-			return describeDecoded(key.path, key.maxDim, std::move(*decoded));
+			return describeDecoded(key.path, std::move(*decoded));
 		}
 		catch (const std::bad_alloc &)
 		{

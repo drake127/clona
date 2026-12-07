@@ -22,7 +22,6 @@ namespace clona
 /// A decoded document with what the application shows of it besides its pixels.
 struct DecodedImage
 {
-	/// Without the gain map for previews, which show the SDR rendition.
 	std::shared_ptr<const core::image_document> document;
 	QString sourceColorSpace; ///< Human-readable name of the input color space for status display.
 	ExifSummary summary;      ///< For the EXIF panel.
