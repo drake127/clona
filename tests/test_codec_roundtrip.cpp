@@ -646,6 +646,73 @@ private slots:
 	}
 
 	/// A gain map that libjpeg cannot decode leaves the image and is recorded as ignored.
+	void test_jpeg_unreadable_gain_map_metadata_is_reported()
+	{
+		const QString path = tmp_dir_.filePath(QStringLiteral("uhdr_unreadable_gain_map.jpg"));
+		const auto enc = encode_file(fs_path(path), make_ultra_hdr_red_doc(), export_format::jpeg, export_settings{});
+		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
+
+		// Hide the gain map's ISO 21496-1 segment and make its XMP segment longer than the file, which Exiv2 rejects.
+		QFile f(path);
+		QVERIFY(f.open(QIODevice::ReadWrite));
+		QByteArray bytes = f.readAll();
+		const std::span<const uint8_t> file(reinterpret_cast<const uint8_t *>(bytes.constData()),
+		                                    static_cast<size_t>(bytes.size()));
+		const auto secondary = parse_jpeg_mpf_secondary(file);
+		QVERIFY(secondary.has_value());
+		const qsizetype gain_map_start = secondary->data() - file.data();
+		const qsizetype iso = bytes.indexOf("urn:iso:std:iso:ts:21496:-1", gain_map_start);
+		QVERIFY(iso > gain_map_start);
+		bytes[iso] = 'X';
+		const qsizetype xmp = bytes.indexOf("http://ns.adobe.com/xap/1.0/", gain_map_start);
+		QVERIFY(xmp > gain_map_start + 4);
+		QCOMPARE(bytes.mid(xmp - 4, 2), QByteArray("\xFF\xE1", 2));
+		bytes[xmp - 2] = '\xFF';
+		bytes[xmp - 1] = '\xFF';
+		QVERIFY(f.seek(0));
+		QCOMPARE(f.write(bytes), bytes.size());
+		f.close();
+
+		const auto dec = decode_file(fs_path(path));
+		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
+		QVERIFY(!dec->gain_map.has_value());
+		QVERIFY(std::ranges::any_of(dec->ignored, [](const std::string & feature)
+		                            { return feature.starts_with("gain map whose metadata Exiv2 cannot read"); }));
+	}
+
+	/// Exiv2 only logs XMP it cannot parse; reading reports it and an export refuses to drop it.
+	void test_unparsable_xmp_is_reported_and_not_dropped()
+	{
+		image_document src = make_solid_red_doc(false);
+		src.metadata = image_metadata({}, "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF", {});
+		const QString path = tmp_dir_.filePath(QStringLiteral("unparsable_xmp.jpg"));
+		QVERIFY_THROWS_EXCEPTION(encode_error, encode_now(fs_path(path), src, export_format::jpeg, export_settings{}));
+
+		export_settings strip;
+		strip.strip_exif = true;
+		const auto enc = encode_file(fs_path(path), src, export_format::jpeg, strip);
+		QVERIFY2(enc.has_value(), enc.has_value() ? "" : enc.error().c_str());
+
+		// Append an XMP segment with the packet after the start of image.
+		QFile f(path);
+		QVERIFY(f.open(QIODevice::ReadWrite));
+		QByteArray bytes = f.readAll();
+		const QByteArray payload =
+		    QByteArray("http://ns.adobe.com/xap/1.0/", 29) + QByteArray(src.metadata.xmp_packet());
+		QByteArray segment("\xFF\xE1", 2);
+		segment.append(static_cast<char>((payload.size() + 2) >> 8));
+		segment.append(static_cast<char>((payload.size() + 2) & 0xFF));
+		segment.append(payload);
+		bytes.insert(2, segment);
+		QVERIFY(f.seek(0));
+		QCOMPARE(f.write(bytes), bytes.size());
+		f.close();
+
+		const auto dec = decode_file(fs_path(path));
+		QVERIFY2(dec.has_value(), dec.has_value() ? "" : dec.error().c_str());
+		QVERIFY(std::ranges::find(dec->ignored, "XMP metadata that cannot be parsed") != dec->ignored.end());
+	}
+
 	void test_jpeg_undecodable_gain_map_is_reported()
 	{
 		const QString path = tmp_dir_.filePath(QStringLiteral("uhdr_broken_gain_map.jpg"));

@@ -105,7 +105,7 @@ private:
 				return work(stop);
 			}
 		}
-		catch (...)
+		catch (...) // Not handled, only passed to the callback, as std::promise does.
 		{
 			return std::unexpected(std::current_exception());
 		}

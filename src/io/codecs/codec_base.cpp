@@ -42,15 +42,18 @@ std::error_code last_error() noexcept
 
 std::optional<float> read_xmp_float(const Exiv2::XmpData & xmp, const char * key)
 {
-	try
-	{
-		if (auto it = xmp.findKey(Exiv2::XmpKey(key)); it != xmp.end())
-			return parse_number<float>(it->toString());
-	}
-	catch (...)
-	{
-	}
+	if (auto it = xmp.findKey(Exiv2::XmpKey(key)); it != xmp.end())
+		return parse_number<float>(it->toString());
 	return std::nullopt;
+}
+
+/// The packet of @p xmp. Exiv2 itself only logs a packet it cannot encode and writes the file without it.
+std::string encode_xmp_packet(const Exiv2::XmpData & xmp)
+{
+	std::string packet;
+	if (Exiv2::XmpParser::encode(packet, xmp) != 0)
+		throw encode_error("Exiv2 cannot encode the XMP metadata.");
+	return packet;
 }
 
 // ITU-T H.273 code points (tables 2 and 3) that Clona does not apply, by name; empty for those it applies.
@@ -104,35 +107,18 @@ std::vector<uint8_t> prepared_metadata::encode_exif_blob() const
 {
 	if (exif.empty())
 		return {};
-	try
-	{
-		Exiv2::Blob blob;
-		Exiv2::ExifData copy = exif;
-		Exiv2::ExifParser::encode(blob, Exiv2::littleEndian, copy);
-		return blob;
-	}
-	catch (...)
-	{
-		return {};
-	}
+	Exiv2::Blob blob;
+	Exiv2::ExifData copy = exif;
+	Exiv2::ExifParser::encode(blob, Exiv2::littleEndian, copy);
+	return blob;
 }
 
 std::vector<uint8_t> prepared_metadata::encode_xmp_blob() const
 {
 	if (xmp.empty())
 		return {};
-	try
-	{
-		std::string pkt;
-		if (Exiv2::XmpParser::encode(pkt, xmp) == 0 && !pkt.empty())
-		{
-			return std::vector<uint8_t>(pkt.begin(), pkt.end());
-		}
-	}
-	catch (...)
-	{
-	}
-	return {};
+	const std::string packet = encode_xmp_packet(xmp);
+	return std::vector<uint8_t>(packet.begin(), packet.end());
 }
 
 std::vector<uint8_t> format_codec::read_whole_file(const std::filesystem::path & path)
@@ -253,6 +239,10 @@ image_metadata format_codec::read_metadata(std::span<const uint8_t> bytes, std::
 			const Exiv2::DataBuf buf = Exiv2::IptcParser::encode(image->iptcData());
 			iptc.assign(buf.c_data(), buf.c_data() + buf.size());
 		}
+		// Exiv2 only logs a packet it cannot parse and keeps it; an export cannot copy it.
+		Exiv2::XmpData xmp;
+		if (!image->xmpPacket().empty() && Exiv2::XmpParser::decode(xmp, image->xmpPacket()) != 0)
+			ignored.push_back("XMP metadata that cannot be parsed");
 		return image_metadata(std::move(exif), image->xmpPacket(), std::move(iptc));
 	}
 	catch (const Exiv2::Error & e)
@@ -282,47 +272,43 @@ prepared_metadata format_codec::prepare_metadata(const image_metadata & source, 
 		write_orientation();
 		return out;
 	}
-	try
-	{
-		if (const std::span<const uint8_t> exif = source.exif_bytes(); !exif.empty())
-			Exiv2::ExifParser::decode(out.exif, exif.data(), exif.size());
-		if (const std::span<const uint8_t> iptc = source.iptc_bytes(); !iptc.empty())
-			Exiv2::IptcParser::decode(out.iptc, iptc.data(), iptc.size());
-		if (!source.xmp_packet().empty())
-			Exiv2::XmpParser::decode(out.xmp, std::string(source.xmp_packet()));
-		out.valid = true;
+	const std::span<const uint8_t> exif = source.exif_bytes();
+	if (!exif.empty() && Exiv2::ExifParser::decode(out.exif, exif.data(), exif.size()) == Exiv2::invalidByteOrder)
+		throw encode_error("Exiv2 cannot parse the EXIF metadata to copy.");
+	const std::span<const uint8_t> iptc = source.iptc_bytes();
+	if (!iptc.empty() && Exiv2::IptcParser::decode(out.iptc, iptc.data(), iptc.size()) != 0)
+		throw encode_error("Exiv2 cannot parse the IPTC metadata to copy.");
+	if (!source.xmp_packet().empty() && Exiv2::XmpParser::decode(out.xmp, std::string(source.xmp_packet())) != 0)
+		throw encode_error("Exiv2 cannot parse the XMP metadata to copy.");
+	out.valid = true;
 
-		if (!out.exif.empty())
+	if (!out.exif.empty())
+	{
+		out.exif["Exif.Photo.PixelXDimension"] = static_cast<uint32_t>(out_w);
+		out.exif["Exif.Photo.PixelYDimension"] = static_cast<uint32_t>(out_h);
+		if (auto it = out.exif.findKey(Exiv2::ExifKey("Exif.Image.ImageWidth")); it != out.exif.end())
 		{
-			out.exif["Exif.Photo.PixelXDimension"] = static_cast<uint32_t>(out_w);
-			out.exif["Exif.Photo.PixelYDimension"] = static_cast<uint32_t>(out_h);
-			if (auto it = out.exif.findKey(Exiv2::ExifKey("Exif.Image.ImageWidth")); it != out.exif.end())
-			{
-				out.exif["Exif.Image.ImageWidth"] = static_cast<uint32_t>(out_w);
-			}
-			if (auto it = out.exif.findKey(Exiv2::ExifKey("Exif.Image.ImageLength")); it != out.exif.end())
-			{
-				out.exif["Exif.Image.ImageLength"] = static_cast<uint32_t>(out_h);
-			}
+			out.exif["Exif.Image.ImageWidth"] = static_cast<uint32_t>(out_w);
 		}
-		if (strip_g_container && !out.xmp.empty())
+		if (auto it = out.exif.findKey(Exiv2::ExifKey("Exif.Image.ImageLength")); it != out.exif.end())
 		{
-			for (auto it = out.xmp.begin(); it != out.xmp.end();)
-			{
-				const std::string k = it->key();
-				if (k.find("Xmp.Container.") == 0 || k.find("Xmp.GContainer.") == 0 || k.find("Xmp.hdrgm.") == 0)
-				{
-					it = out.xmp.erase(it);
-				}
-				else
-				{
-					++it;
-				}
-			}
+			out.exif["Exif.Image.ImageLength"] = static_cast<uint32_t>(out_h);
 		}
 	}
-	catch (...)
+	if (strip_g_container && !out.xmp.empty())
 	{
+		for (auto it = out.xmp.begin(); it != out.xmp.end();)
+		{
+			const std::string k = it->key();
+			if (k.find("Xmp.Container.") == 0 || k.find("Xmp.GContainer.") == 0 || k.find("Xmp.hdrgm.") == 0)
+			{
+				it = out.xmp.erase(it);
+			}
+			else
+			{
+				++it;
+			}
+		}
 	}
 	write_orientation();
 	return out;
@@ -332,23 +318,21 @@ void format_codec::write_exiv2_metadata_to_file(const std::filesystem::path & pa
 {
 	if (!meta.valid)
 		return;
-	try
-	{
-		auto img = Exiv2::ImageFactory::open(path.string());
-		if (!img)
-			return;
-		img->readMetadata();
-		if (!meta.exif.empty())
-			img->setExifData(meta.exif);
-		if (!meta.iptc.empty())
-			img->setIptcData(meta.iptc);
-		if (!meta.xmp.empty())
-			img->setXmpData(meta.xmp);
-		img->writeMetadata();
-	}
-	catch (...)
-	{
-	}
+	auto img = Exiv2::ImageFactory::open(path.string());
+	img->readMetadata();
+	if (!meta.exif.empty())
+		img->setExifData(meta.exif);
+	if (!meta.iptc.empty())
+		img->setIptcData(meta.iptc);
+	if (!meta.xmp.empty())
+		set_xmp(*img, meta.xmp);
+	img->writeMetadata();
+}
+
+void format_codec::set_xmp(Exiv2::Image & image, const Exiv2::XmpData & xmp)
+{
+	image.setXmpPacket(encode_xmp_packet(xmp));
+	image.writeXmpFromPacket(true);
 }
 
 std::optional<gain_map_params> format_codec::parse_hdrgm_xmp(const Exiv2::XmpData & xmp)
@@ -372,16 +356,10 @@ std::optional<gain_map_params> format_codec::parse_hdrgm_xmp(const Exiv2::XmpDat
 	p.hdr_capacity_max = read_xmp_float(xmp, "Xmp.hdrgm.HDRCapacityMax").value_or(mx);
 	p.use_base_color_space = true;
 	p.is_multichannel = false;
-	try
+	if (auto it = xmp.findKey(Exiv2::XmpKey("Xmp.hdrgm.BaseRenditionIsHDR")); it != xmp.end())
 	{
-		if (auto it = xmp.findKey(Exiv2::XmpKey("Xmp.hdrgm.BaseRenditionIsHDR")); it != xmp.end())
-		{
-			const std::string v = it->toString();
-			p.base_is_hdr = (v == "True" || v == "true" || v == "1");
-		}
-	}
-	catch (...)
-	{
+		const std::string v = it->toString();
+		p.base_is_hdr = (v == "True" || v == "true" || v == "1");
 	}
 	return p;
 }
@@ -391,20 +369,14 @@ int64_t format_codec::find_gain_map_length_from_xmp(const Exiv2::XmpData & xmp)
 	for (int i = 1; i <= 8; ++i)
 	{
 		const std::string base = "Xmp.Container.Directory[" + format_number(i) + "]/Container:Item/";
-		try
-		{
-			auto sem_it = xmp.findKey(Exiv2::XmpKey(base + "Item:Semantic"));
-			if (sem_it == xmp.end() || sem_it->toString() != "GainMap")
-				continue;
-			auto len_it = xmp.findKey(Exiv2::XmpKey(base + "Item:Length"));
-			if (len_it == xmp.end())
-				continue;
-			if (auto len = parse_number<int64_t>(len_it->toString()))
-				return *len;
-		}
-		catch (...)
-		{
-		}
+		auto sem_it = xmp.findKey(Exiv2::XmpKey(base + "Item:Semantic"));
+		if (sem_it == xmp.end() || sem_it->toString() != "GainMap")
+			continue;
+		auto len_it = xmp.findKey(Exiv2::XmpKey(base + "Item:Length"));
+		if (len_it == xmp.end())
+			continue;
+		if (auto len = parse_number<int64_t>(len_it->toString()))
+			return *len;
 	}
 	return 0;
 }

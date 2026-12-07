@@ -124,6 +124,8 @@ public:
 	                                                        int out_h, core::orientation orientation,
 	                                                        bool strip_g_container);
 	static void write_exiv2_metadata_to_file(const std::filesystem::path & path, const prepared_metadata & meta);
+	/// Sets @p xmp as the XMP of @p image, throwing when Exiv2 cannot encode it.
+	static void set_xmp(Exiv2::Image & image, const Exiv2::XmpData & xmp);
 
 	[[nodiscard]] static std::optional<core::gain_map_params> parse_hdrgm_xmp(const Exiv2::XmpData & xmp);
 	[[nodiscard]] static int64_t find_gain_map_length_from_xmp(const Exiv2::XmpData & xmp);

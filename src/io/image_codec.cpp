@@ -169,10 +169,17 @@ void encode_file(const std::filesystem::path & dst_path, const image_document & 
 	const format_codec & codec = codec_for(format);
 
 	const bool strip_g_container = (format != export_format::jpeg);
-	const codecs::prepared_metadata meta =
-	    format_codec::prepare_metadata(doc.metadata, settings.strip_exif, doc.primary.width(), doc.primary.height(),
-		                               doc.geometry.orientation, strip_g_container);
-	codec.encode(dst_path, doc, settings, meta);
+	try
+	{
+		const codecs::prepared_metadata meta =
+		    format_codec::prepare_metadata(doc.metadata, settings.strip_exif, doc.primary.width(), doc.primary.height(),
+			                               doc.geometry.orientation, strip_g_container);
+		codec.encode(dst_path, doc, settings, meta);
+	}
+	catch (const Exiv2::Error & e) // Exiv2 is used only for the metadata.
+	{
+		throw encode_error(std::format("Exiv2 cannot write the metadata ({}).", e.what()));
+	}
 }
 
 } // namespace

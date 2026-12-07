@@ -162,9 +162,11 @@ struct extracted_jpeg_gain_map
 	std::span<const uint8_t> jpeg_span;
 };
 
-/// The gain map of the JPEG @p bytes, whose primary image has the XMP packet @p primary_xmp.
+/// The gain map of the JPEG @p bytes, whose primary image has the XMP packet @p primary_xmp. Metadata of a
+/// candidate gain map that cannot be read is recorded in @p ignored.
 std::optional<extracted_jpeg_gain_map> extract_jpeg_gain_map_info(std::span<const uint8_t> bytes,
-                                                                  std::string_view primary_xmp)
+                                                                  std::string_view primary_xmp,
+                                                                  std::vector<std::string> & ignored)
 {
 	std::optional<std::span<const uint8_t>> gm_span = parse_jpeg_mpf_secondary(bytes);
 
@@ -174,15 +176,14 @@ std::optional<extracted_jpeg_gain_map> extract_jpeg_gain_map_info(std::span<cons
 			return extracted_jpeg_gain_map{*iso, span};
 		try
 		{
-			if (auto gm_img = Exiv2::ImageFactory::open(span.data(), span.size()))
-			{
-				gm_img->readMetadata();
-				if (auto xmp = format_codec::parse_hdrgm_xmp(gm_img->xmpData()))
-					return extracted_jpeg_gain_map{*xmp, span};
-			}
+			const auto gm_img = Exiv2::ImageFactory::open(span.data(), span.size());
+			gm_img->readMetadata();
+			if (auto xmp = format_codec::parse_hdrgm_xmp(gm_img->xmpData()))
+				return extracted_jpeg_gain_map{*xmp, span};
 		}
-		catch (...)
+		catch (const Exiv2::Error & e)
 		{
+			ignored.push_back(std::format("gain map whose metadata Exiv2 cannot read ({})", e.what()));
 		}
 		return std::nullopt;
 	};
@@ -196,7 +197,7 @@ std::optional<extracted_jpeg_gain_map> extract_jpeg_gain_map_info(std::span<cons
 	// Fallback to XMP GContainer:Directory
 	Exiv2::XmpData prim_xmp;
 	if (!primary_xmp.empty())
-		(void)Exiv2::XmpParser::decode(prim_xmp, std::string(primary_xmp)); // Left empty when the packet is invalid.
+		(void)Exiv2::XmpParser::decode(prim_xmp, std::string(primary_xmp)); // Invalid ones are reported on reading.
 	const int64_t gm_len = format_codec::find_gain_map_length_from_xmp(prim_xmp);
 	if (gm_len > 64 && static_cast<size_t>(gm_len) < bytes.size())
 	{
@@ -349,7 +350,7 @@ public:
 		image_document doc = decode_jpeg_raw_bytes(bytes, fit, false, stop);
 		doc.geometry.orientation = stored;
 
-		if (auto extracted = extract_jpeg_gain_map_info(bytes, metadata.xmp_packet()))
+		if (auto extracted = extract_jpeg_gain_map_info(bytes, metadata.xmp_packet(), doc.ignored))
 		{
 			// A gain map without an orientation of its own is stored like the primary image.
 			const std::optional<orientation> gm_orient =
@@ -387,33 +388,25 @@ public:
 		{
 			gm_bytes = encode_jpeg_to_memory(doc.gain_map->image, {}, 95, false);
 
-			try
-			{
-				if (auto gm_img = Exiv2::ImageFactory::open(gm_bytes.data(), gm_bytes.size()))
-				{
-					gm_img->readMetadata();
-					const gain_map_params & p = doc.gain_map->params;
-					Exiv2::XmpData xmp;
-					xmp["Xmp.hdrgm.Version"] = "1.0";
-					xmp["Xmp.hdrgm.GainMapMin"] = format_number(p.gain_map_min[0]);
-					xmp["Xmp.hdrgm.GainMapMax"] = format_number(p.gain_map_max[0]);
-					xmp["Xmp.hdrgm.Gamma"] = format_number(p.gamma[0]);
-					xmp["Xmp.hdrgm.OffsetSDR"] = format_number(p.offset_sdr[0]);
-					xmp["Xmp.hdrgm.OffsetHDR"] = format_number(p.offset_hdr[0]);
-					xmp["Xmp.hdrgm.HDRCapacityMin"] = format_number(p.hdr_capacity_min);
-					xmp["Xmp.hdrgm.HDRCapacityMax"] = format_number(p.hdr_capacity_max);
-					xmp["Xmp.hdrgm.BaseRenditionIsHDR"] = p.base_is_hdr ? "True" : "False";
-					gm_img->setXmpData(xmp);
-					gm_img->writeMetadata();
-					auto & io = gm_img->io();
-					gm_bytes.resize(io.size());
-					io.seek(0, Exiv2::BasicIo::beg);
-					io.read(gm_bytes.data(), gm_bytes.size());
-				}
-			}
-			catch (...)
-			{
-			}
+			const auto gm_img = Exiv2::ImageFactory::open(gm_bytes.data(), gm_bytes.size());
+			gm_img->readMetadata();
+			const gain_map_params & p = doc.gain_map->params;
+			Exiv2::XmpData xmp;
+			xmp["Xmp.hdrgm.Version"] = "1.0";
+			xmp["Xmp.hdrgm.GainMapMin"] = format_number(p.gain_map_min[0]);
+			xmp["Xmp.hdrgm.GainMapMax"] = format_number(p.gain_map_max[0]);
+			xmp["Xmp.hdrgm.Gamma"] = format_number(p.gamma[0]);
+			xmp["Xmp.hdrgm.OffsetSDR"] = format_number(p.offset_sdr[0]);
+			xmp["Xmp.hdrgm.OffsetHDR"] = format_number(p.offset_hdr[0]);
+			xmp["Xmp.hdrgm.HDRCapacityMin"] = format_number(p.hdr_capacity_min);
+			xmp["Xmp.hdrgm.HDRCapacityMax"] = format_number(p.hdr_capacity_max);
+			xmp["Xmp.hdrgm.BaseRenditionIsHDR"] = p.base_is_hdr ? "True" : "False";
+			set_xmp(*gm_img, xmp);
+			gm_img->writeMetadata();
+			auto & io = gm_img->io();
+			gm_bytes.resize(io.size());
+			io.seek(0, Exiv2::BasicIo::beg);
+			io.read(gm_bytes.data(), gm_bytes.size());
 
 			auto iso = serialize_iso214961(doc.gain_map->params);
 			if (!iso)
@@ -423,40 +416,32 @@ public:
 
 		if (meta.valid || !gm_bytes.empty())
 		{
-			try
+			const auto prim_img = Exiv2::ImageFactory::open(primary_bytes.data(), primary_bytes.size());
+			prim_img->readMetadata();
+			if (meta.valid && !meta.exif.empty())
+				prim_img->setExifData(meta.exif);
+			if (meta.valid && !meta.iptc.empty())
+				prim_img->setIptcData(meta.iptc);
+			Exiv2::XmpData xmp = meta.valid ? meta.xmp : Exiv2::XmpData{};
+			if (!gm_bytes.empty())
 			{
-				if (auto prim_img = Exiv2::ImageFactory::open(primary_bytes.data(), primary_bytes.size()))
-				{
-					prim_img->readMetadata();
-					if (meta.valid && !meta.exif.empty())
-						prim_img->setExifData(meta.exif);
-					if (meta.valid && !meta.iptc.empty())
-						prim_img->setIptcData(meta.iptc);
-					Exiv2::XmpData xmp = meta.valid ? meta.xmp : Exiv2::XmpData{};
-					if (!gm_bytes.empty())
-					{
-						xmp["Xmp.hdrgm.Version"] = "1.0";
-						Exiv2::XmpTextValue directory;
-						directory.setXmpArrayType(Exiv2::XmpValue::xaSeq);
-						xmp.add(Exiv2::XmpKey("Xmp.Container.Directory"), &directory);
-						xmp["Xmp.Container.Directory[1]/Container:Item/Item:Mime"] = "image/jpeg";
-						xmp["Xmp.Container.Directory[1]/Container:Item/Item:Semantic"] = "Primary";
-						xmp["Xmp.Container.Directory[2]/Container:Item/Item:Mime"] = "image/jpeg";
-						xmp["Xmp.Container.Directory[2]/Container:Item/Item:Semantic"] = "GainMap";
-						xmp["Xmp.Container.Directory[2]/Container:Item/Item:Length"] = format_number(gm_bytes.size());
-					}
-					if (!xmp.empty())
-						prim_img->setXmpData(xmp);
-					prim_img->writeMetadata();
-					auto & io = prim_img->io();
-					primary_bytes.resize(io.size());
-					io.seek(0, Exiv2::BasicIo::beg);
-					io.read(primary_bytes.data(), primary_bytes.size());
-				}
+				xmp["Xmp.hdrgm.Version"] = "1.0";
+				Exiv2::XmpTextValue directory;
+				directory.setXmpArrayType(Exiv2::XmpValue::xaSeq);
+				xmp.add(Exiv2::XmpKey("Xmp.Container.Directory"), &directory);
+				xmp["Xmp.Container.Directory[1]/Container:Item/Item:Mime"] = "image/jpeg";
+				xmp["Xmp.Container.Directory[1]/Container:Item/Item:Semantic"] = "Primary";
+				xmp["Xmp.Container.Directory[2]/Container:Item/Item:Mime"] = "image/jpeg";
+				xmp["Xmp.Container.Directory[2]/Container:Item/Item:Semantic"] = "GainMap";
+				xmp["Xmp.Container.Directory[2]/Container:Item/Item:Length"] = format_number(gm_bytes.size());
 			}
-			catch (...)
-			{
-			}
+			if (!xmp.empty())
+				set_xmp(*prim_img, xmp);
+			prim_img->writeMetadata();
+			auto & io = prim_img->io();
+			primary_bytes.resize(io.size());
+			io.seek(0, Exiv2::BasicIo::beg);
+			io.read(primary_bytes.data(), primary_bytes.size());
 		}
 
 		if (!gm_bytes.empty())
